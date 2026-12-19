@@ -27,6 +27,10 @@ class Thresholds:
     window_lit_ratio: float = 0.8  # colour mode: oven window brightness / panel brightness
     window_lit_ratio_ir: float = 1.6  # IR mode: the glass reflects the IR light, unlit is already ~1.1
     window_lit_dark: float = 30.0  # dark mode: absolute window brightness
+    no_picture_structure: float = 4.0  # mean edge strength below this: black or covered (scenes: >= 10)
+    background_score: float = 0.35  # background area recognised (same place: >= 0.46, moved: <= 0.16)
+    background_max_shift: int = 20  # px; a recognised area further away than this counts as moved
+    background_min_areas: int = 2  # this many areas in place: the camera has not moved
 
 
 @dataclass
@@ -42,6 +46,26 @@ class Status:
     oven_window: dict = field(default_factory=dict)
     knobs: dict = field(default_factory=dict)
     issues: list[str] = field(default_factory=list)
+    camera: str = "in_place"  # in_place / moved / no_picture (black or covered: decide with HA context)
+    background: dict = field(default_factory=dict)
+
+
+def camera_position(
+    frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds
+) -> tuple[str, dict]:
+    """Has the camera moved? Checks areas away from the stove, so a person in front does not count."""
+    structure = vision.structure(frame)
+    if structure < th.no_picture_structure:
+        return "no_picture", {"structure": round(structure, 1)}
+    areas = {}
+    in_place = 0
+    for name, rect in calib.layout.background.items():
+        score, dx, dy = vision.match_background(frame, rect, refs.background.get(name, []))
+        ok = score >= th.background_score and max(abs(dx), abs(dy)) <= th.background_max_shift
+        in_place += ok
+        areas[name] = {"score": round(score, 2), "shift": (dx, dy), "in_place": ok}
+    position = "in_place" if in_place >= th.background_min_areas else "moved"
+    return position, {"structure": round(structure, 1), "areas": areas}
 
 
 def analyze(
@@ -56,6 +80,8 @@ def analyze(
     lay = calib.layout
     now = datetime.now().isoformat(timespec="seconds")
     mode = vision.lighting_mode(frame)
+    camera, background = camera_position(frame, calib, refs, th)
+    cam_issues = {"moved": ["camera_moved"], "no_picture": ["no_picture"]}.get(camera, [])
 
     if mode == "dark":
         # Black frame: only light sources are visible. No alignment possible, use calibrated positions.
@@ -77,11 +103,13 @@ def analyze(
             lamps=lamps,
             oven_window=window,
             knobs=knobs,
-            issues=["too_dark_for_knobs"],
+            issues=["too_dark_for_knobs", *cam_issues],
+            camera=camera,
+            background=background,
         )
 
     dx, dy, score = vision.align_panel(frame, lay.panel, refs.panels)
-    issues: list[str] = []
+    issues: list[str] = list(cam_issues)
     present = None
     if score < th.panel_visible:
         # Template match fails under unusual lighting (e.g. only the under-cabinet light on).
@@ -110,7 +138,14 @@ def analyze(
                     k.name: {"state": "unknown", "present": p, "edge": e}
                     for k, (p, e) in zip(lay.knobs, present, strict=True)
                 },
-                issues=["stove_not_visible"],
+                # Camera in place but stove not visible: something (someone) stands in front of it.
+                issues=[
+                    "stove_not_visible",
+                    *(["stove_covered"] if camera == "in_place" else []),
+                    *cam_issues,
+                ],
+                camera=camera,
+                background=background,
             )
         issues.append("unusual_lighting")
 
@@ -159,4 +194,6 @@ def analyze(
         oven_window=window,
         knobs=knobs,
         issues=issues,
+        camera=camera,
+        background=background,
     )

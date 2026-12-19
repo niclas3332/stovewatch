@@ -29,7 +29,13 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
 
     gray = vision.to_gray(frames[0])
     knobs = [vision.refine_knob(gray, k) for k in layout.knobs]
-    refined = Layout(panel=layout.panel, lamps=layout.lamps, oven_window=layout.oven_window, knobs=knobs)
+    refined = Layout(
+        panel=layout.panel,
+        lamps=layout.lamps,
+        oven_window=layout.oven_window,
+        knobs=knobs,
+        background=layout.background,
+    )
 
     templates = []
     for i, frame in enumerate(frames):
@@ -43,8 +49,22 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         cv2.imwrite(str(out_dir / name), vision.knob_patch(gray, k))
         knob_templates[k.name] = name
 
+    background_templates: dict[str, list[str]] = {}
+    for area, rect in layout.background.items():
+        background_templates[area] = []
+        for i, frame in enumerate(frames):
+            name = f"bg_{area}_{i}.png"
+            cv2.imwrite(str(out_dir / name), vision.background_template(frame, rect))
+            background_templates[area].append(name)
+
     h, w = frames[0].shape[:2]
-    calib = Calibration(layout=refined, templates=templates, frame_size=(w, h), knob_templates=knob_templates)
+    calib = Calibration(
+        layout=refined,
+        templates=templates,
+        frame_size=(w, h),
+        knob_templates=knob_templates,
+        background_templates=background_templates,
+    )
     calib.save(out_dir / "calibration.json")
 
     check = frames[0].copy()
@@ -64,6 +84,7 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
 class References:
     panels: list[np.ndarray]  # one panel template per reference frame (colour, IR, ...)
     knobs: dict[str, np.ndarray]  # knob name -> gray patch from the first reference
+    background: dict[str, list[np.ndarray]]  # area name -> one gray template per reference frame
 
 
 def _read_gray(path: Path) -> np.ndarray:
@@ -77,4 +98,8 @@ def load_references(calib: Calibration, calib_dir: Path) -> References:
     return References(
         panels=[_read_gray(calib_dir / name) for name in calib.templates],
         knobs={k: _read_gray(calib_dir / name) for k, name in calib.knob_templates.items()},
+        background={
+            area: [_read_gray(calib_dir / n) for n in names]
+            for area, names in calib.background_templates.items()
+        },
     )

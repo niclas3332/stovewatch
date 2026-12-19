@@ -214,3 +214,42 @@ def knob_overlay(frame: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0, color=
         t = math.radians(knob.notch_deg)
         tip = (round(cx + knob.r * math.sin(t)), round(cy - knob.r * math.cos(t)))
         cv2.line(frame, (round(cx), round(cy)), tip, color, 2)
+
+
+BG_SCALE = 0.5  # background areas are matched at half resolution (faster, less noise)
+
+
+def background_template(frame: np.ndarray, rect: Rect) -> np.ndarray:
+    x0, y0, x1, y1 = rect
+    return cv2.resize(
+        to_gray(frame)[y0:y1, x0:x1], None, fx=BG_SCALE, fy=BG_SCALE, interpolation=cv2.INTER_AREA
+    )
+
+
+def match_background(
+    frame: np.ndarray, rect: Rect, templates: list[np.ndarray], margin: int = 150
+) -> tuple[float, int, int]:
+    """Find a background area near its calibrated place. Returns (score, dx, dy) of the best template."""
+    x0, y0, x1, y1 = rect
+    h, w = frame.shape[:2]
+    sx0, sy0, sx1, sy1 = max(0, x0 - margin), max(0, y0 - margin), min(w, x1 + margin), min(h, y1 + margin)
+    search = edge_map(
+        cv2.resize(
+            to_gray(frame)[sy0:sy1, sx0:sx1], None, fx=BG_SCALE, fy=BG_SCALE, interpolation=cv2.INTER_AREA
+        )
+    )
+    best = (-1.0, 0, 0)
+    for tpl in templates:
+        if search.shape[0] < tpl.shape[0] or search.shape[1] < tpl.shape[1]:
+            continue
+        res = cv2.matchTemplate(search, edge_map(tpl), cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(res)
+        if score > best[0]:
+            best = (float(score), round(loc[0] / BG_SCALE) + sx0 - x0, round(loc[1] / BG_SCALE) + sy0 - y0)
+    return best
+
+
+def structure(frame: np.ndarray) -> float:
+    """Mean edge strength of the whole (downscaled) frame. ~0 for a black or covered lens."""
+    g = to_gray(cv2.resize(frame, (480, 270), interpolation=cv2.INTER_AREA)).astype(np.float32)
+    return float(cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)).mean())

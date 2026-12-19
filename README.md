@@ -11,6 +11,8 @@ Classical image processing with OpenCV, no ML model.
 | Oven window (oven light) | brightness of the window vs. the panel | colour, dark (IR: own threshold) |
 | Knob positions | each knob has a dark notch; at 0 it points up. Brightness at the calibrated notch position vs. the rest of the cap | colour only |
 | Stove in view | panel template match; if that fails (unusual light), the knobs must still be found (circle + edge pattern) | colour, IR |
+| Camera moved vs. something in front | areas away from the stove (cabinet, tiles, dishwasher, door frame) must still be at their place; if they are, a hidden stove means it is covered | colour, IR |
+| No picture | almost no edges in the whole frame (black or covered lens) | always |
 | Camera offline | RTSP port check + ffmpeg grab | always |
 
 The oven indicator lamp is a heating lamp: it goes off when the oven reaches its temperature. It is not a reliable "oven on" signal on its own.
@@ -57,7 +59,12 @@ uv run stovewatch watch --interval 30 --save
 `--save` collects training data under `data/captures/`: one crop per knob and one line in `<day>/log.jsonl` on every check, the full frame and an annotated panel crop only when the state changes (`watch`) or always (`check`).
 
 Output fields: `hob_on`, `oven_on` (`null` = cannot tell), `stove_visible`, `mode` (`color` / `ir` / `dark`),
-per-lamp and per-knob details, `issues` (`stove_not_visible`, `knobs_covered`, `unusual_lighting`, `too_dark_for_knobs`).
+per-lamp and per-knob details, `camera` (`in_place` / `moved` / `no_picture`),
+`issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `unusual_lighting`, `too_dark_for_knobs`).
+
+IR night mode is kept off on purpose: on a black frame the red lamps are the clearest signal. A black frame at
+night is therefore normal; whether it is dark or the lens is covered has to be decided with outside context
+(kitchen light state, sun position, a fresh lux value from the motion sensor).
 `watch` adds `camera_offline` after `--offline-after` failed grabs in a row.
 
 ## Tests

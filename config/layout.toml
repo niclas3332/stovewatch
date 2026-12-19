@@ -51,3 +51,11 @@ name = "hob_4"
 kind = "hob"
 pos = [3625, 1439]
 r = 30
+
+# Areas away from the stove. If they are still where they were, the camera has not moved
+# (even if a person stands in front of the stove). Rect = [x0, y0, x1, y1].
+[background]
+cabinet = [1680, 0, 2784, 504]
+tiles = [1690, 540, 2380, 1150]
+dishwasher = [1850, 1440, 2830, 2100]
+doorframe = [1380, 0, 1700, 1500]

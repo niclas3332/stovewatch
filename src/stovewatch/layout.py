@@ -26,6 +26,7 @@ class Layout:
     lamps: dict[str, tuple[int, int]]  # "hob" / "oven" -> lamp centre
     oven_window: Rect
     knobs: list[Knob]
+    background: dict[str, Rect] = field(default_factory=dict)  # areas away from the stove
 
 
 @dataclass
@@ -35,6 +36,8 @@ class Calibration:
     templates: list[str] = field(default_factory=list)
     frame_size: tuple[int, int] = (3840, 2160)
     knob_templates: dict[str, str] = field(default_factory=dict)  # knob name -> gray patch file (reference)
+    # background area name -> one template file per reference frame
+    background_templates: dict[str, list[str]] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2))
@@ -48,12 +51,14 @@ class Calibration:
             lamps={k: tuple(v) for k, v in lay["lamps"].items()},
             oven_window=tuple(lay["oven_window"]),
             knobs=[Knob(**k) for k in lay["knobs"]],
+            background={k: tuple(v) for k, v in lay.get("background", {}).items()},
         )
         return cls(
             layout=layout,
             templates=data["templates"],
             frame_size=tuple(data["frame_size"]),
             knob_templates=data.get("knob_templates", {}),
+            background_templates=data.get("background_templates", {}),
         )
 
 
@@ -67,4 +72,5 @@ def load_layout(path: Path) -> Layout:
             Knob(name=k["name"], kind=k["kind"], cx=k["pos"][0], cy=k["pos"][1], r=k["r"])
             for k in data["knob"]
         ],
+        background={name: tuple(rect) for name, rect in data.get("background", {}).items()},
     )

@@ -71,7 +71,33 @@
         "r": 25.40733061895184,
         "notch_deg": 358.0
       }
-    ]
+    ],
+    "background": {
+      "cabinet": [
+        1680,
+        0,
+        2784,
+        504
+      ],
+      "tiles": [
+        1690,
+        540,
+        2380,
+        1150
+      ],
+      "dishwasher": [
+        1850,
+        1440,
+        2830,
+        2100
+      ],
+      "doorframe": [
+        1380,
+        0,
+        1700,
+        1500
+      ]
+    }
   },
   "templates": [
     "panel_0.png",
@@ -89,5 +115,27 @@
     "hob_2": "knob_hob_2.png",
     "hob_3": "knob_hob_3.png",
     "hob_4": "knob_hob_4.png"
+  },
+  "background_templates": {
+    "cabinet": [
+      "bg_cabinet_0.png",
+      "bg_cabinet_1.png",
+      "bg_cabinet_2.png"
+    ],
+    "tiles": [
+      "bg_tiles_0.png",
+      "bg_tiles_1.png",
+      "bg_tiles_2.png"
+    ],
+    "dishwasher": [
+      "bg_dishwasher_0.png",
+      "bg_dishwasher_1.png",
+      "bg_dishwasher_2.png"
+    ],
+    "doorframe": [
+      "bg_doorframe_0.png",
+      "bg_doorframe_1.png",
+      "bg_doorframe_2.png"
+    ]
   }
 }

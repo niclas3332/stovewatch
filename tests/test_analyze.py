@@ -60,6 +60,7 @@ def test_all_off_in_colour(calibrated, name, knobs):
     assert s.hob_on is False
     assert s.oven_on is False
     assert {k: v["state"] for k, v in s.knobs.items()} == knobs
+    assert s.camera == "in_place"
 
 
 @pytest.mark.parametrize(
@@ -92,6 +93,16 @@ def test_stove_hidden(calibrated, name):
     assert "stove_not_visible" in s.issues
 
 
+@pytest.mark.parametrize(
+    "name", ["f3_person_covers.jpg", "f3_person_overexposed.jpg", "f3_person_partly.jpg"]
+)
+def test_person_in_front_is_not_a_moved_camera(calibrated, name):
+    s = run(calibrated, name)
+    assert s.camera == "in_place"
+    assert "stove_covered" in s.issues
+    assert "camera_moved" not in s.issues
+
+
 def test_lamp_counts_when_knobs_are_covered(calibrated):
     """Knobs hidden (here: painted over), hob lamp still visible: the lamp alone must report the hob on."""
     calib, refs = calibrated
@@ -106,8 +117,12 @@ def test_lamp_counts_when_knobs_are_covered(calibrated):
 
 def test_camera_moved(calibrated):
     """Frame from the earlier camera position: the stove is elsewhere in the picture."""
-    s = run(calibrated, "f2_on_color_light.jpg")
-    assert s.stove_visible is False
+    for name in ["f2_on_color_light.jpg", "f2_on_color_dark.jpg", "f2_on_ir_dark.jpg"]:
+        s = run(calibrated, name)
+        assert s.stove_visible is False, name
+        assert s.camera == "moved", name
+        assert "camera_moved" in s.issues, name
+        assert "stove_covered" not in s.issues, name
 
 
 @pytest.mark.parametrize("name", ["f3_off_ir_light.jpg", "f3_off_ir_dark.jpg"])
@@ -123,5 +138,6 @@ def test_ir_mode_off(calibrated, name):
 def test_black_frame(calibrated):
     s = run(calibrated, "f3_off_color_black.jpg")
     assert s.mode == "dark"
+    assert s.camera == "no_picture"
     assert s.hob_on is False
     assert s.oven_on is False
