@@ -84,7 +84,7 @@ def analyze(
     """
     th = th or Thresholds()
     lay = calib.layout
-    now = datetime.now().isoformat(timespec="seconds")
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
     mode = vision.lighting_mode(frame)
     camera, background = camera_position(frame, calib, refs, th)
     cam_issues = {"moved": ["camera_moved"], "no_picture": ["no_picture"]}.get(camera, [])
@@ -161,15 +161,26 @@ def analyze(
             )
         issues.append("unusual_lighting")
 
+    def behind_person(x: float, y: float) -> bool:
+        return any(covers(p.box, x, y) for p in people or [])
+
+    # Something behind a person can still be seen glowing, but "not glowing" means nothing there.
     lamps = {}
     for name, (x, y) in lay.lamps.items():
         peak, contrast = vision.lamp_contrast(frame, x + dx, y + dy)
-        lamps[name] = {"on": contrast >= th.lamp_contrast, "peak": round(peak), "contrast": round(contrast)}
+        on: bool | None = contrast >= th.lamp_contrast
+        if not on and behind_person(x + dx, y + dy):
+            on = None
+        lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
 
     win = vision.mean_brightness(frame, lay.oven_window, dx, dy)
     panel = max(vision.mean_brightness(frame, lay.panel, dx, dy), 1.0)
     lit_ratio = th.window_lit_ratio_ir if mode == "ir" else th.window_lit_ratio
-    window = {"lit": win / panel >= lit_ratio, "brightness": round(win, 1), "ratio": round(win / panel, 2)}
+    lit: bool | None = win / panel >= lit_ratio
+    wx0, wy0, wx1, wy1 = lay.oven_window
+    if not lit and behind_person((wx0 + wx1) / 2 + dx, (wy0 + wy1) / 2 + dy):
+        lit = None
+    window = {"lit": lit, "brightness": round(win, 1), "ratio": round(win / panel, 2)}
 
     gray = vision.to_gray(frame)
     # A knob is only read if it is actually seen as a round knob (a person may cover some of them).
@@ -182,7 +193,7 @@ def analyze(
     for k, (seen, edge) in zip(lay.knobs, present, strict=True):
         ratio = vision.notch_ratio(gray, k, dx, dy)
         # A knob inside a person's box is not read: fabric or a hand can look like a turned notch.
-        by_person = any(covers(p.box, k.cx + dx, k.cy + dy) for p in people or [])
+        by_person = behind_person(k.cx + dx, k.cy + dy)
         if mode == "ir":
             state = "unknown"  # the notch has no contrast under IR light; ratio is kept for data collection
         elif not seen or by_person:
@@ -201,8 +212,15 @@ def analyze(
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
 
-    def any_turned(kind: str) -> bool:
-        return any(knobs[k.name]["state"] == "turned" for k in lay.knobs if k.kind == kind)
+    def on(signals: list[bool | None], kind: str) -> bool | None:
+        """On if any signal or knob says so. Off if every light signal was seen off, or every knob
+        of this kind is seen at 0. Otherwise (something hidden behind a person): unknown."""
+        states = [knobs[k.name]["state"] for k in lay.knobs if k.kind == kind]
+        if any(signals) or "turned" in states:
+            return True
+        if all(sig is False for sig in signals) or all(st == "zero" for st in states):
+            return False
+        return None
 
     return Status(
         time=now,
@@ -210,8 +228,8 @@ def analyze(
         stove_visible=True,
         panel_score=round(score, 2),
         shift=(dx, dy),
-        hob_on=lamps["hob"]["on"] or any_turned("hob"),
-        oven_on=lamps["oven"]["on"] or window["lit"] or any_turned("oven"),
+        hob_on=on([lamps["hob"]["on"]], "hob"),
+        oven_on=on([lamps["oven"]["on"], window["lit"]], "oven"),
         lamps=lamps,
         oven_window=window,
         knobs=knobs,

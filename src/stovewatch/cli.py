@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import time
 from dataclasses import asdict
@@ -16,8 +17,9 @@ import numpy as np
 from stovewatch import vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
-from stovewatch.camera import CameraOffline, grab_frame, load_camera_config
+from stovewatch.camera import CameraOffline, grab_frame, load_camera_config, load_settings
 from stovewatch.layout import Calibration, load_layout
+from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 
 DEFAULT_ENV = Path.home() / ".reolink"
@@ -124,7 +126,7 @@ def cmd_check(args: argparse.Namespace) -> None:
         print(
             json.dumps(
                 {
-                    "time": datetime.now().isoformat(timespec="seconds"),
+                    "time": datetime.now().astimezone().isoformat(timespec="seconds"),
                     "camera_offline": True,
                     "error": str(exc),
                 }
@@ -138,38 +140,72 @@ def cmd_check(args: argparse.Namespace) -> None:
     print(json.dumps(out, indent=None if args.compact else 2))
 
 
+def _offline_state(error: str, failures: int) -> dict:
+    """Same keys as a normal status, so Home Assistant templates never see a missing key."""
+    return {
+        "time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "mode": None,
+        "stove_visible": None,
+        "hob_on": None,
+        "oven_on": None,
+        "person": None,
+        "camera": "unknown",
+        "issues": ["camera_offline"],
+        "camera_offline": True,
+        "failures": failures,
+        "error": error,
+    }
+
+
 def cmd_watch(args: argparse.Namespace) -> None:
     calib, refs = _load_calibration(args.calibration)
+    settings = load_settings(args.env)
     cam = load_camera_config(args.env)
     detector = _detector(args)
+    mq = None if args.no_mqtt else mqtt_config(settings)
+    publisher = Publisher(mq) if mq else None
+    if publisher:
+        publisher.start()
+    # SIGTERM (docker stop) -> normal exit, so the finally block marks the service offline.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     failures = 0
     last_key = None
     last_shift = (0, 0)  # shift of the last frame with the stove in view
-    while True:
-        started = time.monotonic()
-        try:
-            frame = grab_frame(cam)
-            failures = 0
-            status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
-            if status.stove_visible:
-                last_shift = status.shift
-            out = asdict(status) | {"camera_offline": False}
-            if args.save:
-                key = _state_key(status)
-                saved = save_capture(frame, status, calib, args.captures, full=key != last_key)
-                last_key = key
-                if saved:
-                    out["saved"] = str(saved)
-        except CameraOffline as exc:
-            failures += 1
-            out = {
-                "time": datetime.now().isoformat(timespec="seconds"),
-                "camera_offline": failures >= args.offline_after,
-                "failures": failures,
-                "error": str(exc),
-            }
-        print(json.dumps(out), flush=True)
-        time.sleep(max(0.0, args.interval - (time.monotonic() - started)))
+    try:
+        while True:
+            started = time.monotonic()
+            try:
+                frame = grab_frame(cam)
+                failures = 0
+                status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
+                if status.stove_visible:
+                    last_shift = status.shift
+                out = asdict(status) | {"camera_offline": False}
+                if args.save:
+                    key = _state_key(status)
+                    saved = save_capture(frame, status, calib, args.captures, full=key != last_key)
+                    last_key = key
+                    if saved:
+                        out["saved"] = str(saved)
+                if publisher:
+                    publisher.publish(out)
+            except CameraOffline as exc:
+                failures += 1
+                out = _offline_state(str(exc), failures)
+                out["camera_offline"] = failures >= args.offline_after
+                if publisher and out["camera_offline"]:
+                    publisher.publish(out)
+            print(json.dumps(out), flush=True)
+            wait = max(0.0, args.interval - (time.monotonic() - started))
+            if publisher:
+                # Motion in the kitchen: check right away instead of waiting for the next interval.
+                if publisher.motion.wait(wait):
+                    publisher.motion.clear()
+            else:
+                time.sleep(wait)
+    finally:
+        if publisher:
+            publisher.stop()
 
 
 def cmd_snapshot(args: argparse.Namespace) -> None:
@@ -185,7 +221,7 @@ def main(argv: list[str] | None = None) -> None:
         "--env",
         type=Path,
         default=DEFAULT_ENV,
-        help="camera access file (USERNAME_CAM, PASSWORD_CAM, IP_ADDR)",
+        help="settings file: USERNAME_CAM, PASSWORD_CAM, IP_ADDR, optional MQTT_* (env vars override)",
     )
     p.add_argument("--calibration", type=Path, default=DEFAULT_CALIB)
     p.add_argument("--captures", type=Path, default=DEFAULT_CAPTURES)
@@ -206,11 +242,12 @@ def main(argv: list[str] | None = None) -> None:
     c.set_defaults(func=cmd_check)
 
     c = sub.add_parser("watch", help="check every --interval seconds, one JSON line per check")
-    c.add_argument("--interval", type=float, default=30.0)
+    c.add_argument("--interval", type=float, default=60.0, help="seconds between checks (motion: at once)")
     c.add_argument(
         "--offline-after", type=int, default=3, help="failed grabs in a row before camera_offline=true"
     )
     c.add_argument("--save", action="store_true")
+    c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")
     c.set_defaults(func=cmd_watch)
 
     c = sub.add_parser("snapshot", help="save one live frame")

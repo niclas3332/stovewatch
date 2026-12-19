@@ -60,7 +60,7 @@ Check `config/calibration/calibration_check.jpg`: every knob circle must sit on 
 ```bash
 uv run stovewatch check                 # one live frame, JSON to stdout
 uv run stovewatch check --image f.jpg   # analyse a saved frame
-uv run stovewatch watch --interval 30 --save
+uv run stovewatch watch --interval 60 --save
 ```
 
 `--save` collects training data under `data/captures/`: one crop per knob and one line in `<day>/log.jsonl` on every check, the full frame and an annotated panel crop only when the state changes (`watch`) or always (`check`).
@@ -74,6 +74,23 @@ IR night mode is kept off on purpose: on a black frame the red lamps are the cle
 night is therefore normal; whether it is dark or the lens is covered has to be decided with outside context
 (kitchen light state, sun position, a fresh lux value from the motion sensor).
 `watch` adds `camera_offline` after `--offline-after` failed grabs in a row.
+
+## MQTT / Home Assistant
+
+`watch` publishes every result when `MQTT_HOST` is set (in the settings file or as environment variable):
+
+| Setting | Meaning |
+|---|---|
+| `MQTT_HOST`, `MQTT_PORT` (1883) | broker |
+| `MQTT_USER`, `MQTT_PASSWORD` | login, if the broker needs one |
+| `MQTT_MOTION_TOPIC` | optional, e.g. `zigbee2mqtt/<motion sensor>`: on `"occupancy": true` the next check runs at once instead of after `--interval` |
+| `MQTT_LANG` | `en` (default) or `de`: entity names in Home Assistant |
+
+Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/status` (`online` / `offline`, last will),
+`homeassistant/device/stovewatch/config` (device discovery). Home Assistant then shows one device with: hob on,
+oven on, person in view, stove visible, camera moved, no picture, camera connectivity, picture mode, issues,
+last check. `null` values show as "unknown". The service works the same without the motion sensor; it then
+only checks every `--interval` seconds.
 
 ## Tests
 

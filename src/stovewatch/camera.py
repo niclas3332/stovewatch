@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 from dataclasses import dataclass
@@ -43,12 +44,32 @@ def _parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def load_camera_config(path: Path) -> CameraConfig:
-    """Read camera access from a KEY=VALUE file (USERNAME_CAM, PASSWORD_CAM, IP_ADDR).
+def load_settings(path: Path | None) -> dict[str, str]:
+    """KEY=VALUE file (if it exists), overridden by environment variables of the same name.
 
-    Values are taken literally; no shell expansion (passwords may contain `$`).
+    File values are taken literally; no shell expansion (passwords may contain `$`).
+    The environment variables are used in the container.
     """
-    values = _parse_env_file(path)
+    values = _parse_env_file(path) if path and path.exists() else {}
+    return values | {k: v for k, v in os.environ.items() if k in SETTINGS_KEYS and v}
+
+
+SETTINGS_KEYS = (
+    "USERNAME_CAM",
+    "PASSWORD_CAM",
+    "IP_ADDR",
+    "MQTT_HOST",
+    "MQTT_PORT",
+    "MQTT_USER",
+    "MQTT_PASSWORD",
+    "MQTT_MOTION_TOPIC",
+    "MQTT_LANG",
+)
+
+
+def load_camera_config(path: Path | None) -> CameraConfig:
+    """Camera access: USERNAME_CAM, PASSWORD_CAM, IP_ADDR (see load_settings)."""
+    values = load_settings(path)
     missing = [k for k in ("USERNAME_CAM", "PASSWORD_CAM", "IP_ADDR") if not values.get(k)]
     if missing:
         raise ValueError(f"{path}: missing {', '.join(missing)}")

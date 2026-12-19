@@ -76,3 +76,17 @@ def test_knobs_behind_person_are_not_read_but_lamp_counts(calibrated):
     assert s.knobs["oven_function"]["state"] == "zero"
     assert "person_in_front" in s.issues
     assert s.hob_on is True
+
+
+@needs_samples
+@needs_model
+def test_lamp_behind_person_is_unknown_not_off(calibrated, detector):
+    """Person crouching in front of the oven, head over the hob lamp: an unlit lamp there proves nothing."""
+    calib, refs = calibrated
+    frame = cv2.imread(str(SAMPLES / "f3_person_crouching_oven.jpg"))
+    s = analyze(frame, calib, refs, people=detector.detect(frame))
+    assert s.camera == "in_place"
+    assert s.person is True
+    assert s.lamps["hob"]["on"] is None
+    assert s.hob_on is None
+    assert s.oven_on is None
