@@ -34,15 +34,10 @@ IP_ADDR="192.168.178.239"
 
 Values are read literally (no shell expansion).
 
-Person detection model (35 MB, Apache 2.0, from the OpenCV model zoo, not in git):
-
-```bash
-mkdir -p models
-curl -L -o models/object_detection_yolox_2022nov.onnx \
-  https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx
-```
-
-Without the file stovewatch prints a warning and runs without person detection (`person: null`).
+Person detection model (YOLOX-S, 35 MB, Apache 2.0, from the OpenCV model zoo): downloaded automatically on the
+first start to `models/` (SHA-256 checked, not in git). In a container, mount `models/` as a volume so it is
+downloaded only once. If the download fails, stovewatch prints a warning and runs without person detection
+(`person: null`).
 `--no-person` switches it off, `--person-model` points to another file.
 
 ## Calibrate

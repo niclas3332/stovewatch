@@ -6,6 +6,9 @@ Pre- and post-processing follow the reference code in opencv_zoo/models/object_d
 
 from __future__ import annotations
 
+import hashlib
+import sys
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +16,10 @@ import cv2
 import numpy as np
 
 DEFAULT_MODEL = Path("models/object_detection_yolox_2022nov.onnx")
+MODEL_URL = (
+    "https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx"
+)
+MODEL_SHA256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
 INPUT_SIZE = 640
 STRIDES = (8, 16, 32)
 PERSON_CLASS = 0  # COCO class 0 = person
@@ -22,6 +29,25 @@ PERSON_CLASS = 0  # COCO class 0 = person
 class Person:
     box: tuple[int, int, int, int]  # x0, y0, x1, y1 in frame pixels
     score: float
+
+
+def ensure_model(path: Path, url: str = MODEL_URL, sha256: str = MODEL_SHA256) -> Path:
+    """Download the model if it is missing. The checksum is verified before the file is used."""
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    print(f"downloading person model to {path} ...", file=sys.stderr, flush=True)
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as out:
+        while chunk := resp.read(1 << 20):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != sha256:
+        tmp.unlink()
+        raise ValueError(f"person model checksum mismatch ({url})")
+    tmp.rename(path)
+    return path
 
 
 def _anchors() -> tuple[np.ndarray, np.ndarray]:

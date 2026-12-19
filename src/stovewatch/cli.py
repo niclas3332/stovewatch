@@ -18,7 +18,7 @@ from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import CameraOffline, grab_frame, load_camera_config
 from stovewatch.layout import Calibration, load_layout
-from stovewatch.person import DEFAULT_MODEL, PersonDetector
+from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 
 DEFAULT_ENV = Path.home() / ".reolink"
 DEFAULT_LAYOUT = Path("config/layout.toml")
@@ -78,8 +78,8 @@ def _detector(args: argparse.Namespace) -> PersonDetector | None:
     if args.no_person:
         return None
     try:
-        return PersonDetector(args.person_model)
-    except FileNotFoundError as exc:
+        return PersonDetector(ensure_model(args.person_model))
+    except (OSError, ValueError) as exc:
         print(f"warning: {exc}; running without person detection", file=sys.stderr)
         return None
 
