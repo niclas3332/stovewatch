@@ -79,6 +79,16 @@ night is therefore normal; whether it is dark or the lens is covered has to be d
 (kitchen light state, sun position, a fresh lux value from the motion sensor).
 `watch` adds `camera_offline` after `--offline-after` failed grabs in a row.
 
+### Sessions and events (`watch`)
+
+A single check often cannot tell (person in front, broken frame, camera offline). `watch` therefore keeps the
+last state that was actually seen and adds it as `hob` / `oven` to every result: `on`, `since` (start of the
+session), `minutes`, `held` (`true` = not seen in this check, value kept), `last_seen`, the levels per knob with the
+time each was set, oven temperature and mode. Unknown checks never end or restart a session; only a check that
+sees the stove off does. Every change (`hob_on`, `hob_off` with duration, `level`, `oven_on`, `oven_off`,
+`oven_temp`, `oven_mode`) is appended to `data/state/events.jsonl` and published to `stovewatch/event`.
+The state (`data/state/tracker.json`) survives a restart.
+
 ## MQTT / Home Assistant
 
 `watch` publishes every result when `MQTT_HOST` is set (in the settings file or as environment variable):
@@ -90,11 +100,25 @@ night is therefore normal; whether it is dark or the lens is covered has to be d
 | `MQTT_MOTION_TOPIC` | optional, e.g. `zigbee2mqtt/<motion sensor>`: on `"occupancy": true` the next check runs at once instead of after `--interval` |
 | `MQTT_LANG` | `en` (default) or `de`: entity names in Home Assistant |
 
-Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/status` (`online` / `offline`, last will),
-`homeassistant/device/stovewatch/config` (device discovery). Home Assistant then shows one device with: hob on,
-hob highest level, oven temperature knob, oven mode, oven on, person in view, stove visible, camera moved, no picture, camera connectivity, picture mode, issues,
-last check. `null` values show as "unknown". The service works the same without the motion sensor; it then
+Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/event` (one message per change),
+`stovewatch/status` (`online` / `offline`, last will), `homeassistant/device/stovewatch/config` (device discovery).
+Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per hob knob, oven on,
+oven on since, oven temperature knob, oven mode, state only held, person in view, stove visible, camera moved,
+no picture, camera connectivity, picture mode, issues, last check. Hob and oven entities come from the session
+tracker, so they keep their value while the stove is hidden. `null` values show as "unknown". The service works the same without the motion sensor; it then
 only checks every `--interval` seconds.
+
+## Docker
+
+`ghcr.io/niclas3332/stovewatch:latest` (built by GitHub Actions on every push to `main`). Default command:
+`watch --save`. Settings come from environment variables (`USERNAME_CAM`, `PASSWORD_CAM`, `IP_ADDR`, `MQTT_*`, `TZ`).
+Mounts:
+
+| Path | Content |
+|---|---|
+| `/app/config/calibration` | output of `stovewatch calibrate` (not in the image: kitchen photos) |
+| `/app/data` | `state/` (sessions, events) and `captures/` (training data) |
+| `/app/models` | person model, downloaded on first start |
 
 ## Tests
 
