@@ -109,8 +109,10 @@ tracker, so they keep their value while the stove is hidden. `null` values show 
 only checks every `--interval` seconds.
 
 Fast mode: while the motion sensor reports occupancy, for `--fast-after-motion` minutes (5) after the last motion,
-and while hob or oven are on, `watch` checks every `--fast-interval` seconds (default 0 = back-to-back; one check
-takes about 7 s, mostly waiting for a keyframe from the camera).
+and while hob or oven are on, `watch` keeps the RTSP stream open and checks every key frame (one per
+"Interframe Space" of the camera, 1-2 s; `--fast-interval` adds a pause). Outside fast mode each check opens a short
+connection (~7 s), so the camera WLAN link stays idle. Log lines, MQTT messages and training crops are written on
+every change at once and otherwise once per `--interval`; events always at once.
 
 ## Docker
 

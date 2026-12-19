@@ -1,10 +1,13 @@
-"""Grab single frames from the Reolink camera over RTSP (via ffmpeg)."""
+"""Frames from the Reolink camera over RTSP (via ffmpeg): single grabs or a stream that stays open."""
 
 from __future__ import annotations
 
+import collections
 import os
 import socket
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -122,3 +125,129 @@ def grab_frame(cfg: CameraConfig) -> np.ndarray:
     if frame is None:
         raise CameraOffline("could not decode frame")
     return frame
+
+
+class KeyframeStream:
+    """Keeps the RTSP stream open and decodes only key frames (one per "Interframe Space", 1-2 s).
+
+    One grab_frame() needs ~7 s (connect + wait for a key frame); an open stream delivers every key frame.
+    ffmpeg writes each frame as BMP (no encoding cost) to a pipe; a reader thread keeps the newest one.
+    If ffmpeg ends (camera gone, network), the thread starts it again after a short pause.
+    """
+
+    def __init__(self, cfg: CameraConfig):
+        self.cfg = cfg
+        self._cond = threading.Condition()
+        self._frame: np.ndarray | None = None
+        self._seq = 0
+        self._error = ""
+        self._running = False
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._run, name="keyframe-stream", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if not self._running:
+            return
+        self._running = False
+        proc = self._proc
+        if proc and proc.poll() is None:
+            proc.terminate()
+        if self._thread:
+            self._thread.join(timeout=10)
+        with self._cond:
+            self._frame = None
+
+    def next_frame(self, after: int, timeout_s: float | None = None) -> tuple[int, np.ndarray]:
+        """Wait for a frame newer than sequence number `after`. Raises CameraOffline on timeout."""
+        timeout_s = self.cfg.timeout_s if timeout_s is None else timeout_s
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._seq > after and self._frame is not None, timeout_s):
+                raise CameraOffline(f"stream: no key frame within {timeout_s:.0f}s {self._error}".strip())
+            return self._seq, self._frame
+
+    def _cmd(self) -> list[str]:
+        return [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-rtsp_transport",
+            "tcp",
+            "-timeout",
+            "10000000",  # socket timeout in microseconds: a hanging stream ends ffmpeg
+            "-skip_frame",
+            "nokey",
+            "-i",
+            self.cfg.rtsp_url(),
+            "-an",
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "bmp",
+            "-f",
+            "image2pipe",
+            "-",
+        ]
+
+    def _run(self) -> None:
+        while self._running:
+            if not port_open(self.cfg.host, self.cfg.port):
+                self._error = f"(RTSP port {self.cfg.host}:{self.cfg.port} not reachable)"
+                time.sleep(5)
+                continue
+            err_tail: collections.deque[str] = collections.deque(maxlen=5)
+            self._proc = subprocess.Popen(
+                self._cmd(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+            stderr_thread = threading.Thread(
+                target=self._drain, args=(self._proc.stderr, err_tail), daemon=True
+            )
+            stderr_thread.start()
+            try:
+                self._read_frames(self._proc.stdout)
+            finally:
+                if self._proc.poll() is None:
+                    self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+                stderr_thread.join(timeout=2)
+            # ffmpeg may echo the URL; never let the password reach logs.
+            err = " ".join(err_tail).replace(self.cfg.rtsp_url(), "rtsp://***@" + self.cfg.host)
+            self._error = f"(ffmpeg ended: {err[:200]})" if err else "(ffmpeg ended)"
+            if self._running:
+                time.sleep(2)
+
+    def _read_frames(self, out) -> None:
+        while self._running:
+            head = out.read(6)  # "BM" + file size (little endian)
+            if len(head) < 6 or head[:2] != b"BM":
+                return
+            size = int.from_bytes(head[2:6], "little")
+            rest = out.read(size - 6)
+            if len(rest) < size - 6:
+                return
+            frame = cv2.imdecode(np.frombuffer(head + rest, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                continue
+            with self._cond:
+                self._frame = frame
+                self._seq += 1
+                self._error = ""
+                self._cond.notify_all()
+
+    @staticmethod
+    def _drain(stream, tail: collections.deque) -> None:
+        for line in iter(stream.readline, b""):
+            tail.append(line.decode(errors="replace").strip())

@@ -17,7 +17,7 @@ import numpy as np
 from stovewatch import vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
-from stovewatch.camera import CameraOffline, grab_frame, load_camera_config, load_settings
+from stovewatch.camera import CameraOffline, KeyframeStream, grab_frame, load_camera_config, load_settings
 from stovewatch.layout import Calibration, load_layout
 from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
@@ -162,6 +162,22 @@ def _offline_state(error: str, failures: int) -> dict:
     }
 
 
+def _report_key(status: Status, summary: dict) -> tuple:
+    """Everything that should reach logs, MQTT and captures at once when it changes."""
+    hob, oven = summary["hob"], summary["oven"]
+    return (
+        _state_key(status),
+        tuple(status.issues),
+        hob["on"],
+        hob["held"],
+        tuple(sorted(hob["levels"].items())),
+        oven["on"],
+        oven["held"],
+        oven["temp"],
+        oven["mode"],
+    )
+
+
 def fast_mode(
     summary: dict, occupied: bool, last_motion: float | None, now: float, after_motion: float
 ) -> bool:
@@ -185,30 +201,48 @@ def cmd_watch(args: argparse.Namespace) -> None:
         publisher.start()
     # SIGTERM (docker stop) -> normal exit, so the finally block marks the service offline.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stream = KeyframeStream(cam)
+    seq = 0
+    fast = False
     failures = 0
-    last_key = None
+    last_key = None  # state key of the last saved capture (full frame on change)
+    last_report_key = None
+    last_report = 0.0  # time.monotonic() of the last log line / MQTT message
     last_shift = (0, 0)  # shift of the last frame with the stove in view
     summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
         while True:
             started = time.monotonic()
             try:
-                frame = grab_frame(cam)
+                # Fast mode: keep the stream open and take every key frame (~1-2 s).
+                # Otherwise one short connection per check, so the camera WLAN link stays idle.
+                if fast:
+                    stream.start()
+                    seq, frame = stream.next_frame(seq)
+                else:
+                    stream.stop()
+                    frame = grab_frame(cam)
                 failures = 0
                 status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
                 if status.stove_visible:
                     last_shift = status.shift
                 summary, events = tracker.update(status)
-                out = asdict(status) | {"camera_offline": False} | summary
-                if args.save:
-                    key = _state_key(status)
-                    saved = save_capture(frame, status, calib, args.captures, full=key != last_key)
-                    last_key = key
-                    if saved:
-                        out["saved"] = str(saved)
-                if publisher:
-                    publisher.publish(out)
+                out = asdict(status) | {"camera_offline": False, "fast": fast} | summary
+                # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
+                key = _report_key(status, summary)
+                report = key != last_report_key or time.monotonic() - last_report >= args.interval
+                if report:
+                    last_report_key, last_report = key, time.monotonic()
+                    if args.save:
+                        state_key = _state_key(status)
+                        saved = save_capture(frame, status, calib, args.captures, full=state_key != last_key)
+                        last_key = state_key
+                        if saved:
+                            out["saved"] = str(saved)
+                    if publisher:
+                        publisher.publish(out)
             except CameraOffline as exc:
+                report = True
                 failures += 1
                 out = _offline_state(str(exc), failures)
                 out["camera_offline"] = failures >= args.offline_after
@@ -222,7 +256,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 print(json.dumps({"event": event}), flush=True)
                 if publisher:
                     publisher.publish_event(event)
-            print(json.dumps(out), flush=True)
+            if report:
+                print(json.dumps(out), flush=True)
             fast = fast_mode(
                 summary,
                 publisher.occupied if publisher else False,
@@ -236,9 +271,11 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 # Motion in the kitchen: check right away instead of waiting for the next interval.
                 if publisher.motion.wait(wait):
                     publisher.motion.clear()
+                    fast = True  # someone just came in: open the stream right away
             else:
                 time.sleep(wait)
     finally:
+        stream.stop()
         if publisher:
             publisher.stop()
 
