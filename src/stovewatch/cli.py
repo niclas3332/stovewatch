@@ -18,6 +18,7 @@ from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import CameraOffline, grab_frame, load_camera_config
 from stovewatch.layout import Calibration, load_layout
+from stovewatch.person import DEFAULT_MODEL, PersonDetector
 
 DEFAULT_ENV = Path.home() / ".reolink"
 DEFAULT_LAYOUT = Path("config/layout.toml")
@@ -70,7 +71,25 @@ def save_capture(
 
 def _state_key(status: Status) -> tuple:
     """What counts as a change worth a full frame."""
-    return (status.stove_visible, status.hob_on, status.oven_on, status.mode)
+    return (status.stove_visible, status.hob_on, status.oven_on, status.mode, status.camera, status.person)
+
+
+def _detector(args: argparse.Namespace) -> PersonDetector | None:
+    if args.no_person:
+        return None
+    try:
+        return PersonDetector(args.person_model)
+    except FileNotFoundError as exc:
+        print(f"warning: {exc}; running without person detection", file=sys.stderr)
+        return None
+
+
+def _analyze(frame: np.ndarray, calib, refs, detector: PersonDetector | None, **kw) -> Status:
+    # A black frame shows no people; skip the model there.
+    people = None
+    if detector is not None and vision.lighting_mode(frame) != "dark":
+        people = detector.detect(frame)
+    return analyze(frame, calib, refs, people=people, **kw)
 
 
 def _load_calibration(calib_dir: Path) -> tuple[Calibration, References]:
@@ -112,7 +131,7 @@ def cmd_check(args: argparse.Namespace) -> None:
             )
         )
         sys.exit(2)
-    status = analyze(frame, calib, refs)
+    status = _analyze(frame, calib, refs, _detector(args))
     out = asdict(status)
     if args.save:
         out["saved"] = str(save_capture(frame, status, calib, args.captures, full=True))
@@ -122,6 +141,7 @@ def cmd_check(args: argparse.Namespace) -> None:
 def cmd_watch(args: argparse.Namespace) -> None:
     calib, refs = _load_calibration(args.calibration)
     cam = load_camera_config(args.env)
+    detector = _detector(args)
     failures = 0
     last_key = None
     last_shift = (0, 0)  # shift of the last frame with the stove in view
@@ -130,7 +150,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
         try:
             frame = grab_frame(cam)
             failures = 0
-            status = analyze(frame, calib, refs, last_shift=last_shift)
+            status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
             if status.stove_visible:
                 last_shift = status.shift
             out = asdict(status) | {"camera_offline": False}
@@ -169,6 +189,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     p.add_argument("--calibration", type=Path, default=DEFAULT_CALIB)
     p.add_argument("--captures", type=Path, default=DEFAULT_CAPTURES)
+    p.add_argument("--person-model", type=Path, default=DEFAULT_MODEL, help="YOLOX ONNX file")
+    p.add_argument("--no-person", action="store_true", help="skip person detection")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("calibrate", help="refine layout from reference frames (everything off)")

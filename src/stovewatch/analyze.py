@@ -10,6 +10,7 @@ import numpy as np
 from stovewatch import vision
 from stovewatch.calibrate import References
 from stovewatch.layout import Calibration
+from stovewatch.person import Person, covers
 
 
 @dataclass
@@ -48,6 +49,8 @@ class Status:
     issues: list[str] = field(default_factory=list)
     camera: str = "in_place"  # in_place / moved / no_picture (black or covered: decide with HA context)
     background: dict = field(default_factory=dict)
+    person: bool | None = None  # None: person detection did not run
+    people: list = field(default_factory=list)  # [{"box": [x0, y0, x1, y1], "score": ...}]
 
 
 def camera_position(
@@ -74,14 +77,21 @@ def analyze(
     refs: References,
     th: Thresholds | None = None,
     last_shift: tuple[int, int] = (0, 0),
+    people: list[Person] | None = None,
 ) -> Status:
-    """last_shift: panel shift of the last frame where the stove was visible (used while it is hidden)."""
+    """last_shift: panel shift of the last frame where the stove was visible (used while it is hidden).
+    people: result of the person detection, None if it did not run.
+    """
     th = th or Thresholds()
     lay = calib.layout
     now = datetime.now().isoformat(timespec="seconds")
     mode = vision.lighting_mode(frame)
     camera, background = camera_position(frame, calib, refs, th)
     cam_issues = {"moved": ["camera_moved"], "no_picture": ["no_picture"]}.get(camera, [])
+    person_info = {
+        "person": None if people is None else bool(people),
+        "people": [{"box": list(p.box), "score": p.score} for p in people or []],
+    }
 
     if mode == "dark":
         # Black frame: only light sources are visible. No alignment possible, use calibrated positions.
@@ -106,6 +116,7 @@ def analyze(
             issues=["too_dark_for_knobs", *cam_issues],
             camera=camera,
             background=background,
+            **person_info,
         )
 
     dx, dy, score = vision.align_panel(frame, lay.panel, refs.panels)
@@ -146,6 +157,7 @@ def analyze(
                 ],
                 camera=camera,
                 background=background,
+                **person_info,
             )
         issues.append("unusual_lighting")
 
@@ -169,15 +181,25 @@ def analyze(
     knobs = {}
     for k, (seen, edge) in zip(lay.knobs, present, strict=True):
         ratio = vision.notch_ratio(gray, k, dx, dy)
+        # A knob inside a person's box is not read: fabric or a hand can look like a turned notch.
+        by_person = any(covers(p.box, k.cx + dx, k.cy + dy) for p in people or [])
         if mode == "ir":
             state = "unknown"  # the notch has no contrast under IR light; ratio is kept for data collection
-        elif not seen:
+        elif not seen or by_person:
             state = "unknown"  # covered
         else:
             state = "turned" if ratio > th.knob_turned else "zero"
-        knobs[k.name] = {"state": state, "ratio": round(ratio, 2), "present": seen, "edge": edge}
+        knobs[k.name] = {
+            "state": state,
+            "ratio": round(ratio, 2),
+            "present": seen,
+            "edge": edge,
+            "person": by_person,
+        }
     if any(p is False for p, _ in present):
         issues.append("knobs_covered")
+    if any(v["person"] for v in knobs.values()):
+        issues.append("person_in_front")
 
     def any_turned(kind: str) -> bool:
         return any(knobs[k.name]["state"] == "turned" for k in lay.knobs if k.kind == kind)
@@ -196,4 +218,5 @@ def analyze(
         issues=issues,
         camera=camera,
         background=background,
+        **person_info,
     )

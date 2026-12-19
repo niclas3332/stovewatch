@@ -20,3 +20,7 @@ data/
 *.jpg
 *.jpeg
 *.png
+
+# person detection model (download, see README)
+models/
+*.onnx

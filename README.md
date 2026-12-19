@@ -1,7 +1,7 @@
 # stovewatch
 
 Watches a stove through an IP camera (Reolink RLC-811A, RTSP) and reports whether the hob or the oven is still on.
-Classical image processing with OpenCV, no ML model.
+Classical image processing with OpenCV. One small ML model (YOLOX-S, CPU) only for person detection.
 
 ## What it detects
 
@@ -14,6 +14,7 @@ Classical image processing with OpenCV, no ML model.
 | Camera moved vs. something in front | areas away from the stove (cabinet, tiles, dishwasher, door frame) must still be at their place; if they are, a hidden stove means it is covered | colour, IR |
 | No picture | almost no edges in the whole frame (black or covered lens) | always |
 | Camera offline | RTSP port check + ffmpeg grab | always |
+| Person in the picture | YOLOX-S person detection (~80 ms per frame on a MacBook CPU). Knobs inside a person's box are not read; lamps still count | colour, IR |
 
 The oven indicator lamp is a heating lamp: it goes off when the oven reaches its temperature. It is not a reliable "oven on" signal on its own.
 
@@ -32,6 +33,17 @@ IP_ADDR="192.168.178.239"
 ```
 
 Values are read literally (no shell expansion).
+
+Person detection model (35 MB, Apache 2.0, from the OpenCV model zoo, not in git):
+
+```bash
+mkdir -p models
+curl -L -o models/object_detection_yolox_2022nov.onnx \
+  https://huggingface.co/opencv/object_detection_yolox/resolve/main/object_detection_yolox_2022nov.onnx
+```
+
+Without the file stovewatch prints a warning and runs without person detection (`person: null`).
+`--no-person` switches it off, `--person-model` points to another file.
 
 ## Calibrate
 
@@ -60,7 +72,8 @@ uv run stovewatch watch --interval 30 --save
 
 Output fields: `hob_on`, `oven_on` (`null` = cannot tell), `stove_visible`, `mode` (`color` / `ir` / `dark`),
 per-lamp and per-knob details, `camera` (`in_place` / `moved` / `no_picture`),
-`issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `unusual_lighting`, `too_dark_for_knobs`).
+`person` (`true` / `false` / `null` = not run) with `people` boxes,
+`issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `person_in_front`, `unusual_lighting`, `too_dark_for_knobs`).
 
 IR night mode is kept off on purpose: on a black frame the red lamps are the clearest signal. A black frame at
 night is therefore normal; whether it is dark or the lens is covered has to be decided with outside context
@@ -74,4 +87,5 @@ uv run pytest
 uv run ruff check src tests
 ```
 
-The analysis tests use real frames in `data/samples/` (not in git) and are skipped without them.
+The analysis tests use real frames in `data/samples/` (not in git) and are skipped without them; the person
+tests also need the model file.
