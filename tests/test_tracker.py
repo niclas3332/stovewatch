@@ -1,0 +1,90 @@
+"""Sessions across checks: unknown checks must not end or restart a session."""
+
+import json
+
+from stovewatch.analyze import Status
+from stovewatch.tracker import Tracker
+
+
+def status(time: str, hob_on, hob_4=None, oven_on=False) -> Status:
+    knobs = {"hob_4": {"level": hob_4}} if hob_4 is not None else {}
+    return Status(
+        time=time,
+        mode="color",
+        stove_visible=hob_on is not None,
+        panel_score=0.9,
+        shift=(0, 0),
+        hob_on=hob_on,
+        oven_on=oven_on if hob_on is not None else None,
+        knobs=knobs,
+    )
+
+
+def t(minute: int) -> str:
+    return f"2026-12-20T18:{minute:02d}:00+01:00"
+
+
+def test_person_in_front_keeps_the_session(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(t(0), False, "0"))
+    summary, events = tr.update(status(t(1), True, "5"))
+    assert [e["event"] for e in events] == ["hob_on", "level"]
+    assert summary["hob"]["since"] == t(1)
+
+    # person in front: nothing can be read
+    for m in (2, 3, 4):
+        summary, events = tr.update(status(t(m), None))
+        assert events == []
+        assert summary["hob"]["on"] is True
+        assert summary["hob"]["held"] is True
+        assert summary["hob"]["since"] == t(1)
+        assert summary["hob"]["level"] == "5"
+
+    # person gone, still on 5: same session, no new events
+    summary, events = tr.update(status(t(5), True, "5"))
+    assert events == []
+    assert summary["hob"]["since"] == t(1)
+    assert summary["hob"]["held"] is False
+    assert summary["hob"]["minutes"] == 4
+
+
+def test_camera_offline_keeps_the_session(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(t(0), True, "9"))
+    summary, events = tr.update(None, now=t(30))
+    assert events == []
+    assert summary["hob"]["on"] is True
+    assert summary["hob"]["held"] is True
+    assert summary["hob"]["minutes"] == 30
+
+
+def test_level_changed_while_hidden_is_reported_when_seen(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(t(0), True, "5"))
+    tr.update(status(t(1), None))
+    summary, events = tr.update(status(t(2), True, "2"))
+    assert events == [{"time": t(2), "event": "level", "knob": "hob_4", "from": "5", "to": "2"}]
+    assert summary["hob"]["since"] == t(0)
+    assert summary["hob"]["level"] == "2"
+
+
+def test_off_only_when_seen_off_and_logged(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(t(0), True, "5"))
+    tr.update(status(t(10), None))
+    summary, events = tr.update(status(t(25), False, "0"))
+    assert events[0] == {"time": t(25), "event": "hob_off", "since": t(0), "minutes": 25}
+    assert summary["hob"]["on"] is False
+    assert summary["hob"]["since"] is None
+    log = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    # the very first level seen (5) is part of the session start, not a change
+    assert [e["event"] for e in log] == ["hob_on", "hob_off", "level"]
+    assert (log[2]["from"], log[2]["to"]) == ("5", "0")
+
+
+def test_state_survives_restart(tmp_path):
+    Tracker(tmp_path).update(status(t(0), True, "7"))
+    summary, _ = Tracker(tmp_path).update(status(t(3), None))
+    assert summary["hob"]["on"] is True
+    assert summary["hob"]["since"] == t(0)
+    assert summary["hob"]["level"] == "7"

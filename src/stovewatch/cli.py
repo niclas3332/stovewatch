@@ -21,11 +21,13 @@ from stovewatch.camera import CameraOffline, grab_frame, load_camera_config, loa
 from stovewatch.layout import Calibration, load_layout
 from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
+from stovewatch.tracker import Tracker
 
 DEFAULT_ENV = Path.home() / ".reolink"
 DEFAULT_LAYOUT = Path("config/layout.toml")
 DEFAULT_CALIB = Path("config/calibration")
 DEFAULT_CAPTURES = Path("data/captures")
+DEFAULT_STATE = Path("data/state")
 
 
 def save_capture(
@@ -165,6 +167,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     settings = load_settings(args.env)
     cam = load_camera_config(args.env)
     detector = _detector(args)
+    tracker = Tracker(args.state)
     mq = None if args.no_mqtt else mqtt_config(settings)
     publisher = Publisher(mq) if mq else None
     if publisher:
@@ -183,7 +186,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
                 if status.stove_visible:
                     last_shift = status.shift
-                out = asdict(status) | {"camera_offline": False}
+                summary, events = tracker.update(status)
+                out = asdict(status) | {"camera_offline": False} | summary
                 if args.save:
                     key = _state_key(status)
                     saved = save_capture(frame, status, calib, args.captures, full=key != last_key)
@@ -196,8 +200,16 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 failures += 1
                 out = _offline_state(str(exc), failures)
                 out["camera_offline"] = failures >= args.offline_after
-                if publisher and out["camera_offline"]:
-                    publisher.publish(out)
+                events = []
+                if out["camera_offline"]:
+                    summary, events = tracker.update(None)
+                    out |= summary
+                    if publisher:
+                        publisher.publish(out)
+            for event in events:
+                print(json.dumps({"event": event}), flush=True)
+                if publisher:
+                    publisher.publish_event(event)
             print(json.dumps(out), flush=True)
             wait = max(0.0, args.interval - (time.monotonic() - started))
             if publisher:
@@ -251,6 +263,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")
+    c.add_argument(
+        "--state", type=Path, default=DEFAULT_STATE, help="hob/oven sessions (tracker.json) and events.jsonl"
+    )
     c.set_defaults(func=cmd_watch)
 
     c = sub.add_parser("snapshot", help="save one live frame")

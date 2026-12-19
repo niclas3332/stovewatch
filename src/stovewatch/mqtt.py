@@ -12,6 +12,7 @@ import paho.mqtt.client as mqtt
 
 BASE = "stovewatch"
 STATE_TOPIC = f"{BASE}/state"
+EVENT_TOPIC = f"{BASE}/event"
 AVAILABILITY_TOPIC = f"{BASE}/status"
 DISCOVERY_TOPIC = "homeassistant/device/stovewatch/config"
 
@@ -44,31 +45,68 @@ def _tri(expr: str) -> str:
     return f"{{% if {expr} is none %}}None{{% elif {expr} %}}ON{{% else %}}OFF{{% endif %}}"
 
 
+def _value(expr: str) -> str:
+    """Template for a value that may be null (null -> unknown in HA)."""
+    return f"{{{{ 'None' if {expr} is none else {expr} }}}}"
+
+
 # component id -> (platform, english name, german name, extra options)
+# hob / oven values come from the tracker: they stay while the stove is hidden and change only when seen.
 ENTITIES: dict[str, tuple[str, str, str, dict]] = {
     "hob": (
         "binary_sensor",
         "Hob on",
         "Kochfeld an",
-        {"dev_cla": "heat", "val_tpl": _tri("value_json.hob_on")},
+        {
+            "dev_cla": "heat",
+            "val_tpl": _tri("value_json.hob.on"),
+            "json_attr_t": STATE_TOPIC,
+            "json_attr_tpl": "{{ value_json.hob | tojson }}",
+        },
     ),
-    "oven": (
-        "binary_sensor",
-        "Oven on",
-        "Backofen an",
-        {"dev_cla": "heat", "val_tpl": _tri("value_json.oven_on")},
+    "hob_since": (
+        "sensor",
+        "Hob on since",
+        "Kochfeld an seit",
+        {"dev_cla": "timestamp", "val_tpl": _value("value_json.hob.since")},
     ),
     "hob_level": (
         "sensor",
         "Hob highest level",
         "Kochfeld höchste Stufe",
-        {"val_tpl": "{{ 'None' if value_json.hob_level is none else value_json.hob_level }}"},
+        {"val_tpl": _value("value_json.hob.level")},
+    ),
+    **{
+        f"hob_{i}_level": (
+            "sensor",
+            f"Hob knob {i} level",
+            f"Kochfeld Knopf {i} Stufe",
+            {"val_tpl": _value(f"value_json.hob.levels.hob_{i}")},
+        )
+        for i in range(1, 5)
+    },
+    "oven": (
+        "binary_sensor",
+        "Oven on",
+        "Backofen an",
+        {
+            "dev_cla": "heat",
+            "val_tpl": _tri("value_json.oven.on"),
+            "json_attr_t": STATE_TOPIC,
+            "json_attr_tpl": "{{ value_json.oven | tojson }}",
+        },
+    ),
+    "oven_since": (
+        "sensor",
+        "Oven on since",
+        "Backofen an seit",
+        {"dev_cla": "timestamp", "val_tpl": _value("value_json.oven.since")},
     ),
     "oven_temp": (
         "sensor",
         "Oven temperature knob",
         "Backofen Temperatur",
-        {"val_tpl": "{{ 'None' if value_json.oven_temp is none else value_json.oven_temp }}"},
+        {"val_tpl": _value("value_json.oven.temp")},
     ),
     "oven_mode": (
         "sensor",
@@ -77,7 +115,16 @@ ENTITIES: dict[str, tuple[str, str, str, dict]] = {
         {
             "dev_cla": "enum",
             "ops": ["off", "top_bottom_heat", "fan", "grill", "grill_fan"],
-            "val_tpl": "{{ 'None' if value_json.oven_mode is none else value_json.oven_mode }}",
+            "val_tpl": _value("value_json.oven.mode"),
+        },
+    ),
+    "held": (
+        "binary_sensor",
+        "Stove state only held (not seen now)",
+        "Herdzustand nur gehalten (gerade nicht sichtbar)",
+        {
+            "val_tpl": "{{ 'ON' if value_json.hob.held or value_json.oven.held else 'OFF' }}",
+            "ent_cat": "diagnostic",
         },
     ),
     "person": (
@@ -201,3 +248,7 @@ class Publisher:
 
     def publish(self, state: dict) -> None:
         self.client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
+
+    def publish_event(self, event: dict) -> None:
+        """hob_on / hob_off / level / oven_on / oven_off / oven_temp / oven_mode (not retained)."""
+        self.client.publish(EVENT_TOPIC, json.dumps(event), qos=1, retain=False)
