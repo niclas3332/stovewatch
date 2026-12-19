@@ -1,0 +1,114 @@
+"""Regression tests on real frames from the kitchen camera.
+
+The frames live in data/samples/ (not in git: private kitchen photos). Tests skip without them.
+Expected values were checked by looking at each frame.
+"""
+
+from pathlib import Path
+
+import cv2
+import pytest
+
+from stovewatch.analyze import analyze
+from stovewatch.calibrate import calibrate, load_references
+from stovewatch.layout import load_layout
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLES = ROOT / "data" / "samples"
+REFERENCES = ["f3_off_color_dim.jpg", "f3_off_ir_light.jpg", "f3_off_ir_dark.jpg"]
+
+pytestmark = pytest.mark.skipif(
+    not all((SAMPLES / r).exists() for r in REFERENCES), reason="sample frames not available"
+)
+
+OFF = {
+    "hob_1": "zero",
+    "hob_2": "zero",
+    "hob_3": "zero",
+    "hob_4": "zero",
+    "oven_function": "zero",
+    "oven_temp": "zero",
+}
+
+
+@pytest.fixture(scope="module")
+def calibrated(tmp_path_factory):
+    out = tmp_path_factory.mktemp("calibration")
+    calib = calibrate(load_layout(ROOT / "config" / "layout.toml"), [SAMPLES / r for r in REFERENCES], out)
+    return calib, load_references(calib, out)
+
+
+def run(calibrated, name):
+    frame = cv2.imread(str(SAMPLES / name))
+    assert frame is not None, name
+    calib, refs = calibrated
+    return analyze(frame, calib, refs)
+
+
+@pytest.mark.parametrize(
+    ("name", "knobs"),
+    [
+        ("f3_off_color_dim.jpg", OFF),
+        ("f3_off_color_light.jpg", OFF),
+        ("f3_off_undercabinet.jpg", OFF),
+    ],
+)
+def test_all_off_in_colour(calibrated, name, knobs):
+    s = run(calibrated, name)
+    assert s.stove_visible is True
+    assert s.hob_on is False
+    assert s.oven_on is False
+    assert {k: v["state"] for k, v in s.knobs.items()} == knobs
+
+
+@pytest.mark.parametrize(
+    ("name", "turned"),
+    [
+        ("f3_hob4_on_color.jpg", {"hob_4"}),
+        ("f3_hob3_hob4_on_color.jpg", {"hob_3", "hob_4"}),
+        # only the under-cabinet light on: the panel template fails, the knob check must take over
+        ("f3_hob3_hob4_on_undercabinet.jpg", {"hob_3", "hob_4"}),
+    ],
+)
+def test_hob_on(calibrated, name, turned):
+    s = run(calibrated, name)
+    assert s.stove_visible is True
+    assert s.hob_on is True
+    assert s.lamps["hob"]["on"] is True
+    assert s.oven_on is False
+    assert {k for k, v in s.knobs.items() if v["state"] == "turned"} == turned
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["f3_person_covers.jpg", "f3_person_overexposed.jpg", "f3_person_partly.jpg", "f3_corrupt_frame.jpg"],
+)
+def test_stove_hidden(calibrated, name):
+    s = run(calibrated, name)
+    assert s.stove_visible is False
+    assert s.hob_on is None
+    assert s.oven_on is None
+    assert "stove_not_visible" in s.issues
+
+
+def test_camera_moved(calibrated):
+    """Frame from the earlier camera position: the stove is elsewhere in the picture."""
+    s = run(calibrated, "f2_on_color_light.jpg")
+    assert s.stove_visible is False
+
+
+@pytest.mark.parametrize("name", ["f3_off_ir_light.jpg", "f3_off_ir_dark.jpg"])
+def test_ir_mode_off(calibrated, name):
+    s = run(calibrated, name)
+    assert s.mode == "ir"
+    assert s.stove_visible is True
+    assert s.hob_on is False
+    assert s.oven_on is False
+    assert all(v["state"] == "unknown" for v in s.knobs.values())
+
+
+def test_black_frame(calibrated):
+    s = run(calibrated, "f3_off_color_black.jpg")
+    assert s.mode == "dark"
+    assert s.hob_on is False
+    assert s.oven_on is False

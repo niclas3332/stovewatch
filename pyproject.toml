@@ -1,0 +1,38 @@
+[project]
+name = "stovewatch"
+version = "0.1.0"
+description = "Watches a stove through an IP camera and reports whether hob or oven are still on."
+readme = "README.md"
+authors = [
+    { name = "Niclas", email = "niclas@niclas.xyz" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=1.26,<3",
+    "opencv-python-headless>=4.10,<5",
+]
+
+[project.scripts]
+stovewatch = "stovewatch.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<9",
+    "ruff>=0.7,<1",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"

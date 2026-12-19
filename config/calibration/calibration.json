@@ -1,0 +1,93 @@
+{
+  "layout": {
+    "panel": [
+      2880,
+      1380,
+      3700,
+      1540
+    ],
+    "lamps": {
+      "hob": [
+        3485,
+        1392
+      ],
+      "oven": [
+        3010,
+        1427
+      ]
+    },
+    "oven_window": [
+      3000,
+      1656,
+      3576,
+      1920
+    ],
+    "knobs": [
+      {
+        "name": "oven_function",
+        "kind": "oven",
+        "cx": 2974.2711811997524,
+        "cy": 1484.1343228200371,
+        "r": 29.288993551594018,
+        "notch_deg": 2.0
+      },
+      {
+        "name": "oven_temp",
+        "kind": "oven",
+        "cx": 3062,
+        "cy": 1477,
+        "r": 30,
+        "notch_deg": 349.0
+      },
+      {
+        "name": "hob_1",
+        "kind": "hob",
+        "cx": 3365.1719720496894,
+        "cy": 1455.0818452380952,
+        "r": 28.635053113438516,
+        "notch_deg": 351.0
+      },
+      {
+        "name": "hob_2",
+        "kind": "hob",
+        "cx": 3451.476738977411,
+        "cy": 1448.4656044026365,
+        "r": 28.793021699114576,
+        "notch_deg": 351.0
+      },
+      {
+        "name": "hob_3",
+        "kind": "hob",
+        "cx": 3536.8217790440012,
+        "cy": 1442.4943969610636,
+        "r": 28.94737942161309,
+        "notch_deg": 352.0
+      },
+      {
+        "name": "hob_4",
+        "kind": "hob",
+        "cx": 3620.4592373438527,
+        "cy": 1435.3411406969099,
+        "r": 25.40733061895184,
+        "notch_deg": 358.0
+      }
+    ]
+  },
+  "templates": [
+    "panel_0.png",
+    "panel_1.png",
+    "panel_2.png"
+  ],
+  "frame_size": [
+    3840,
+    2160
+  ],
+  "knob_templates": {
+    "oven_function": "knob_oven_function.png",
+    "oven_temp": "knob_oven_temp.png",
+    "hob_1": "knob_hob_1.png",
+    "hob_2": "knob_hob_2.png",
+    "hob_3": "knob_hob_3.png",
+    "hob_4": "knob_hob_4.png"
+  }
+}
