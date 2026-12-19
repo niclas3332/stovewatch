@@ -162,6 +162,17 @@ def _offline_state(error: str, failures: int) -> dict:
     }
 
 
+def fast_mode(
+    summary: dict, occupied: bool, last_motion: float | None, now: float, after_motion: float
+) -> bool:
+    """Check back-to-back while someone is (or just was) in the kitchen or the stove is on."""
+    if summary.get("hob", {}).get("on") or summary.get("oven", {}).get("on"):
+        return True
+    if occupied:
+        return True
+    return last_motion is not None and now - last_motion < after_motion
+
+
 def cmd_watch(args: argparse.Namespace) -> None:
     calib, refs = _load_calibration(args.calibration)
     settings = load_settings(args.env)
@@ -177,6 +188,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     failures = 0
     last_key = None
     last_shift = (0, 0)  # shift of the last frame with the stove in view
+    summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
         while True:
             started = time.monotonic()
@@ -211,7 +223,15 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 if publisher:
                     publisher.publish_event(event)
             print(json.dumps(out), flush=True)
-            wait = max(0.0, args.interval - (time.monotonic() - started))
+            fast = fast_mode(
+                summary,
+                publisher.occupied if publisher else False,
+                publisher.last_motion if publisher else None,
+                time.monotonic(),
+                args.fast_after_motion * 60,
+            )
+            interval = args.fast_interval if fast else args.interval
+            wait = max(0.0, interval - (time.monotonic() - started))
             if publisher:
                 # Motion in the kitchen: check right away instead of waiting for the next interval.
                 if publisher.motion.wait(wait):
@@ -260,6 +280,15 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--interval", type=float, default=60.0, help="seconds between checks (motion: at once)")
     c.add_argument(
         "--offline-after", type=int, default=3, help="failed grabs in a row before camera_offline=true"
+    )
+    c.add_argument(
+        "--fast-interval",
+        type=float,
+        default=0.0,
+        help="seconds between checks while someone is in the kitchen or the stove is on (0 = back-to-back)",
+    )
+    c.add_argument(
+        "--fast-after-motion", type=float, default=5.0, help="minutes of fast checks after the last motion"
     )
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")

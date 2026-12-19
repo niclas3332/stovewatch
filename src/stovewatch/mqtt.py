@@ -210,7 +210,8 @@ class Publisher:
     def __init__(self, cfg: MqttConfig):
         self.cfg = cfg
         self.motion = threading.Event()  # set when the motion sensor reports occupancy
-        self.last_motion: float | None = None
+        self.last_motion: float | None = None  # time.monotonic() of the last occupancy=true
+        self.occupied = False
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="stovewatch")
         if cfg.user:
             self.client.username_pw_set(cfg.user, cfg.password)
@@ -242,8 +243,11 @@ class Publisher:
             occupied = json.loads(msg.payload).get("occupancy")
         except (ValueError, AttributeError):
             return
+        if occupied is None:
+            return
+        self.occupied = bool(occupied)
         if occupied:
-            self.last_motion = time.time()
+            self.last_motion = time.monotonic()
             self.motion.set()
 
     def publish(self, state: dict) -> None:

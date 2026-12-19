@@ -108,6 +108,10 @@ no picture, camera connectivity, picture mode, issues, last check. Hob and oven 
 tracker, so they keep their value while the stove is hidden. `null` values show as "unknown". The service works the same without the motion sensor; it then
 only checks every `--interval` seconds.
 
+Fast mode: while the motion sensor reports occupancy, for `--fast-after-motion` minutes (5) after the last motion,
+and while hob or oven are on, `watch` checks every `--fast-interval` seconds (default 0 = back-to-back; one check
+takes about 7 s, mostly waiting for a keyframe from the camera).
+
 ## Docker
 
 `ghcr.io/niclas3332/stovewatch:latest` (built by GitHub Actions on every push to `main`). Default command:
