@@ -24,3 +24,4 @@ data/
 # person detection model (download, see README)
 models/
 *.onnx
+.DS_Store
