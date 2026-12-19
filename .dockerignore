@@ -1,0 +1,10 @@
+.git
+.venv
+.pytest_cache
+.ruff_cache
+.DS_Store
+data
+models
+tests
+config/calibration
+**/__pycache__
