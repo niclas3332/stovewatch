@@ -7,6 +7,7 @@ Expected values were checked by looking at each frame.
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 from stovewatch.analyze import analyze
@@ -89,6 +90,18 @@ def test_stove_hidden(calibrated, name):
     assert s.hob_on is None
     assert s.oven_on is None
     assert "stove_not_visible" in s.issues
+
+
+def test_lamp_counts_when_knobs_are_covered(calibrated):
+    """Knobs hidden (here: painted over), hob lamp still visible: the lamp alone must report the hob on."""
+    calib, refs = calibrated
+    frame = cv2.imread(str(SAMPLES / "f3_hob4_on_color.jpg"))
+    rng = np.random.default_rng(0)
+    frame[1410:1600, 2850:3720] = rng.integers(20, 60, size=(190, 870, 3), dtype=np.uint8)
+    s = analyze(frame, calib, refs)
+    assert s.stove_visible is False
+    assert s.hob_on is True
+    assert s.oven_on is None
 
 
 def test_camera_moved(calibrated):

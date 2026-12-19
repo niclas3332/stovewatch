@@ -18,7 +18,10 @@ class Thresholds:
     knobs_visible_min: int = 5  # below panel_visible: at least this many knobs must be found
     fallback_margin: int = 20  # shift search radius (px) when the template score is low
     knob_edge_min: float = 0.3  # knob edge pattern vs reference; covered knobs score lower
-    lamp_contrast: float = 60.0  # lamp peak minus surrounding panel
+    lamp_contrast: float = 60.0  # lamp peak minus surrounding panel (off: <15, on: >200)
+    hidden_lamp_peak: float = 200.0  # stove hidden: a lamp only counts if it is this bright ...
+    hidden_lamp_contrast: float = 100.0  # ... and stands out this much
+    hidden_lamp_search: int = 14  # stove hidden: search radius (px) around the last known lamp position
     lamp_peak_dark: float = 80.0  # dark mode: absolute peak brightness of a lit lamp
     knob_turned: float = 0.65  # notch ratio above this: knob is not at 0
     window_lit_ratio: float = 0.8  # colour mode: oven window brightness / panel brightness
@@ -41,7 +44,14 @@ class Status:
     issues: list[str] = field(default_factory=list)
 
 
-def analyze(frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds | None = None) -> Status:
+def analyze(
+    frame: np.ndarray,
+    calib: Calibration,
+    refs: References,
+    th: Thresholds | None = None,
+    last_shift: tuple[int, int] = (0, 0),
+) -> Status:
+    """last_shift: panel shift of the last frame where the stove was visible (used while it is hidden)."""
     th = th or Thresholds()
     lay = calib.layout
     now = datetime.now().isoformat(timespec="seconds")
@@ -79,14 +89,23 @@ def analyze(frame: np.ndarray, calib: Calibration, refs: References, th: Thresho
         dx, dy, _ = vision.align_panel(frame, lay.panel, refs.panels, margin=th.fallback_margin)
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
         if sum(p for p, _ in present) < th.knobs_visible_min:
+            # Stove (mostly) hidden. A lamp that is still seen glowing counts anyway: the lamps are the
+            # most important signal. Stricter limits here, because whatever covers the panel is unknown.
+            lamps = {}
+            for name, (x, y) in lay.lamps.items():
+                lx, ly = x + last_shift[0], y + last_shift[1]
+                peak, contrast = vision.lamp_contrast(frame, lx, ly, search=th.hidden_lamp_search)
+                on = peak >= th.hidden_lamp_peak and contrast >= th.hidden_lamp_contrast
+                lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
             return Status(
                 time=now,
                 mode=mode,
                 stove_visible=False,
                 panel_score=round(score, 2),
                 shift=(dx, dy),
-                hob_on=None,
-                oven_on=None,
+                hob_on=True if lamps["hob"]["on"] else None,
+                oven_on=True if lamps["oven"]["on"] else None,
+                lamps=lamps,
                 knobs={
                     k.name: {"state": "unknown", "present": p, "edge": e}
                     for k, (p, e) in zip(lay.knobs, present, strict=True)

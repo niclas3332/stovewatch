@@ -124,12 +124,15 @@ def cmd_watch(args: argparse.Namespace) -> None:
     cam = load_camera_config(args.env)
     failures = 0
     last_key = None
+    last_shift = (0, 0)  # shift of the last frame with the stove in view
     while True:
         started = time.monotonic()
         try:
             frame = grab_frame(cam)
             failures = 0
-            status = analyze(frame, calib, refs)
+            status = analyze(frame, calib, refs, last_shift=last_shift)
+            if status.stove_visible:
+                last_shift = status.shift
             out = asdict(status) | {"camera_offline": False}
             if args.save:
                 key = _state_key(status)
