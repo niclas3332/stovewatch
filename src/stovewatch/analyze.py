@@ -49,8 +49,16 @@ class Status:
     issues: list[str] = field(default_factory=list)
     camera: str = "in_place"  # in_place / moved / no_picture (black or covered: decide with HA context)
     background: dict = field(default_factory=dict)
+    hob_level: str | None = None  # highest level of the hob knobs that could be read
+    oven_temp: str | None = None  # oven temperature knob position ("0", "50", ... "max")
+    oven_mode: str | None = None  # oven function knob position
     person: bool | None = None  # None: person detection did not run
     people: list = field(default_factory=list)  # [{"box": [x0, y0, x1, y1], "score": ...}]
+
+
+def nearest_label(scale: list[tuple[float, str]], angle: float) -> str:
+    """Table entry with the smallest circular distance to the measured angle."""
+    return min(scale, key=lambda e: abs((angle - e[0] + 180) % 360 - 180))[1]
 
 
 def camera_position(
@@ -207,6 +215,15 @@ def analyze(
             "edge": edge,
             "person": by_person,
         }
+        if k.mark_deg is not None and mode == "color" and seen and not by_person:
+            # Knob position from the painted line: clockwise angle from 0, then the nearest table entry.
+            mark, depth = vision.find_mark(gray, k, dx, dy)
+            if depth >= vision.MARK_MIN_DEPTH:
+                angle = (mark - k.mark_deg) % 360
+                knobs[k.name]["angle"] = round(angle)
+                knobs[k.name]["mark_depth"] = round(depth, 2)
+                if k.scale in lay.scales:
+                    knobs[k.name]["level"] = nearest_label(lay.scales[k.scale], angle)
     if any(p is False for p, _ in present):
         issues.append("knobs_covered")
     if any(v["person"] for v in knobs.values()):
@@ -222,10 +239,14 @@ def analyze(
             return False
         return None
 
+    hob_levels = [knobs[k.name]["level"] for k in lay.knobs if k.kind == "hob" and "level" in knobs[k.name]]
     return Status(
         time=now,
         mode=mode,
         stove_visible=True,
+        hob_level=max(hob_levels, key=int) if hob_levels else None,
+        oven_temp=knobs.get("oven_temp", {}).get("level"),
+        oven_mode=knobs.get("oven_function", {}).get("level"),
         panel_score=round(score, 2),
         shift=(dx, dy),
         hob_on=on([lamps["hob"]["on"]], "hob"),

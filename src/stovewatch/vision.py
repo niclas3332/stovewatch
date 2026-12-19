@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -14,6 +15,13 @@ _CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 # Ring used to read a knob: between these fractions of the cap radius the notch is clearly visible.
 RING_INNER, RING_OUTER = 0.85, 1.10
 NOTCH_HALF_WIDTH_DEG = 12
+# Painted line on the cap face (from the notch towards the centre). Read on a ring inside the cap edge,
+# where the cap is bright in every direction, so the line stays visible at any knob position
+# (the notch alone disappears in the shadow of the recess when the knob points left).
+MARK_INNER, MARK_OUTER = 0.5, 0.85
+MARK_SMOOTH_DEG = 15  # slow brightness change around the cap is removed with this window
+MARK_CALIB_DEPTH = 0.1  # calibration (knob at 0): painted line 0.13-0.40
+MARK_MIN_DEPTH = 0.07  # while turned the line is fainter on the shaded lower half (good reads: >= 0.08)
 
 
 def to_gray(frame: np.ndarray) -> np.ndarray:
@@ -109,11 +117,41 @@ def notch_ratio(gray: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0) -> float
     return float(prof[idx].mean() / max(np.median(rest), 1.0))
 
 
+def find_mark(
+    gray: np.ndarray,
+    knob: Knob,
+    dx: int = 0,
+    dy: int = 0,
+    ring: tuple[float, float] = (MARK_INNER, MARK_OUTER),
+    smooth: int = MARK_SMOOTH_DEG,
+) -> tuple[float, float]:
+    """Direction of the painted line (0 = up, clockwise) and its depth (relative darkness, ~0.2-0.5).
+
+    The slow brightness change around the cap (light from above) is removed first, so only the
+    narrow dark line is left.
+    """
+    angles = np.radians(np.arange(360))
+    radii = np.linspace(ring[0], ring[1], 10) * knob.r
+    xs = knob.cx + dx + np.outer(radii, np.sin(angles))
+    ys = knob.cy + dy - np.outer(radii, np.cos(angles))
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0).astype(np.float32)
+    prof = cv2.remap(blurred, xs.astype(np.float32), ys.astype(np.float32), cv2.INTER_LINEAR).mean(axis=0)
+    detail = _circular_window_mean(prof - _circular_window_mean(prof, smooth), 3)
+    a = int(np.argmin(detail))
+    return float(a), float(-detail[a] / max(float(np.median(prof)), 1.0))
+
+
 def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
     """Find the exact centre and radius of the bright cap and the notch direction.
 
     Use only on a reference frame where every knob is at 0 and the kitchen light is on.
     """
+    if not knob.refine:
+        fixed = replace(knob)
+        fixed.notch_deg = find_notch(gray, fixed)
+        mark, depth = find_mark(gray, fixed)
+        fixed.mark_deg = mark if depth >= MARK_CALIB_DEPTH else None
+        return fixed
     h = int(knob.r * 1.6)
     x, y = round(knob.cx), round(knob.cy)
     patch = cv2.GaussianBlur(gray[y - h : y + h + 1, x - h : x + h + 1], (5, 5), 0)
@@ -134,12 +172,17 @@ def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
     m = cv2.moments(hull)
     hx, hy = m["m10"] / m["m00"], m["m01"] / m["m00"]
     radius = math.sqrt(m["m00"] / math.pi)  # radius of a circle with the hull's area
-    refined = Knob(knob.name, knob.kind, cx=x - h + hx, cy=y - h + hy, r=radius)
+    refined = Knob(knob.name, knob.kind, cx=x - h + hx, cy=y - h + hy, r=radius, scale=knob.scale)
     moved = math.hypot(refined.cx - knob.cx, refined.cy - knob.cy)
     if radius < 0.75 * knob.r or moved > 0.5 * knob.r:
         # Segmentation caught only part of the cap (e.g. a highlight). Trust the hand-entered layout.
-        refined = Knob(knob.name, knob.kind, cx=knob.cx, cy=knob.cy, r=knob.r)
+        refined = Knob(knob.name, knob.kind, cx=knob.cx, cy=knob.cy, r=knob.r, scale=knob.scale)
     refined.notch_deg = find_notch(gray, refined)
+    # Zero direction for reading the knob angle. With a painted line this is the line; on a bare cap
+    # the inner end of the notch (it turns with the knob too, but hides in the shadow when turned left).
+    mark, depth = find_mark(gray, refined)
+    refined.mark_deg = mark if depth >= MARK_CALIB_DEPTH else None
+    refined.scale = knob.scale
     return refined
 
 

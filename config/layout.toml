@@ -21,36 +21,60 @@ name = "oven_function"
 kind = "oven"
 pos = [2968, 1485]
 r = 34
+scale = "oven_function"
 
 [[knob]]
 name = "oven_temp"
 kind = "oven"
 pos = [3062, 1477]
 r = 30
+refine = false  # segmentation only catches a highlight on this cap; position set by hand
+scale = "oven_temp"
 
 [[knob]]
 name = "hob_1"
 kind = "hob"
 pos = [3358, 1456]
 r = 34
+scale = "hob"
 
 [[knob]]
 name = "hob_2"
 kind = "hob"
 pos = [3445, 1449]
 r = 36
+scale = "hob"
 
 [[knob]]
 name = "hob_3"
 kind = "hob"
 pos = [3531, 1443]
 r = 34
+scale = "hob"
 
 [[knob]]
 name = "hob_4"
 kind = "hob"
 pos = [3625, 1439]
 r = 30
+scale = "hob"
+
+# Knob positions: clockwise angle from 0 (degrees) -> label. Measured with the painted line on each cap,
+# turning slowly through every position (video 2026-12-20). The nearest angle wins.
+# The hob table was measured on hob_4; the four hob knobs are the same part.
+[scales.hob]
+angles = [0, 46, 74, 98, 120, 143, 171, 198, 233, 272]
+labels = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+[scales.oven_temp]
+angles = [0, 45, 93, 133, 174, 227, 304]
+labels = ["0", "50", "100", "150", "200", "250", "max"]
+
+# Order on the knob (user): top/bottom heat, fan, grill, grill with fan.
+# "fan" (~140) was only seen on one half-broken video frame: estimate, check once.
+[scales.oven_function]
+angles = [0, 72, 140, 196, 274]
+labels = ["off", "top_bottom_heat", "fan", "grill", "grill_fan"]
 
 # Areas away from the stove. If they are still where they were, the camera has not moved
 # (even if a person stands in front of the stove). Rect = [x0, y0, x1, y1].

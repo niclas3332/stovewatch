@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -10,6 +10,41 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.layout import Calibration, Layout
+
+
+def _move(rect, dx: int, dy: int):
+    x0, y0, x1, y1 = rect
+    return (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+
+
+def shift_layout(layout: Layout, dx: int, dy: int) -> Layout:
+    return Layout(
+        panel=_move(layout.panel, dx, dy),
+        lamps={n: (x + dx, y + dy) for n, (x, y) in layout.lamps.items()},
+        oven_window=_move(layout.oven_window, dx, dy),
+        knobs=[replace(k, cx=k.cx + dx, cy=k.cy + dy) for k in layout.knobs],
+        background={n: _move(r, dx, dy) for n, r in layout.background.items()},
+        scales=layout.scales,
+    )
+
+
+def previous_shift(layout: Layout, frame: np.ndarray, out_dir: Path) -> tuple[int, int]:
+    """Camera shift of `frame` against layout.toml, measured via the previous calibration in out_dir."""
+    path = out_dir / "calibration.json"
+    if not path.exists():
+        return (0, 0)
+    old = Calibration.load(path)
+    try:
+        templates = [_read_gray(out_dir / n) for n in old.templates]
+    except ValueError:
+        return (0, 0)
+    ox, oy = old.layout_shift
+    dx, dy, score = vision.align_panel(frame, _move(layout.panel, ox, oy), templates)
+    if score < 0.6:
+        raise ValueError(
+            f"reference does not match the previous calibration (score {score:.2f}); fix layout.toml"
+        )
+    return (ox + dx, oy + dy)
 
 
 def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibration:
@@ -27,6 +62,11 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         if frame is None:
             raise ValueError(f"cannot read {path}")
 
+    # The camera may have slipped since layout.toml was written. The previous calibration knows where
+    # its panel was; the new reference is aligned to it and the whole layout moves along.
+    shift = previous_shift(layout, frames[0], out_dir)
+    if shift != (0, 0):
+        layout = shift_layout(layout, *shift)
     gray = vision.to_gray(frames[0])
     knobs = [vision.refine_knob(gray, k) for k in layout.knobs]
     refined = Layout(
@@ -35,12 +75,21 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         oven_window=layout.oven_window,
         knobs=knobs,
         background=layout.background,
+        scales=layout.scales,
     )
 
+    # Further references may come from an older camera position: cut their templates where their
+    # panel actually is (aligned to the first reference).
+    first = vision.panel_template(frames[0], layout.panel)
+    offsets = [(0, 0)]
+    for frame in frames[1:]:
+        dx, dy, _ = vision.align_panel(frame, layout.panel, [first])
+        offsets.append((dx, dy))
+
     templates = []
-    for i, frame in enumerate(frames):
+    for i, (frame, (dx, dy)) in enumerate(zip(frames, offsets, strict=True)):
         name = f"panel_{i}.png"
-        cv2.imwrite(str(out_dir / name), vision.panel_template(frame, layout.panel))
+        cv2.imwrite(str(out_dir / name), vision.panel_template(frame, _move(layout.panel, dx, dy)))
         templates.append(name)
 
     knob_templates = {}
@@ -52,9 +101,9 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
     background_templates: dict[str, list[str]] = {}
     for area, rect in layout.background.items():
         background_templates[area] = []
-        for i, frame in enumerate(frames):
+        for i, (frame, (dx, dy)) in enumerate(zip(frames, offsets, strict=True)):
             name = f"bg_{area}_{i}.png"
-            cv2.imwrite(str(out_dir / name), vision.background_template(frame, rect))
+            cv2.imwrite(str(out_dir / name), vision.background_template(frame, _move(rect, dx, dy)))
             background_templates[area].append(name)
 
     h, w = frames[0].shape[:2]
@@ -64,6 +113,7 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         frame_size=(w, h),
         knob_templates=knob_templates,
         background_templates=background_templates,
+        layout_shift=shift,
     )
     calib.save(out_dir / "calibration.json")
 

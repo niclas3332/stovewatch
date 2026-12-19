@@ -10,6 +10,7 @@ Classical image processing with OpenCV. One small ML model (YOLOX-S, CPU) only f
 | Hob indicator lamp, oven indicator lamp | bright spot vs. surrounding panel at a calibrated position | colour, IR, dark |
 | Oven window (oven light) | brightness of the window vs. the panel | colour, dark (IR: own threshold) |
 | Knob positions | each knob has a dark notch; at 0 it points up. Brightness at the calibrated notch position vs. the rest of the cap | colour only |
+| Knob levels | a dark line painted on each cap (notch towards the centre) is found on a ring at 0.5-0.85 r; its clockwise angle from 0 is matched to the nearest entry of the knob's table in `layout.toml` (`[scales.*]`, measured from a video turning every knob through all positions) | colour only |
 | Stove in view | panel template match; if that fails (unusual light), the knobs must still be found (circle + edge pattern) | colour, IR |
 | Camera moved vs. something in front | areas away from the stove (cabinet, tiles, dishwasher, door frame) must still be at their place; if they are, a hidden stove means it is covered | colour, IR |
 | No picture | almost no edges in the whole frame (black or covered lens) | always |
@@ -42,7 +43,10 @@ downloaded only once. If the download fails, stovewatch prints a warning and run
 
 ## Calibrate
 
-Whenever the camera is moved:
+If the camera slipped only a little, just take a new reference: `calibrate` aligns it with the previous
+calibration in the output directory and moves the whole layout by the measured shift (stored as `layout_shift`).
+
+Whenever the camera is moved a lot:
 
 1. Adjust the rough positions in `config/layout.toml` (panel, lamps, oven window, knobs).
 2. Take reference frames with everything off: first one in colour with the kitchen light on, further ones in IR mode.
@@ -66,7 +70,7 @@ uv run stovewatch watch --interval 60 --save
 `--save` collects training data under `data/captures/`: one crop per knob and one line in `<day>/log.jsonl` on every check, the full frame and an annotated panel crop only when the state changes (`watch`) or always (`check`).
 
 Output fields: `hob_on`, `oven_on` (`null` = cannot tell), `stove_visible`, `mode` (`color` / `ir` / `dark`),
-per-lamp and per-knob details, `camera` (`in_place` / `moved` / `no_picture`),
+`hob_level` (highest hob level), `oven_temp`, `oven_mode`, per-lamp and per-knob details (`angle`, `level`), `camera` (`in_place` / `moved` / `no_picture`),
 `person` (`true` / `false` / `null` = not run) with `people` boxes,
 `issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `person_in_front`, `unusual_lighting`, `too_dark_for_knobs`).
 
@@ -88,7 +92,7 @@ night is therefore normal; whether it is dark or the lens is covered has to be d
 
 Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/status` (`online` / `offline`, last will),
 `homeassistant/device/stovewatch/config` (device discovery). Home Assistant then shows one device with: hob on,
-oven on, person in view, stove visible, camera moved, no picture, camera connectivity, picture mode, issues,
+hob highest level, oven temperature knob, oven mode, oven on, person in view, stove visible, camera moved, no picture, camera connectivity, picture mode, issues,
 last check. `null` values show as "unknown". The service works the same without the motion sensor; it then
 only checks every `--interval` seconds.
 

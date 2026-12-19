@@ -18,6 +18,9 @@ class Knob:
     cy: float
     r: float
     notch_deg: float | None = None  # direction of the notch when the knob is at 0 (0 = up, clockwise)
+    mark_deg: float | None = None  # direction of the painted line on the cap at 0 (None: no line found)
+    scale: str | None = None  # name of the position table in Layout.scales
+    refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
 
 
 @dataclass
@@ -27,6 +30,8 @@ class Layout:
     oven_window: Rect
     knobs: list[Knob]
     background: dict[str, Rect] = field(default_factory=dict)  # areas away from the stove
+    # scale name -> [(clockwise angle from 0, label), ...]
+    scales: dict[str, list[tuple[float, str]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -38,6 +43,7 @@ class Calibration:
     knob_templates: dict[str, str] = field(default_factory=dict)  # knob name -> gray patch file (reference)
     # background area name -> one template file per reference frame
     background_templates: dict[str, list[str]] = field(default_factory=dict)
+    layout_shift: tuple[int, int] = (0, 0)  # camera shift against layout.toml at calibration time
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2))
@@ -52,6 +58,7 @@ class Calibration:
             oven_window=tuple(lay["oven_window"]),
             knobs=[Knob(**k) for k in lay["knobs"]],
             background={k: tuple(v) for k, v in lay.get("background", {}).items()},
+            scales={k: [tuple(p) for p in v] for k, v in lay.get("scales", {}).items()},
         )
         return cls(
             layout=layout,
@@ -59,6 +66,7 @@ class Calibration:
             frame_size=tuple(data["frame_size"]),
             knob_templates=data.get("knob_templates", {}),
             background_templates=data.get("background_templates", {}),
+            layout_shift=tuple(data.get("layout_shift", (0, 0))),
         )
 
 
@@ -69,8 +77,20 @@ def load_layout(path: Path) -> Layout:
         lamps={name: tuple(v["pos"]) for name, v in data["lamps"].items()},
         oven_window=tuple(data["oven_window"]["rect"]),
         knobs=[
-            Knob(name=k["name"], kind=k["kind"], cx=k["pos"][0], cy=k["pos"][1], r=k["r"])
+            Knob(
+                name=k["name"],
+                kind=k["kind"],
+                cx=k["pos"][0],
+                cy=k["pos"][1],
+                r=k["r"],
+                scale=k.get("scale"),
+                refine=k.get("refine", True),
+            )
             for k in data["knob"]
         ],
         background={name: tuple(rect) for name, rect in data.get("background", {}).items()},
+        scales={
+            name: list(zip(t["angles"], t["labels"], strict=True))
+            for name, t in data.get("scales", {}).items()
+        },
     )

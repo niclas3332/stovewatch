@@ -58,6 +58,28 @@ ENTITIES: dict[str, tuple[str, str, str, dict]] = {
         "Backofen an",
         {"dev_cla": "heat", "val_tpl": _tri("value_json.oven_on")},
     ),
+    "hob_level": (
+        "sensor",
+        "Hob highest level",
+        "Kochfeld höchste Stufe",
+        {"val_tpl": "{{ 'None' if value_json.hob_level is none else value_json.hob_level }}"},
+    ),
+    "oven_temp": (
+        "sensor",
+        "Oven temperature knob",
+        "Backofen Temperatur",
+        {"val_tpl": "{{ 'None' if value_json.oven_temp is none else value_json.oven_temp }}"},
+    ),
+    "oven_mode": (
+        "sensor",
+        "Oven mode",
+        "Backofen Modus",
+        {
+            "dev_cla": "enum",
+            "ops": ["off", "top_bottom_heat", "fan", "grill", "grill_fan"],
+            "val_tpl": "{{ 'None' if value_json.oven_mode is none else value_json.oven_mode }}",
+        },
+    ),
     "person": (
         "binary_sensor",
         "Person in view",
