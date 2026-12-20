@@ -258,12 +258,18 @@ def fast_mode(
 
 
 def cmd_watch(args: argparse.Namespace) -> None:
-    calib, refs = _load_calibration(args.calibration)
+    # New installation without calibration.json: wait for the setup page of the web UI (setup mode)
+    setup_needed = not (args.calibration / "calibration.json").exists()
+    if setup_needed:
+        calib, refs = stove.placeholder_calibration(), None
+        print("no calibration yet: mark the stove on the setup page of the web UI", file=sys.stderr, flush=True)
+    else:
+        calib, refs = _load_calibration(args.calibration)
     settings = load_settings(args.env)
     cam = load_camera_config(args.env)
     detector = _detector(args)
     store = Store(args.state)
-    if store.active_setup() is None:
+    if store.active_setup() is None and not setup_needed:
         # installation from before setups (layout.toml): its description becomes the first setup, same names
         store.add_setup(stove.from_calibration(calib), None)
     if args.save and args.captures.exists():
@@ -355,7 +361,19 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     if ml:
                         ml.reader.dirty.set()  # models of knobs that are gone are not read any more
                     last_shift = (0, 0)
+                    setup_needed = False
                     print("new setup loaded", file=sys.stderr, flush=True)
+            # -- setup mode: only keep the camera picture fresh for the setup page --------------------------------
+            if setup_needed:
+                now = datetime.now().astimezone().isoformat(timespec="seconds")
+                try:
+                    frame = grab_frame(cam)
+                    calib.frame_size = (frame.shape[1], frame.shape[0])
+                    live.update(out={"setup_needed": True, "camera_offline": False, "time": now}, frame=frame)
+                except CameraOffline as exc:
+                    live.update(out={"setup_needed": True, "camera_offline": True, "error": str(exc), "time": now})
+                live.reload.wait(args.interval)
+                continue
             # ---------------------------------------------------------------------------------------------------
             try:
                 # Fast mode: keep the stream open and take every key frame (~1-2 s).

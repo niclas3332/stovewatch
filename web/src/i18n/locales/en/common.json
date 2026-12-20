@@ -246,6 +246,7 @@
       "panel": "Control panel",
       "knob": "Knob crops",
       "learn": "Learning pictures",
+      "sample": "Corrections & imports",
       "data": "Data",
       "other": "Other"
     },
@@ -291,6 +292,7 @@
       "panel": "Control panel",
       "knob": "Knobs",
       "learn": "Learning pictures",
+      "sample": "Corrections & imports",
       "data": "Data",
       "other": "Other"
     },

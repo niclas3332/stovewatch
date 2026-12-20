@@ -246,6 +246,7 @@
       "panel": "Bedienfeld",
       "knob": "Knopf-Ausschnitte",
       "learn": "Einlernbilder",
+      "sample": "Korrekturen & Importe",
       "data": "Daten",
       "other": "Sonstiges"
     },
@@ -291,6 +292,7 @@
       "panel": "Bedienfeld",
       "knob": "Knöpfe",
       "learn": "Einlernbilder",
+      "sample": "Korrekturen & Importe",
       "data": "Daten",
       "other": "Sonstiges"
     },

@@ -204,3 +204,19 @@ def test_gallery_needs_login(tmp_path):
 
 def test_summary_of_an_empty_dir(tmp_path):
     assert summary(FileIndex(tmp_path).entries())["total"] == 0
+
+
+def test_corrections_and_imports_are_training_pictures():
+    from stovewatch.files import classify
+
+    e = classify("corrections/20261220/20261220-181500_knob_hob_1.png", 10, 0)
+    assert (e.kind, e.info["element"], e.info["source"], e.time) == (
+        "sample",
+        "knob:hob_1",
+        "correction",
+        "2026-12-20T18:15:00",
+    )
+    assert classify("corrections/20261220/20261220-181500_window.png", 10, 0).info["element"] == "window"
+    e = classify("import/knob/hob_2/abc123.jpg", 10, 0)
+    assert (e.kind, e.info["element"], e.info["source"]) == ("sample", "knob:hob_2", "import")
+    assert classify("import/window/abc.png", 10, 0).info["element"] == "window"

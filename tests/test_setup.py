@@ -247,3 +247,101 @@ def test_night_templates_need_the_same_picture_size(tmp_path):
     out = stove.carry_night_templates(old, new, tmp_path, tmp_path, "setup-x")
     assert out["kept"] == 0 and "picture size" in out["dropped"]
     assert new.templates == ["setup-x/panel_0.png"]
+
+
+def test_new_installation_without_calibration_is_set_up_from_the_web(tmp_path, app):
+    """No calibration.json yet (new user): the web UI starts with an empty setup, marking + apply writes the first
+    calibration and asks the watch loop to load it."""
+    marked_setup = marked(app[0])  # a valid setup to mark (positions of the sample stove)
+    calib = stove.placeholder_calibration()
+    calib_dir = tmp_path / "new" / "calibration"
+    calib_dir.mkdir(parents=True)
+    state = tmp_path / "new" / "state"
+    store = Store(state)
+    live = LiveState()
+    frame = picture()
+    calib.frame_size = (frame.shape[1], frame.shape[0])  # the watch loop sets it from the first picture
+    live.update(out={"setup_needed": True, "camera_offline": False}, frame=frame)
+    learning = Learning(calib, state, None, store=store)
+    client = TestClient(
+        create_app(
+            live,
+            calib,
+            USER,
+            PASSWORD,
+            state,
+            tmp_path / "cap2",
+            None,
+            learning=learning,
+            store=store,
+            calib_dir=calib_dir,
+        )
+    )
+    assert client.post("/api/login", json={"username": USER, "password": PASSWORD}).status_code == 200
+    assert client.get("/api/status").json()["setup_needed"] is True
+    state_now = client.get("/api/setup").json()
+    assert state_now["setup"]["knobs"] == [] and state_now["can_apply"]
+    assert client.get("/api/setup/picture").status_code == 200
+    r = client.post("/api/setup/apply", json={"setup": marked_setup})
+    assert r.status_code == 200, r.text
+    assert (calib_dir / "calibration.json").exists() and live.reload.is_set()
+    assert store.active_setup() is not None
+    new = Calibration.load(calib_dir / "calibration.json")
+    assert len(new.layout.knobs) == len(marked_setup["knobs"])
+    load_references(new, calib_dir)  # the watch loop can load it
+
+
+def test_watch_starts_in_setup_mode_and_loads_the_first_setup(tmp_path, app, monkeypatch):
+    """`watch` without calibration.json: keeps the picture fresh, after "apply" it loads the setup and checks."""
+    from stovewatch import cli
+
+    marked_setup = marked(app[0])
+    for k in ("MQTT_HOST", "ONVIF_USER", "IP_ADDR", "USERNAME_CAM", "PASSWORD_CAM"):
+        monkeypatch.delenv(k, raising=False)
+    env = tmp_path / "w" / ".env"
+    env.parent.mkdir()
+    env.write_text("USERNAME_CAM=admin\nPASSWORD_CAM=pw\nIP_ADDR=192.0.2.9\n")
+    calib_dir = tmp_path / "w" / "calibration"
+    calib_dir.mkdir()
+    apps: list = []
+    monkeypatch.setattr(cli, "start_web", lambda a, port: apps.append(a))
+    calls = {"n": 0}
+    outs: list = []
+
+    def grab(cam):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the user marks the stove and applies, while the loop is in setup mode
+            client = TestClient(apps[0])
+            assert client.post("/api/login", json={"username": "admin", "password": "pw"}).status_code == 200
+            assert client.get("/api/status").json()["setup_needed"] is True
+            assert client.post("/api/setup/apply", json={"setup": marked_setup}).status_code == 200
+        if calls["n"] == 4:
+            status = TestClient(apps[0])
+            status.post("/api/login", json={"username": "admin", "password": "pw"})
+            outs.append(status.get("/api/status").json())
+            raise KeyboardInterrupt
+        return picture()
+
+    monkeypatch.setattr(cli, "grab_frame", grab)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(
+            [
+                "--env",
+                str(env),
+                "--calibration",
+                str(calib_dir),
+                "--captures",
+                str(tmp_path / "w" / "cap"),
+                "--no-person",
+                "watch",
+                "--state",
+                str(tmp_path / "w" / "state"),
+                "--interval",
+                "0.01",
+                "--no-mqtt",
+                "--no-ml",
+            ]
+        )
+    assert (calib_dir / "calibration.json").exists()
+    last = outs[-1]
+    assert "setup_needed" not in last and "hob" in last  # a normal check ran with the new setup

@@ -390,6 +390,19 @@ def stove_area(layout: Layout) -> Rect:
     )
 
 
+def placeholder_calibration() -> Calibration:
+    """Stand-in for a new installation without calibration.json: no knobs, no lamps. The watch loop only keeps the
+    camera picture fresh for the setup page until a setup is applied."""
+    return Calibration(layout=Layout(panel=(0, 0, 1, 1), lamps={}, oven_window=None, knobs=[]), frame_size=(0, 0))
+
+
+def is_placeholder(calib: Calibration) -> bool:
+    return not calib.layout.knobs
+
+
+EMPTY_SETUP = {"version": VERSION, "panel": [0.3, 0.5, 0.7, 0.7], "knobs": [], "lamps": [], "oven_window": None}
+
+
 def reference_path(calib_dir: Path) -> Path:
     return calib_dir / "reference.jpg"
 

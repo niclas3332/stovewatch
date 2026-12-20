@@ -1706,7 +1706,10 @@ def create_app(
 
     @app.get("/api/setup")
     def setup_state():
-        data = active_data() or setups.from_calibration(calib)
+        if setups.is_placeholder(calib):
+            data = active_data() or dict(setups.EMPTY_SETUP)  # new installation: nothing marked yet
+        else:
+            data = active_data() or setups.from_calibration(calib)
         return {
             "setup": data,
             "frame_size": list(calib.frame_size),
@@ -1776,7 +1779,11 @@ def create_app(
             take_picture()
         try:
             new, reference, night = setups.apply_setup(
-                clean, pending["frame"], calib_dir, calib, learning.default_scales()
+                clean,
+                pending["frame"],
+                calib_dir,
+                None if setups.is_placeholder(calib) else calib,
+                learning.default_scales(),
             )
         except ValueError as e:
             raise HTTPException(400, str(e)) from None

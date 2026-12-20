@@ -10,6 +10,8 @@ Kinds (nothing is left out: whatever matches no rule is "other"):
 - stove:  cooking/<day>/<stamp>.jpg     cooking photo (stove crop) while the stove is on
 - knob:   knobs/<knob>/<stamp>_<mode>_<state>.png   knob crop of a check (training data)
 - learn:  learn/<run>/<NN>_<label>/<hhmmss>_<n>.png  knob crop of a learning run (sure label)
+- sample: corrections/<day>/<stamp>_<element>.png (correction by the user) and import/<kind>/[<name>/]<file>
+          (pictures of other stoves, `stovewatch import-samples`): training pictures with a known label
 - data:   .json / .jsonl / .txt / .csv  logs and labels
 - other:  anything else
 """
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-KINDS = ("frame", "stove", "panel", "knob", "learn", "data", "other")
+KINDS = ("frame", "stove", "panel", "knob", "learn", "sample", "data", "other")
 REFRESH_S = 60.0
 
 DAY_RE = re.compile(r"^\d{8}$")
@@ -36,6 +38,8 @@ KNOB_RE = re.compile(rf"^({STAMP})_([a-z]+)_([a-z_]+)\.png$")
 RUN_RE = re.compile(rf"^({STAMP})_([A-Za-z0-9_]+)$")
 STEP_RE = re.compile(r"^(\d{2})_([A-Za-z0-9_]+)$")
 CROP_RE = re.compile(r"^(\d{6})_(\d+)\.png$")
+CORRECTION_RE = re.compile(rf"^({STAMP})_([a-z]+)(?:_([A-Za-z0-9_]+))?\.png$")
+IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 DATA_EXT = {".json", ".jsonl", ".txt", ".csv", ".log"}
 # a path the API accepts: plain names separated by "/", no "..", no hidden files
 PATH_RE = re.compile(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -88,6 +92,18 @@ def classify(rel: str, size: int, mtime: float) -> Entry:
         kind = "learn"
         stamp = f"{run.group(1)[:8]}-{m.group(1)}"
         info = {"run": parts[1], "step": int(step.group(1)), "label": step.group(2)}
+    elif (
+        len(parts) == 3
+        and parts[0] == "corrections"
+        and DAY_RE.match(parts[1])
+        and (m := CORRECTION_RE.match(name))
+    ):
+        kind, stamp = "sample", m.group(1)
+        element = f"{m.group(2)}:{m.group(3)}" if m.group(3) else m.group(2)
+        info = {"source": "correction", "element": element}
+    elif 3 <= len(parts) <= 4 and parts[0] == "import" and os.path.splitext(name)[1].lower() in IMAGE_EXT:
+        kind = "sample"
+        info = {"source": "import", "element": ":".join(parts[1:-1])}
     elif os.path.splitext(name)[1].lower() in DATA_EXT:
         kind = "data"
     if kind in ("frame", "panel", "stove", "knob"):

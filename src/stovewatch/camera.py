@@ -34,8 +34,9 @@ class CameraConfig:
     user: str
     password: str
     port: int = 554
-    stream: str = "h264Preview_01_main"
+    stream: str = "h264Preview_01_main"  # RTSP path of the picture (RTSP_PATH); default: Reolink main stream
     timeout_s: float = 20.0
+    audio_stream: str = "h264Preview_01_sub"  # RTSP path for the live sound (RTSP_AUDIO_PATH)
 
     def rtsp_url(self) -> str:
         return f"rtsp://{quote(self.user, safe='')}:{quote(self.password, safe='')}@{self.host}:{self.port}/{self.stream}"
@@ -79,16 +80,33 @@ SETTINGS_KEYS = (
     "ONVIF_PASSWORD",
     "ONVIF_PORT",
     "IR_MODE",
+    "RTSP_PORT",
+    "RTSP_PATH",
+    "RTSP_AUDIO_PATH",
 )
 
 
 def load_camera_config(path: Path | None) -> CameraConfig:
-    """Camera access: USERNAME_CAM, PASSWORD_CAM, IP_ADDR (see load_settings)."""
+    """Camera access: USERNAME_CAM, PASSWORD_CAM, IP_ADDR; optional RTSP_PORT (554), RTSP_PATH (stream path,
+    default the Reolink main stream) and RTSP_AUDIO_PATH (stream with sound, default the Reolink sub stream; set it
+    to the same path as RTSP_PATH if the camera has only one stream). See load_settings."""
     values = load_settings(path)
     missing = [k for k in ("USERNAME_CAM", "PASSWORD_CAM", "IP_ADDR") if not values.get(k)]
     if missing:
         raise ValueError(f"{path}: missing {', '.join(missing)}")
-    return CameraConfig(host=values["IP_ADDR"], user=values["USERNAME_CAM"], password=values["PASSWORD_CAM"])
+    try:
+        port = int(values.get("RTSP_PORT") or 554)
+    except ValueError:
+        raise ValueError(f"{path}: RTSP_PORT must be a number") from None
+    path_main = (values.get("RTSP_PATH") or "h264Preview_01_main").lstrip("/")
+    return CameraConfig(
+        host=values["IP_ADDR"],
+        user=values["USERNAME_CAM"],
+        password=values["PASSWORD_CAM"],
+        port=port,
+        stream=path_main,
+        audio_stream=(values.get("RTSP_AUDIO_PATH") or "h264Preview_01_sub").lstrip("/"),
+    )
 
 
 def port_open(host: str, port: int, timeout_s: float = 3.0) -> bool:
@@ -272,7 +290,7 @@ AUDIO_FILTER = "highpass=f=80,dynaudnorm=f=100:g=7:m=30"  # 0.7 s look-ahead
 
 def audio_cmd(cfg: CameraConfig) -> list[str]:
     """ffmpeg command: sound of the sub stream (no second main stream for the camera) as MP3 on stdout."""
-    sub = CameraConfig(cfg.host, cfg.user, cfg.password, cfg.port, "h264Preview_01_sub", cfg.timeout_s)
+    sub = CameraConfig(cfg.host, cfg.user, cfg.password, cfg.port, cfg.audio_stream, cfg.timeout_s)
     return [
         "ffmpeg",
         "-loglevel",

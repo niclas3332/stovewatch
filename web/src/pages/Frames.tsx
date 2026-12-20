@@ -3,7 +3,7 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import {
   ChevronLeft, ChevronRight, CircleDot, CookingPot, Download, File, FileText, Flame, Gauge, GraduationCap, Image,
-  Moon, TriangleAlert, User, X,
+  Moon, Tag, TriangleAlert, User, X,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,7 +15,7 @@ import { bytes, clockSeconds, dateLabel, dayToIso } from "../lib/format";
 import { useStove } from "../lib/stove";
 
 // Every file of the captures dir (GET /api/files*), see files.py on the server.
-const KINDS = ["frame", "stove", "panel", "knob", "learn", "data", "other"] as const;
+const KINDS = ["frame", "stove", "panel", "knob", "learn", "sample", "data", "other"] as const;
 type Kind = (typeof KINDS)[number];
 const CHECKS = ["on", "person", "issues"] as const;
 type CheckFilter = (typeof CHECKS)[number];
@@ -62,7 +62,7 @@ type Summary = {
 };
 
 const KIND_ICON: Record<Kind, typeof Image> = {
-  frame: Image, stove: CookingPot, panel: Gauge, knob: CircleDot, learn: GraduationCap, data: FileText, other: File,
+  frame: Image, stove: CookingPot, panel: Gauge, knob: CircleDot, learn: GraduationCap, sample: Tag, data: FileText, other: File,
 };
 const isPicture = (f: FileItem) => /\.(jpe?g|png)$/i.test(f.path);
 const fileName = (f: FileItem) => f.path.split("/").pop() ?? f.path;
