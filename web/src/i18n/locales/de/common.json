@@ -241,9 +241,13 @@
     "captures": "Aufnahmen",
     "files": "{{count}} Dateien",
     "kind": {
-      "cooking": "Kochbilder",
-      "knobs": "Knopf-Ausschnitte",
-      "frames": "Vollbilder"
+      "frame": "Vollbilder",
+      "stove": "Herd-Ausschnitte",
+      "panel": "Bedienfeld",
+      "knob": "Knopf-Ausschnitte",
+      "learn": "Einlernbilder",
+      "data": "Daten",
+      "other": "Sonstiges"
     },
     "diskFree": "Frei auf dem Ziel",
     "measured": "gemessen {{time}}",
@@ -279,17 +283,51 @@
   },
   "frames": {
     "noData": "Noch keine Aufnahmen gespeichert.",
-    "none": "Keine Aufnahmen für diesen Filter.",
-    "filter": {
+    "none": "Keine Dateien für diesen Filter.",
+    "kind": {
       "all": "Alle",
+      "frame": "Vollbilder",
+      "stove": "Herd-Ausschnitte",
+      "panel": "Bedienfeld",
+      "knob": "Knöpfe",
+      "learn": "Einlernbilder",
+      "data": "Daten",
+      "other": "Sonstiges"
+    },
+    "filter": {
       "on": "Herd an",
       "person": "Person",
       "issues": "Hinweise"
     },
-    "panel": "Bedienfeld",
-    "whole": "Ganzes Bild",
-    "earlier": "frühere Aufnahme",
-    "later": "spätere Aufnahme",
+    "allDays": "Alle Tage",
+    "allKnobs": "Alle Knöpfe",
+    "allModes": "Alle Bildmodi",
+    "allStates": "Alle Zustände",
+    "knob": "Knopf",
+    "state": {
+      "zero": "auf 0",
+      "turned": "gedreht",
+      "unknown": "unklar",
+      "covered": "verdeckt"
+    },
+    "total": "{{count}} Dateien · {{size}}",
+    "files_one": "{{count}} Datei",
+    "files_other": "{{count}} Dateien",
+    "filteredHint": "Gefiltert: die Zahl pro Tag gilt ohne diesen Filter, sie steht deshalb nicht dabei.",
+    "view": {
+      "whole": "Ganzes Bild",
+      "panel": "Bedienfeld",
+      "stove": "Herd"
+    },
+    "run": "Einlernrunde",
+    "step": "Schritt",
+    "label": "Gespeicherter Wert",
+    "file": "Datei",
+    "size": "Größe",
+    "download": "Original herunterladen",
+    "textCut": "Nur der Anfang der Datei wird gezeigt; die ganze Datei gibt es über „Original herunterladen“.",
+    "earlier": "frühere Datei",
+    "later": "spätere Datei",
     "keys": "Tasten: ← → blättern · B Bedienfeld/ganzes Bild · Esc schließen"
   },
   "learn": {

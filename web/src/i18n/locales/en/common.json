@@ -241,9 +241,13 @@
     "captures": "Captures",
     "files": "{{count}} files",
     "kind": {
-      "cooking": "Cooking photos",
-      "knobs": "Knob crops",
-      "frames": "Full frames"
+      "frame": "Full frames",
+      "stove": "Stove crops",
+      "panel": "Control panel",
+      "knob": "Knob crops",
+      "learn": "Learning pictures",
+      "data": "Data",
+      "other": "Other"
     },
     "diskFree": "Free on target",
     "measured": "measured {{time}}",
@@ -278,18 +282,52 @@
     "object": "Object"
   },
   "frames": {
-    "noData": "No recordings saved yet.",
-    "none": "No recordings for this filter.",
-    "filter": {
+    "noData": "No captures saved yet.",
+    "none": "No files for this filter.",
+    "kind": {
       "all": "All",
+      "frame": "Full frames",
+      "stove": "Stove crops",
+      "panel": "Control panel",
+      "knob": "Knobs",
+      "learn": "Learning pictures",
+      "data": "Data",
+      "other": "Other"
+    },
+    "filter": {
       "on": "Stove on",
       "person": "Person",
       "issues": "Notes"
     },
-    "panel": "Control panel",
-    "whole": "Whole picture",
-    "earlier": "earlier recording",
-    "later": "later recording",
+    "allDays": "All days",
+    "allKnobs": "All knobs",
+    "allModes": "All picture modes",
+    "allStates": "All states",
+    "knob": "Knob",
+    "state": {
+      "zero": "at 0",
+      "turned": "turned",
+      "unknown": "unclear",
+      "covered": "covered"
+    },
+    "total": "{{count}} files · {{size}}",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "filteredHint": "Filtered: the count per day is without this filter, so it is not shown.",
+    "view": {
+      "whole": "Whole picture",
+      "panel": "Control panel",
+      "stove": "Stove"
+    },
+    "run": "Learning run",
+    "step": "Step",
+    "label": "Saved value",
+    "file": "File",
+    "size": "Size",
+    "download": "Download original",
+    "textCut": "Only the start of the file is shown; get the whole file with “Download original”.",
+    "earlier": "earlier file",
+    "later": "later file",
     "keys": "Keys: ← → browse · B control panel/whole picture · Esc close"
   },
   "learn": {
