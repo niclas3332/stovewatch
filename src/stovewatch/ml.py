@@ -550,7 +550,11 @@ def folds(samples: list[dict]) -> tuple[list[list[int]], bool]:
     step are split over the folds, so near copies are in training and test)."""
     groups = groups_of(samples)
     names = sorted(set(groups))
-    if len(names) >= 3:
+    # Whole groups are held out only if none of them is most of the pictures: one learning run (30 pictures) next to
+    # a correction and a confirmation from today would otherwise be tested by a model trained on just those two
+    # (that fold cannot be trained, so the learning pictures and their light were never tested at all).
+    largest = max((groups.count(g) for g in names), default=0)
+    if len(names) >= 3 and largest <= len(samples) / 2:
         k = min(5, len(names))
         by = {g: i % k for i, g in enumerate(names)}
         return [[i for i, g in enumerate(groups) if by[g] == f] for f in range(k)], False

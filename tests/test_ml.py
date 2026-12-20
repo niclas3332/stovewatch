@@ -761,3 +761,19 @@ def test_confirm_plan_includes_the_oven_light():
     model = confirm_plan(live_check(oven_window={"lit": True, "classic": False, "ratio": 0.5}), lay)
     assert model["skipped"]["window"]["why"] == "disagree"
     assert "window" not in confirm_plan(live_check(), layout())["skipped"]  # stove without an oven light
+
+
+def test_one_learning_run_plus_a_few_corrections_is_still_tested():
+    """2026-12-20 23:08: 30 learning pictures (one run, medium light) + 1 correction + 1 confirmation (two more
+    groups). Holding out whole groups left the learning run untested: the model counted in no light at all."""
+    samples = [{"label": str(i % 10), "run": "r1", "source": "learn"} for i in range(30)]
+    samples += [{"label": "0", "source": "correction", "created": "2026-12-20T22:38:15+01:00"}]
+    samples += [{"label": "0", "source": "confirmed", "created": "2026-12-20T23:07:38+01:00"}]
+    test, optimistic = ml.folds(samples)
+    assert optimistic is True
+    tested = {i for fold in test for i in fold}
+    assert tested == set(range(len(samples)))
+    for fold in test:  # every fold leaves a training set with every position
+        assert {samples[i]["label"] for i in range(len(samples)) if i not in fold} == {
+            str(i) for i in range(10)
+        }
