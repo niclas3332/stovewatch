@@ -1687,7 +1687,7 @@ def create_app(
         try:
             carried = setups.carry_names(data, old) if old else {}
             reserved = {k["name"] for k in (old or {}).get("knobs", [])} | set(known)
-            clean = setups.check_setup(data, reserved - set(carried))
+            clean = setups.check_setup(data, reserved - set(carried), require_stove=True)
         except (ValueError, TypeError, KeyError) as e:
             raise HTTPException(400, str(e)) from None
         report = {
@@ -1710,6 +1710,8 @@ def create_app(
             data = active_data() or dict(setups.EMPTY_SETUP)  # new installation: nothing marked yet
         else:
             data = active_data() or setups.from_calibration(calib)
+            if not data.get("stove"):  # setup from before the stove area: today's stove crop
+                data = data | {"stove": setups.stove_rel(calib.layout, calib.frame_size)}
         return {
             "setup": data,
             "frame_size": list(calib.frame_size),

@@ -330,6 +330,7 @@ export type SetupKnob = { name: string | null; type: KnobType; positions: string
 export type SetupLamp = { name: string | null; pos: Rel; parts: ("hob" | "oven")[]; shows: LampShows };
 export type StoveSetup = {
   version?: number;
+  stove: RelRect; // the whole stove (hob with room above, panel, oven); the marking steps show only this part
   panel: RelRect;
   knobs: SetupKnob[];
   lamps: SetupLamp[];

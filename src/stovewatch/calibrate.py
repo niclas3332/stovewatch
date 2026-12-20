@@ -28,6 +28,7 @@ def shift_layout(layout: Layout, dx: int, dy: int) -> Layout:
         background={n: _move(r, dx, dy) for n, r in layout.background.items()},
         scales=layout.scales,
         window_shows=layout.window_shows,
+        stove=_move(layout.stove, dx, dy) if layout.stove else None,
     )
 
 
@@ -80,6 +81,7 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         background=layout.background,
         scales=layout.scales,
         window_shows=layout.window_shows,
+        stove=layout.stove,
     )
 
     # Further references may come from an older camera position: cut their templates where their
