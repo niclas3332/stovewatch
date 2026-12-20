@@ -131,14 +131,12 @@
     "level": "Level {{n}}",
     "oven": "Oven",
     "applyFollowing_zero": "No following photos without entries",
-    "levelFix": "Level",
     "detected": "detected",
     "corrected": "corrected",
-    "resetFix": "Remove correction",
-    "ovenFix": "Correct oven",
     "temp": "Temperature",
     "mode": "Mode",
-    "fixHint": "Only change this if the camera read it wrong. The detected value stays saved."
+    "fixHint": "Only change this if the camera read it wrong. The detected value stays saved.",
+    "fixTitle": "Correct detected values"
   },
   "diag": {
     "overlay": "Detection",

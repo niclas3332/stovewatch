@@ -36,7 +36,8 @@ function levelsOf(photo: CookingPhoto, stove: Stove | undefined) {
 const tempText = (v: string | null | undefined) => (!v || v === "0" ? "" : v === "max" ? "max" : `${v} °C`);
 
 /** Row of choices for one setting: the active one highlighted, the detected one marked with a dot. */
-function Choices({ values, detected, value, label, onPick }: {
+function Choices({ values, detected, value, label, onPick, small }: {
+  small?: boolean;
   values: string[];
   detected: string | null | undefined;
   value: string | null | undefined;
@@ -45,10 +46,10 @@ function Choices({ values, detected, value, label, onPick }: {
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className={values.length === 10 ? "grid grid-cols-10 gap-0.5" : "flex flex-wrap gap-1"}>
       {values.map((v) => (
         <button key={v} onClick={() => onPick(v)} title={v === detected ? t("cooking.detected") : undefined}
-          className={clsx("relative min-w-8 rounded-md border px-2 py-1 text-sm",
+          className={clsx("relative rounded-md border", small ? (values.length === 10 ? "py-0.5 text-xs" : "min-w-6 px-1.5 py-0.5 text-xs") : "min-w-8 px-2 py-1 text-sm",
             v === value ? (value !== detected ? "border-warm bg-warm/15 text-ink" : "border-signal bg-signal/15 text-ink")
               : "border-line text-muted hover:border-muted hover:text-ink")}>
           {label(v)}
@@ -239,8 +240,7 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
   if (!photo) return null;
   const entry = plate ? photo.plates?.[plate] : undefined;
   const knob = plate ? knobOf(stove, plate) : undefined;
-  const detectedLevel = knob ? photo.hob_levels?.[knob] : undefined;
-  const plateLevel = (plate && photo.fix?.levels?.[plate]) ?? detectedLevel;
+  const plateLevel = (plate && photo.fix?.levels?.[plate]) ?? (knob ? photo.hob_levels?.[knob] : undefined);
   const ovenTemp = photo.fix?.oven_temp ?? photo.oven_temp;
   const ovenMode = photo.fix?.oven_mode ?? photo.oven_mode;
   const ovenFixed = photo.fix?.oven_temp != null || photo.fix?.oven_mode != null;
@@ -260,19 +260,25 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
   const choice = (active: boolean) =>
     clsx("rounded-lg border px-2.5 py-1.5 text-sm", active ? "border-signal bg-signal/15 text-ink" : "border-line text-muted hover:border-muted hover:text-ink");
 
+  const anyFix = Object.keys(photo.fix ?? {}).length > 0;
+  const plateList = Object.entries(stove?.plates ?? {}) as [string, PlateName][];
+  const hobScale = stove?.settings.hob;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-page/90 p-4" onClick={onClose}>
-      <div className="grid max-h-full w-full max-w-6xl gap-5 overflow-auto rounded-xl border border-line bg-panel p-4 md:grid-cols-[minmax(0,1fr)_21rem]"
+    <div className="fixed inset-0 z-50 bg-page/90 p-3" onClick={onClose}>
+      <div className="mx-auto grid h-full w-full max-w-[1900px] gap-5 overflow-auto rounded-xl border border-line bg-panel p-4 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_19rem_17rem] xl:overflow-hidden"
         onClick={(e) => e.stopPropagation()}>
-        <div className="relative self-start">
-          <img src={`/api/cooking/${day}/${photo.file}`} alt={photo.file} className="w-full rounded-lg" />
+        {/* photo: as large as the window allows */}
+        <div className="relative flex min-h-0 items-center justify-center">
+          <img src={`/api/cooking/${day}/${photo.file}`} alt={photo.file} className="max-h-full w-full rounded-lg object-contain" />
           <button onClick={() => step(-1)} disabled={index <= 0} aria-label="previous"
             className="absolute left-2 top-1/2 rounded-full bg-page/70 p-2 disabled:opacity-30"><ChevronLeft /></button>
           <button onClick={() => step(1)} disabled={index >= photos.length - 1} aria-label="next"
             className="absolute right-2 top-1/2 rounded-full bg-page/70 p-2 disabled:opacity-30"><ChevronRight /></button>
         </div>
 
-        <div className="space-y-5">
+        {/* hob: what stands where */}
+        <div className="min-h-0 space-y-4 xl:overflow-auto">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="font-display text-xl font-semibold">{clockSeconds(photo.time)}</div>
@@ -286,104 +292,67 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
                 {photo.person && <Badge>{t("status.person")}</Badge>}
               </div>
             </div>
+            <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink xl:hidden"><X /></button>
+          </div>
+          <HobMap levels={levelsOf(photo, stove)} plates={photo.plates} selected={plate} onSelect={onPlate} />
+          {!plate && <p className="text-sm text-faint">{t("cooking.pick")}</p>}
+          {plate && (
+            <div className="space-y-3 rounded-lg bg-raised p-3">
+              <div className="flex items-baseline justify-between">
+                <span className="font-semibold">{capitalize(t(`plate.${plate}`))}</span>
+                {Number(plateLevel) > 0 && <span className="text-sm text-heat">{t("cooking.level", { n: plateLevel })}</span>}
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted">{t("cooking.vessel")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(stove?.vessels ?? []).map((v) => (
+                    <button key={v} className={choice(entry?.vessel === v)}
+                      onClick={() => setEntry(plate, { vessel: entry?.vessel === v ? undefined : v })}>
+                      {t(`vessel.${v}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted">{t("cooking.state")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {labels.map((l) => (
+                    <button key={l} className={choice(entry?.state === l)}
+                      onClick={() => setEntry(plate, { state: entry?.state === l ? undefined : l })}>
+                      {t(`cooking.label.${l}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {entry && (
+                <button className="text-xs text-muted hover:text-ink"
+                  onClick={() => setEntry(plate, { vessel: undefined, state: undefined })}>
+                  {t("cooking.removePlate")}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="grid gap-1.5">
+            <button disabled={!previous} onClick={() => previous && onPlates([photo.file], previous.plates)}
+              className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm hover:border-muted disabled:opacity-40">
+              <CopyCheck className="size-4 text-muted" />
+              {previous ? t("cooking.copyPrevious") : t("cooking.noPrevious")}
+              <kbd className="ml-auto text-xs text-faint">V</kbd>
+            </button>
+            <button disabled={!hasPlates(photo) || !following.length}
+              onClick={() => onPlates(following, photo.plates)} title={t("cooking.applyHint")}
+              className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-muted disabled:opacity-40">
+              <ListEnd className="size-4 shrink-0 text-muted" />
+              {t("cooking.applyFollowing", { count: following.length })}
+            </button>
+          </div>
+        </div>
+
+        {/* whole photo, corrections, keys */}
+        <div className="min-h-0 space-y-4 lg:col-start-2 xl:col-start-auto xl:overflow-auto">
+          <div className="hidden justify-end xl:flex">
             <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink"><X /></button>
           </div>
-
-          <section className="space-y-3">
-            <h2 className="text-sm text-muted">{t("cooking.hob")}</h2>
-            <HobMap levels={levelsOf(photo, stove)} plates={photo.plates} selected={plate} onSelect={onPlate} />
-            {!plate && <p className="text-sm text-faint">{t("cooking.pick")}</p>}
-            {plate && (
-              <div className="space-y-3 rounded-lg bg-raised p-3">
-                <div className="flex items-baseline justify-between">
-                  <span className="font-semibold">{capitalize(t(`plate.${plate}`))}</span>
-                  {Number(plateLevel) > 0 && <span className="text-sm text-heat">{t("cooking.level", { n: plateLevel })}</span>}
-                </div>
-                {stove?.settings.hob && (
-                  <div>
-                    <div className="mb-1.5 flex items-baseline justify-between text-xs text-muted">
-                      <span>{t("cooking.levelFix")}</span>
-                      {photo.fix?.levels?.[plate] != null && (
-                        <button className="text-warm hover:text-ink" onClick={() => setFix(plate, null, detectedLevel)}>
-                          {t("cooking.corrected")} · {t("cooking.resetFix")}
-                        </button>
-                      )}
-                    </div>
-                    <Choices values={stove.settings.hob} detected={detectedLevel} value={plateLevel} label={(v) => v}
-                      onPick={(v) => setFix(plate, v, detectedLevel)} />
-                  </div>
-                )}
-                <div>
-                  <div className="mb-1.5 text-xs text-muted">{t("cooking.vessel")}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(stove?.vessels ?? []).map((v) => (
-                      <button key={v} className={choice(entry?.vessel === v)}
-                        onClick={() => setEntry(plate, { vessel: entry?.vessel === v ? undefined : v })}>
-                        {t(`vessel.${v}`)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="mb-1.5 text-xs text-muted">{t("cooking.state")}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {labels.map((l) => (
-                      <button key={l} className={choice(entry?.state === l)}
-                        onClick={() => setEntry(plate, { state: entry?.state === l ? undefined : l })}>
-                        {t(`cooking.label.${l}`)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {entry && (
-                  <button className="text-xs text-muted hover:text-ink"
-                    onClick={() => setEntry(plate, { vessel: undefined, state: undefined })}>
-                    {t("cooking.removePlate")}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="grid gap-1.5">
-              <button disabled={!previous} onClick={() => previous && onPlates([photo.file], previous.plates)}
-                className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm hover:border-muted disabled:opacity-40">
-                <CopyCheck className="size-4 text-muted" />
-                {previous ? t("cooking.copyPrevious") : t("cooking.noPrevious")}
-                <kbd className="ml-auto text-xs text-faint">V</kbd>
-              </button>
-              <button disabled={!hasPlates(photo) || !following.length}
-                onClick={() => onPlates(following, photo.plates)} title={t("cooking.applyHint")}
-                className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-muted disabled:opacity-40">
-                <ListEnd className="size-4 shrink-0 text-muted" />
-                {t("cooking.applyFollowing", { count: following.length })}
-              </button>
-            </div>
-          </section>
-
-          <details className="group rounded-lg border border-line px-3 py-2" open={ovenFixed || undefined}>
-            <summary className="flex cursor-pointer items-center justify-between text-sm text-muted">
-              <span>{t("cooking.ovenFix")}</span>
-              {ovenFixed && <Badge tone="warm">{t("cooking.corrected")}</Badge>}
-            </summary>
-            <div className="mt-3 space-y-3">
-              <p className="text-xs text-faint">{t("cooking.fixHint")}</p>
-              {stove?.settings.oven_temp && (
-                <div>
-                  <div className="mb-1.5 text-xs text-muted">{t("cooking.temp")}</div>
-                  <Choices values={stove.settings.oven_temp} detected={photo.oven_temp} value={ovenTemp}
-                    label={(v) => (v === "0" ? "0" : v === "max" ? "max" : `${v}°`)}
-                    onPick={(v) => setFix("oven_temp", v, photo.oven_temp)} />
-                </div>
-              )}
-              {stove?.settings.oven_mode && (
-                <div>
-                  <div className="mb-1.5 text-xs text-muted">{t("cooking.mode")}</div>
-                  <Choices values={stove.settings.oven_mode} detected={photo.oven_mode} value={ovenMode}
-                    label={(v) => t(`ovenMode.${v}`)} onPick={(v) => setFix("oven_mode", v, photo.oven_mode)} />
-                </div>
-              )}
-            </div>
-          </details>
-
           <section className="space-y-2">
             <h2 className="text-sm text-muted">{t("cooking.photoLabel")}</h2>
             <div className="grid grid-cols-2 gap-1.5">
@@ -396,6 +365,40 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
               ))}
             </div>
           </section>
+
+          {/* key: closed again on every photo */}
+          <details key={photo.file} className="rounded-lg border border-line px-3 py-2">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 text-sm text-muted">
+              <span>{t("cooking.fixTitle")}</span>
+              {anyFix && <Badge tone="warm">{t("cooking.corrected")}</Badge>}
+            </summary>
+            <div className="mt-3 space-y-3">
+              <p className="text-xs text-faint">{t("cooking.fixHint")}</p>
+              {hobScale && plateList.map(([knob, p]) => (
+                <div key={p}>
+                  <div className="mb-1 text-xs text-muted">{capitalize(t(`plate.${p}`))}</div>
+                  <Choices small values={hobScale} detected={photo.hob_levels?.[knob]}
+                    value={photo.fix?.levels?.[p] ?? photo.hob_levels?.[knob]} label={(v) => v}
+                    onPick={(v) => setFix(p, v, photo.hob_levels?.[knob])} />
+                </div>
+              ))}
+              {stove?.settings.oven_temp && (
+                <div>
+                  <div className="mb-1 text-xs text-muted">{t("cooking.oven")} · {t("cooking.temp")}</div>
+                  <Choices small values={stove.settings.oven_temp} detected={photo.oven_temp} value={ovenTemp}
+                    label={(v) => (v === "0" ? "0" : v === "max" ? "max" : `${v}°`)}
+                    onPick={(v) => setFix("oven_temp", v, photo.oven_temp)} />
+                </div>
+              )}
+              {stove?.settings.oven_mode && (
+                <div>
+                  <div className="mb-1 text-xs text-muted">{t("cooking.oven")} · {t("cooking.mode")}</div>
+                  <Choices small values={stove.settings.oven_mode} detected={photo.oven_mode} value={ovenMode}
+                    label={(v) => t(`ovenMode.${v}`)} onPick={(v) => setFix("oven_mode", v, photo.oven_mode)} />
+                </div>
+              )}
+            </div>
+          </details>
           <p className="text-xs leading-relaxed text-faint">{t("cooking.keys")}</p>
         </div>
       </div>

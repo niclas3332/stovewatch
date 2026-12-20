@@ -131,14 +131,12 @@
     "level": "Stufe {{n}}",
     "oven": "Backofen",
     "applyFollowing_zero": "Keine folgenden Bilder ohne Angaben",
-    "levelFix": "Stufe",
     "detected": "erkannt",
     "corrected": "korrigiert",
-    "resetFix": "Korrektur entfernen",
-    "ovenFix": "Backofen korrigieren",
     "temp": "Temperatur",
     "mode": "Modus",
-    "fixHint": "Nur ändern, wenn die Kamera falsch gelesen hat. Der erkannte Wert bleibt gespeichert."
+    "fixHint": "Nur ändern, wenn die Kamera falsch gelesen hat. Der erkannte Wert bleibt gespeichert.",
+    "fixTitle": "Erkannte Werte korrigieren"
   },
   "diag": {
     "overlay": "Erkennung",
