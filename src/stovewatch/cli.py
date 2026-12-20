@@ -349,7 +349,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 publisher.last_motion if publisher else None,
                 time.monotonic(),
                 args.fast_after_motion * 60,
-            )
+            ) or bool(tracker.pending)  # a change waits for its second check: check again at once
             interval = args.fast_interval if fast else args.interval
             wait = max(0.0, interval - (time.monotonic() - started))
             if publisher:

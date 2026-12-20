@@ -144,6 +144,19 @@
       "reset": "Korrektur entfernen",
       "previous": "Früherer Moment",
       "next": "Späterer Moment"
+    },
+    "why": {
+      "title": "Grund",
+      "lamp": "Kontrolllampe leuchtet",
+      "window": "Ofenlicht an",
+      "knob": "{{knob}} auf {{level}}",
+      "notch": "{{knob}} sah gedreht aus (nur die Kerbe, die Linie bestätigt es nicht)",
+      "lamp_off": "Kontrolllampe aus",
+      "window_dark": "Ofenlicht aus",
+      "knobs_zero": "alle Knöpfe auf 0",
+      "oven_function": "Funktionsknopf",
+      "oven_temp": "Temperaturknopf",
+      "none": "keine Angabe"
     }
   },
   "cooking": {

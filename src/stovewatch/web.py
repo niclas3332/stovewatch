@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
+from stovewatch.analyze import why
 from stovewatch.layout import PLATES, Calibration, Rect, switches
 
 COOKIE = "stovewatch_session"
@@ -404,6 +405,26 @@ def photo_at(frames: list[tuple[datetime, str]], time: str | None, window: float
     return None
 
 
+def attach_why(events: list[dict], rows: dict[str, dict], calib: Calibration) -> list[dict]:
+    """on/off events from before 2026-12-20 have no "why": take it from the log line of the check that saw them
+    (rows: time -> line of captures/<day>/log.jsonl)."""
+    for e in events:
+        if "why" in e or not e["event"].endswith(("_on", "_off")):
+            continue
+        r = rows.get(e["time"])
+        if r:
+            part = e["event"].split("_")[0]
+            e["why"] = why(
+                part,
+                e["event"].endswith("_on"),
+                calib,
+                r.get("lamps") or {},
+                r.get("oven_window") or {},
+                r.get("knobs") or {},
+            )
+    return events
+
+
 def attach_photos(events: list[dict], frames: list[tuple[datetime, str]]) -> list[dict]:
     return [e | {"photo": photo_at(frames, e["time"])} for e in events]
 
@@ -652,9 +673,18 @@ def build_moments(events: list[dict], hidden: set[str], labels: dict[str, dict])
     state: what the stove was set to after the moment (hidden events do not change it): hob_on, oven_on,
     levels (knob -> level), oven_temp, oven_mode.
     """
+
+    def what(e: dict) -> str:  # what an event sets: on and off of one part never share a moment
+        kind = e["event"]
+        return kind.split("_")[0] if kind.endswith(("_on", "_off")) else f"{kind}:{e.get('knob', '')}"
+
     groups: list[list[dict]] = []
     for e in sorted(events, key=lambda e: _t(e["time"])):
-        if groups and (_t(e["time"]) - _t(groups[-1][0]["time"])).total_seconds() <= MOMENT_GAP_S:
+        if (
+            groups
+            and (_t(e["time"]) - _t(groups[-1][0]["time"])).total_seconds() <= MOMENT_GAP_S
+            and what(e) not in {what(x) for x in groups[-1]}
+        ):
             groups[-1].append(e)
         else:
             groups.append([e])
@@ -958,10 +988,14 @@ def create_app(
                 for e in mark_doubtful_events([e for e in events if e["time"][:10] == day], day_sessions)
             ]
             pictures = picture_candidates(captures, day.replace("-", ""))
+            compact = day.replace("-", "")
+            log_rows = {r["time"]: r for r in _read_jsonl(captures / compact / "log.jsonl") if r.get("time")}
             day_moments = [
                 m
                 | {
-                    "events": [e | {"wrong": event_key(e) in wrong} for e in m["events"]],
+                    "events": attach_why(
+                        [e | {"wrong": event_key(e) in wrong} for e in m["events"]], log_rows, calib
+                    ),
                     "picture": best_picture(pictures, _t(m["start"]), _t(m["end"]) if m["end"] else None),
                     "frame": photo_at(frames, m["start"]),  # full frame of the check itself (detection crop)
                 }

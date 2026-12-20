@@ -56,6 +56,33 @@ class Status:
     oven_mode: str | None = None  # oven function knob position
     person: bool | None = None  # None: person detection did not run
     people: list = field(default_factory=list)  # [{"box": [x0, y0, x1, y1], "score": ...}]
+    why: dict = field(default_factory=dict)  # part -> signals behind hob_on / oven_on (see `why`)
+
+
+def why(part: str, on: bool | None, calib: Calibration, lamps: dict, window: dict, knobs: dict) -> list[str]:
+    """The signals behind an on/off decision, for the UI and the events:
+
+    on:  "lamp", "window" (oven light), "knob:<name>:<level>" (notch turned, painted line confirms the level),
+         "notch:<name>" (only the notch looked turned, the painted line says 0 or was not found)
+    off: "lamp_off", "window_dark", "knobs_zero"
+    """
+    if on is None:
+        return []
+    lamp = (lamps.get(part) or {}).get("on")
+    lit = window.get("lit") if part == "oven" else None
+    switch = [k for k in calib.layout.knobs if k.kind == part and switches(k.name, part)]
+    if on:
+        out = ["lamp"] * bool(lamp) + ["window"] * bool(lit)
+        for k in switch:
+            knob = knobs.get(k.name) or {}
+            if knob.get("state") == "turned":
+                level = knob.get("level")
+                out.append(f"knob:{k.name}:{level}" if level not in (None, "0", "off") else f"notch:{k.name}")
+        return out
+    out = ["lamp_off"] * (lamp is False) + ["window_dark"] * (lit is False)
+    if switch and all((knobs.get(k.name) or {}).get("state") == "zero" for k in switch):
+        out.append("knobs_zero")
+    return out
 
 
 def nearest_label(scale: list[tuple[float, str]], angle: float) -> str:
@@ -82,6 +109,23 @@ def camera_position(
 
 
 def analyze(
+    frame: np.ndarray,
+    calib: Calibration,
+    refs: References,
+    th: Thresholds | None = None,
+    last_shift: tuple[int, int] = (0, 0),
+    people: list[Person] | None = None,
+) -> Status:
+    """Status of one frame, with the signals behind the on/off decisions (Status.why)."""
+    s = _analyze(frame, calib, refs, th, last_shift, people)
+    s.why = {
+        part: why(part, getattr(s, f"{part}_on"), calib, s.lamps, s.oven_window, s.knobs)
+        for part in ("hob", "oven")
+    }
+    return s
+
+
+def _analyze(
     frame: np.ndarray,
     calib: Calibration,
     refs: References,
