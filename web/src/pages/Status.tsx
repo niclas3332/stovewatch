@@ -30,7 +30,7 @@ export default function StatusPage() {
   const q = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status"), refetchInterval: 3000 });
   const tick = useTick(5000); // new photo every 5 s
 
-  if (q.data?.setup_needed) return <Navigate to="/setup" replace />;
+  if (q.data?.setup_needed) return <Navigate to="/settings/setup" replace />;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <section className="rounded-xl border border-line bg-panel p-2">
