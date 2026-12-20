@@ -18,8 +18,13 @@ SWITCH_KNOB = {"oven": "oven_function"}
 
 
 def switches(name: str, kind: str) -> bool:
-    """Does turning this knob switch its part on?"""
+    """Does turning this knob switch its part on? (older layouts without knob types)"""
     return SWITCH_KNOB.get(kind, name) == name
+
+
+def knob_switches(k: Knob) -> bool:
+    """Turning it switches its part on: plates and the oven function do, the oven temperature alone does not."""
+    return knob_type(k) != "temperature" if k.type else switches(k.name, k.kind)
 
 
 PLATE_NAMES = {  # plate -> (english, german)
@@ -28,6 +33,10 @@ PLATE_NAMES = {  # plate -> (english, german)
     "back_right": ("back right", "hinten rechts"),
     "front_right": ("front right", "vorne rechts"),
 }
+
+
+# What a knob sets: a hob plate (levels 0..steps), the oven temperature or the oven function (mode).
+KNOB_TYPES = ("plate", "temperature", "mode")
 
 
 @dataclass
@@ -41,6 +50,23 @@ class Knob:
     mark_deg: float | None = None  # direction of the painted line on the cap at 0 (None: no line found)
     scale: str | None = None  # name of the position table in Layout.scales
     refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
+    type: str | None = None  # see KNOB_TYPES; None (older files): from kind and name
+    positions: list[str] | None = None  # every position from off to the last one; None: from the table
+
+
+def knob_type(k: Knob) -> str:
+    if k.type:
+        return k.type
+    if k.kind == "hob":
+        return "plate"
+    return "temperature" if "temp" in k.name else "mode"
+
+
+def knob_positions(k: Knob, lay: Layout) -> list[str]:
+    """Labels of every position of the knob, off first."""
+    if k.positions:
+        return list(k.positions)
+    return [label for _, label in lay.scales.get(k.scale or "", [])]
 
 
 PARTS = ("hob", "oven")
@@ -119,6 +145,37 @@ def _lamp(name: str, v: list | dict) -> Lamp:
     return Lamp(pos=tuple(v), parts=[name] if name in PARTS else list(PARTS))
 
 
+def _knob(k: dict) -> Knob:
+    """One [[knob]] of layout.toml. type = "plate" needs steps (levels 1..steps, 0 = off); "temperature" and "mode"
+    need positions (labels from off to the last position)."""
+    kind_type = k.get("type")
+    if kind_type is not None and kind_type not in KNOB_TYPES:
+        raise ValueError(f"knob {k['name']}: type must be one of {', '.join(KNOB_TYPES)}")
+    positions = None
+    if kind_type == "plate":
+        steps = k.get("steps")
+        if not isinstance(steps, int) or steps < 1:
+            raise ValueError(f"knob {k['name']}: plate knobs need steps = number of levels (e.g. 9)")
+        positions = [str(i) for i in range(steps + 1)]
+    elif kind_type is not None:
+        positions = k.get("positions")
+        if not positions or len(positions) < 2:
+            raise ValueError(f"knob {k['name']}: {kind_type} knobs need positions = [off, ..., last]")
+        positions = [str(p) for p in positions]
+    kind = k.get("kind") or ("hob" if kind_type == "plate" else "oven")
+    return Knob(
+        name=k["name"],
+        kind=kind,
+        cx=k["pos"][0],
+        cy=k["pos"][1],
+        r=k["r"],
+        scale=k.get("scale"),
+        refine=k.get("refine", True),
+        type=kind_type,
+        positions=positions,
+    )
+
+
 def load_layout(path: Path) -> Layout:
     data = tomllib.loads(path.read_text())
     lamps = {}
@@ -133,18 +190,7 @@ def load_layout(path: Path) -> Layout:
         lamps=lamps,
         oven_window=tuple(window["rect"]) if window else None,
         window_shows=window.get("shows", "on") if window else "on",
-        knobs=[
-            Knob(
-                name=k["name"],
-                kind=k["kind"],
-                cx=k["pos"][0],
-                cy=k["pos"][1],
-                r=k["r"],
-                scale=k.get("scale"),
-                refine=k.get("refine", True),
-            )
-            for k in data["knob"]
-        ],
+        knobs=[_knob(k) for k in data["knob"]],
         background={name: tuple(rect) for name, rect in data.get("background", {}).items()},
         scales={
             name: list(zip(t["angles"], t["labels"], strict=True))

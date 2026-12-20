@@ -212,3 +212,34 @@ export type Diagnostics = {
     measured: string;
   };
 };
+
+/** Learning phase (GET /api/learn): knobs, the running run and what the camera sees right now. */
+export type LearnKnob = {
+  name: string;
+  type: "plate" | "temperature" | "mode";
+  positions: string[];
+  angles: number[]; // current table
+  learned: string | null; // time the table was learned, null: from layout.toml
+  readable: boolean; // painted line found at calibration
+};
+
+export type LearnRun = {
+  id: string;
+  knob: string;
+  positions: string[];
+  old: (number | null)[];
+  angles: (number | null)[];
+  skipped: boolean[];
+  index: number;
+  started: string;
+  done: boolean;
+  result: { angles: (number | null)[]; problems: ("missing" | "order" | "close")[] } | null;
+};
+
+export type LearnState = {
+  knobs: LearnKnob[];
+  plates: Record<string, PlateName>;
+  run: LearnRun | null;
+  live: { time?: string; angle?: number | null; level?: string | null; reason?: string | null };
+  hold: { reads: number; needed: number };
+};

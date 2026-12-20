@@ -172,11 +172,11 @@ def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
     m = cv2.moments(hull)
     hx, hy = m["m10"] / m["m00"], m["m01"] / m["m00"]
     radius = math.sqrt(m["m00"] / math.pi)  # radius of a circle with the hull's area
-    refined = Knob(knob.name, knob.kind, cx=x - h + hx, cy=y - h + hy, r=radius, scale=knob.scale)
+    refined = replace(knob, cx=x - h + hx, cy=y - h + hy, r=radius)
     moved = math.hypot(refined.cx - knob.cx, refined.cy - knob.cy)
     if radius < 0.75 * knob.r or moved > 0.5 * knob.r:
         # Segmentation caught only part of the cap (e.g. a highlight). Trust the hand-entered layout.
-        refined = Knob(knob.name, knob.kind, cx=knob.cx, cy=knob.cy, r=knob.r, scale=knob.scale)
+        refined = replace(knob)
     refined.notch_deg = find_notch(gray, refined)
     # Zero direction for reading the knob angle. With a painted line this is the line; on a bare cap
     # the inner end of the notch (it turns with the knob too, but hides in the shadow when turned left).

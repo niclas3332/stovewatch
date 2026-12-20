@@ -68,6 +68,20 @@ calibration in the output directory and moves the whole layout by the measured s
 
 Without lamps the knobs decide alone. The check "light on, but every knob at 0" only runs for lights that exist.
 
+### Knobs
+
+Every `[[knob]]` in `config/layout.toml` says what it sets: `type = "plate"` (a hob plate, `steps` = number of
+levels, 0 = off), `type = "temperature"` or `type = "mode"` (oven function), both with `positions` = labels from
+off to the last position. `scale` points at a table of angles (`[scales.*]`) as a first guess.
+
+**Learning phase** (web UI, "Learn", made for the phone): pick a knob and turn it one position at a time, from
+off to the last one; step aside after each turn. A position is taken once the knob is seen clearly (nobody in front,
+painted line found) and holds still for 3 checks, at least 8° away from the one before. Because the order is
+known, every position has its true label without trusting the detection. At the end the page shows old and new
+angles; "Apply" stores the table in `data/state/knob_tables.json` (used from then on, also after a restart, instead
+of the table from `layout.toml`). The crops of every taken position are saved with their label for training:
+`captures/learn/<run>/<step>_<label>/`.
+
 Whenever the camera is moved a lot:
 
 1. Adjust the rough positions in `config/layout.toml` (panel, lamps, oven window, knobs).

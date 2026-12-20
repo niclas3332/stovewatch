@@ -19,6 +19,7 @@ from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import CameraOffline, KeyframeStream, grab_frame, load_camera_config, load_settings
 from stovewatch.layout import Calibration, load_layout
+from stovewatch.learn import Learning
 from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 from stovewatch.tracker import Tracker
@@ -253,8 +254,14 @@ def cmd_watch(args: argparse.Namespace) -> None:
     if publisher:
         publisher.start()
     live = LiveState()
+    # learned knob tables (data/state/knob_tables.json) replace the ones from layout.toml from here on
+    learning = Learning(calib, args.state, args.captures if args.save else None)
+    if publisher:
+        learning.wake = publisher.motion.set  # starting a learning phase: check at once, in fast mode
     if args.web_port:
-        app = create_app(live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir)
+        app = create_app(
+            live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir, learning
+        )
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
     # SIGTERM (docker stop) -> normal exit, so the finally block marks the service offline.
@@ -287,6 +294,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 if status.stove_visible:
                     last_shift = status.shift
                 summary, events = tracker.update(status)
+                learning.feed(status, frame)
                 out = asdict(status) | {"camera_offline": False, "fast": fast} | summary
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
                 key = _report_key(status, summary)
@@ -344,12 +352,15 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     publisher.publish_event(event)
             if report:
                 print(json.dumps(out), flush=True)
-            fast = fast_mode(
-                summary,
-                publisher.occupied if publisher else False,
-                publisher.last_motion if publisher else None,
-                time.monotonic(),
-                args.fast_after_motion * 60,
+            fast = (
+                fast_mode(
+                    summary,
+                    publisher.occupied if publisher else False,
+                    publisher.last_motion if publisher else None,
+                    time.monotonic(),
+                    args.fast_after_motion * 60,
+                )
+                or learning.active
             )
             interval = args.fast_interval if fast else args.interval
             wait = max(0.0, interval - (time.monotonic() - started))

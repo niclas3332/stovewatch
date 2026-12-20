@@ -9,7 +9,7 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.calibrate import References
-from stovewatch.layout import Calibration, Layout, switches
+from stovewatch.layout import Calibration, Layout, knob_switches
 from stovewatch.person import Person, covers
 
 
@@ -102,7 +102,7 @@ def lights_only(part: str, lay: Layout, lamps: dict, window_lit: bool | None, al
 
 def knobs_off(lay: Layout, knobs: dict, part: str) -> bool:
     """Every knob that switches this part on is read and clearly at 0 (False if the part has no knobs)."""
-    switch = [k for k in lay.knobs if k.kind == part and switches(k.name, part)] or [
+    switch = [k for k in lay.knobs if k.kind == part and knob_switches(k)] or [
         k for k in lay.knobs if k.kind == part
     ]
     return bool(switch) and all(
@@ -121,7 +121,7 @@ def part_on(
     """
     row = [k for k in lay.knobs if k.kind == part]
     # Only knobs that switch the part on count (oven: the function knob, not the temperature).
-    switch = [k for k in row if switches(k.name, part)] or row
+    switch = [k for k in row if knob_switches(k)] or row
     states = [knobs[k.name]["state"] for k in switch]
     # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
     # then "turned" of this row does not count, the lights decide.

@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
 from stovewatch.layout import PLATES, Calibration, Rect, switches
+from stovewatch.learn import Learning
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
@@ -860,8 +861,10 @@ def create_app(
     state_dir: Path,
     captures: Path,
     web_dir: Path | None,
+    learning: Learning | None = None,
 ) -> FastAPI:
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
+    learning = learning or Learning(calib, state_dir, None)
     secret = _secret(state_dir)
     failures: dict[str, list[float]] = defaultdict(list)
     storage = StorageCache(captures)
@@ -1184,6 +1187,42 @@ def create_app(
         return Response(
             overlay_jpeg(frame, calib, out), media_type="image/jpeg", headers={"Cache-Control": "no-store"}
         )
+
+    # -- learning phase (see learn.py) ------------------------------------------------------------------------
+
+    def learn_state() -> dict:
+        return learning.snapshot() | {"knobs": learning.knobs(), "plates": PLATES}
+
+    @app.get("/api/learn")
+    def learn():
+        return learn_state()
+
+    @app.post("/api/learn/{action}")
+    async def learn_action(action: str, request: Request):
+        """start {"knob"}, back, skip, cancel, apply, reset {"knob"}."""
+        body = await request.json() if action in ("start", "reset") else {}
+        try:
+            if action == "start":
+                learning.start(str(body.get("knob")))
+            elif action == "reset":
+                learning.reset(str(body.get("knob")))
+            elif action in ("back", "skip", "cancel", "apply"):
+                getattr(learning, action)()
+            else:
+                raise HTTPException(404, "unknown action")
+        except KeyError:
+            raise HTTPException(404, "no such knob") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return learn_state()
+
+    @app.get("/api/learn/picture")
+    def learn_picture():
+        with learning.lock:
+            picture = learning.picture
+        if not picture:
+            raise HTTPException(404, "no picture yet")
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     # The React app: files from web/dist, every other path gets index.html (client-side routes).
     if web_dir and (web_dir / "index.html").exists():

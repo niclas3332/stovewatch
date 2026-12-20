@@ -9,7 +9,8 @@
     "history": "Verlauf",
     "cooking": "Kochbilder",
     "diagnostics": "Diagnose",
-    "frames": "Aufnahmen"
+    "frames": "Aufnahmen",
+    "learn": "Einlernen"
   },
   "login": {
     "title": "Anmelden",
@@ -258,5 +259,60 @@
     "earlier": "frühere Aufnahme",
     "later": "spätere Aufnahme",
     "keys": "Tasten: ← → blättern · B Bedienfeld/ganzes Bild · Esc schließen"
+  },
+  "learn": {
+    "title": "Knöpfe einlernen",
+    "intro": "Du drehst einen Knopf Stellung für Stellung weiter. Weil die Reihenfolge feststeht, lernt das System die echten Winkel dieses Knopfs und sammelt sichere Trainingsbilder.",
+    "type": {
+      "plate": "Kochfeld",
+      "temperature": "Backofen Temperatur",
+      "mode": "Backofen Funktion"
+    },
+    "positions": "{{count}} Stellungen",
+    "learned": "eingelernt {{time}}",
+    "fromLayout": "Winkel aus layout.toml",
+    "unreadable": "Keine Linie auf der Kappe gefunden: nicht einlernbar",
+    "start": "Einlernen starten",
+    "reset": "Eingelernte Winkel löschen",
+    "step": "Schritt {{n}} von {{count}}",
+    "turnTo": "Drehe auf",
+    "startAt": "Stelle den Knopf auf",
+    "how": "Loslassen, einen Schritt zur Seite gehen und warten, bis der Haken kommt.",
+    "level": "Stufe {{n}}",
+    "off": "aus",
+    "reason": {
+      "ok": "Knopf erkannt, halten …",
+      "not_moved": "Steht noch auf der vorigen Stellung: weiterdrehen",
+      "person": "Jemand vor dem Herd: einen Schritt zur Seite gehen",
+      "covered": "Knopf verdeckt",
+      "no_line": "Linie auf der Kappe nicht erkannt",
+      "dark": "Zu dunkel: bitte Licht an",
+      "hidden": "Herd nicht zu sehen",
+      "moved": "Kamera verschoben",
+      "waiting": "Warte auf das nächste Kamerabild …"
+    },
+    "hold": "ruhig {{n}} / {{needed}}",
+    "angle": "Winkel {{angle}}°",
+    "reads": "Erkennung jetzt: {{label}}",
+    "oldAngle": "alte Tabelle: {{angle}}°",
+    "noPicture": "Noch kein Bild vom Knopf",
+    "back": "Zurück",
+    "skip": "Überspringen",
+    "cancel": "Abbrechen",
+    "done": "Alle Stellungen erfasst",
+    "position": "Stellung",
+    "old": "alt",
+    "new": "neu",
+    "diff": "Δ",
+    "skipped": "übersprungen, alter Wert",
+    "problem": {
+      "missing": "Es fehlen Stellungen ohne alten Wert.",
+      "order": "Die Winkel sind nicht in der Drehrichtung sortiert. Bitte noch einmal einlernen.",
+      "close": "Zwei Stellungen liegen sehr nah beieinander. Prüfe die Tabelle."
+    },
+    "apply": "Übernehmen",
+    "redo": "Letzten Schritt wiederholen",
+    "discard": "Verwerfen",
+    "applied": "Neue Winkel für {{knob}} sind aktiv."
   }
 }

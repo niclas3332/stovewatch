@@ -28,17 +28,21 @@ shows = "heating"  # "Heizen": goes out once the oven is hot
 rect = [3000, 1656, 3576, 1920]
 shows = "on"
 
-# Knobs from left to right. kind = "oven" or "hob".
+# Knobs from left to right. type: "plate" (a hob plate; steps = number of levels, 0 = off), "temperature" or
+# "mode" (oven function; positions = labels from off to the last position). scale: table of their angles below
+# (a table learned in the web UI, "Einlernen", replaces it).
 [[knob]]
 name = "oven_function"
-kind = "oven"
+type = "mode"
+positions = ["off", "top_bottom_heat", "fan", "grill", "grill_fan"]
 pos = [2968, 1485]
 r = 34
 scale = "oven_function"
 
 [[knob]]
 name = "oven_temp"
-kind = "oven"
+type = "temperature"
+positions = ["0", "50", "100", "150", "200", "250", "max"]
 pos = [3062, 1477]
 r = 30
 refine = false  # segmentation only catches a highlight on this cap; position set by hand
@@ -46,28 +50,32 @@ scale = "oven_temp"
 
 [[knob]]
 name = "hob_1"
-kind = "hob"
+type = "plate"
+steps = 9
 pos = [3358, 1456]
 r = 34
 scale = "hob"
 
 [[knob]]
 name = "hob_2"
-kind = "hob"
+type = "plate"
+steps = 9
 pos = [3445, 1449]
 r = 36
 scale = "hob"
 
 [[knob]]
 name = "hob_3"
-kind = "hob"
+type = "plate"
+steps = 9
 pos = [3531, 1443]
 r = 34
 scale = "hob"
 
 [[knob]]
 name = "hob_4"
-kind = "hob"
+type = "plate"
+steps = 9
 pos = [3625, 1439]
 r = 30
 scale = "hob"

@@ -9,7 +9,8 @@
     "history": "History",
     "cooking": "Cooking photos",
     "diagnostics": "Diagnostics",
-    "frames": "Recordings"
+    "frames": "Recordings",
+    "learn": "Learn"
   },
   "login": {
     "title": "Log in",
@@ -258,5 +259,60 @@
     "earlier": "earlier recording",
     "later": "later recording",
     "keys": "Keys: ← → browse · B control panel/whole picture · Esc close"
+  },
+  "learn": {
+    "title": "Learn knobs",
+    "intro": "Turn one knob position by position. Because the order is fixed, the system learns the real angles of this knob and collects sure training pictures.",
+    "type": {
+      "plate": "Hob",
+      "temperature": "Oven temperature",
+      "mode": "Oven function"
+    },
+    "positions": "{{count}} positions",
+    "learned": "learned {{time}}",
+    "fromLayout": "angles from layout.toml",
+    "unreadable": "No line found on the cap: cannot be learned",
+    "start": "Start learning",
+    "reset": "Delete learned angles",
+    "step": "Step {{n}} of {{count}}",
+    "turnTo": "Turn to",
+    "startAt": "Set the knob to",
+    "how": "Let go, step aside and wait for the tick.",
+    "level": "level {{n}}",
+    "off": "off",
+    "reason": {
+      "ok": "Knob seen, hold …",
+      "not_moved": "Still at the previous position: keep turning",
+      "person": "Someone in front of the stove: step aside",
+      "covered": "Knob covered",
+      "no_line": "Line on the cap not found",
+      "dark": "Too dark: please switch the light on",
+      "hidden": "Stove not visible",
+      "moved": "Camera moved",
+      "waiting": "Waiting for the next camera picture …"
+    },
+    "hold": "steady {{n}} / {{needed}}",
+    "angle": "angle {{angle}}°",
+    "reads": "read now: {{label}}",
+    "oldAngle": "old table: {{angle}}°",
+    "noPicture": "No picture of the knob yet",
+    "back": "Back",
+    "skip": "Skip",
+    "cancel": "Cancel",
+    "done": "Every position taken",
+    "position": "Position",
+    "old": "old",
+    "new": "new",
+    "diff": "Δ",
+    "skipped": "skipped, old value",
+    "problem": {
+      "missing": "Positions are missing and have no old value.",
+      "order": "The angles are not in turning order. Please learn again.",
+      "close": "Two positions are very close together. Check the table."
+    },
+    "apply": "Apply",
+    "redo": "Redo last step",
+    "discard": "Discard",
+    "applied": "New angles for {{knob}} are active."
   }
 }
