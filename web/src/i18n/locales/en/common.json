@@ -83,11 +83,8 @@
   "history": {
     "day": "Day",
     "noData": "No entries yet.",
-    "sessions": "Sessions",
     "noSessions": "The stove was not on that day.",
-    "events": "All events",
     "stillOn": "still on",
-    "changes": "Changes",
     "event": {
       "hob_on": "Hob on",
       "hob_off": "Hob off (ran {{duration}})",
@@ -99,7 +96,10 @@
     },
     "photo": "Photo of the moment",
     "panel": "Control panel with detection",
-    "close": "Close"
+    "close": "Close",
+    "noPhoto": "no photo saved",
+    "previousDay": "Previous day",
+    "nextDay": "Next day"
   },
   "cooking": {
     "intro": "Pictures of the stove while hob or oven are on. Label them as training data.",

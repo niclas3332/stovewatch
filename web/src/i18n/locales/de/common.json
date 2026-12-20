@@ -83,11 +83,8 @@
   "history": {
     "day": "Tag",
     "noData": "Noch keine Einträge.",
-    "sessions": "Sitzungen",
     "noSessions": "An diesem Tag war der Herd nicht an.",
-    "events": "Alle Ereignisse",
     "stillOn": "läuft noch",
-    "changes": "Änderungen",
     "event": {
       "hob_on": "Kochfeld an",
       "hob_off": "Kochfeld aus (lief {{duration}})",
@@ -99,7 +96,10 @@
     },
     "photo": "Foto vom Moment",
     "panel": "Bedienfeld mit Erkennung",
-    "close": "Schließen"
+    "close": "Schließen",
+    "noPhoto": "kein Foto gespeichert",
+    "previousDay": "Vorheriger Tag",
+    "nextDay": "Nächster Tag"
   },
   "cooking": {
     "intro": "Bilder vom Herd, solange Kochfeld oder Backofen an sind. Markiere sie als Trainingsdaten.",

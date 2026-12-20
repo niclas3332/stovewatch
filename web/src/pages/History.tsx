@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import clsx from "clsx";
+import { ChevronLeft, ChevronRight, ImageOff, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Card, ErrorText, Loading } from "../components/ui";
-import { api, type History as HistoryData, type HistoryEvent } from "../lib/api";
-import { clock, dateLabel, duration } from "../lib/format";
+import { ErrorText, Loading } from "../components/ui";
+import { api, type History as HistoryData, type HistoryEvent, type Session } from "../lib/api";
+import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
 
 export function useEventText() {
   const { t } = useTranslation();
@@ -33,16 +34,86 @@ const frameUrl = (file: string, opts: { w?: number; panel?: boolean } = {}) => {
   return `/api/frames/${file.slice(0, 8)}/${file}${q.size ? `?${q}` : ""}`;
 };
 
-/** Small picture of the control panel (knobs + lamps with the detection drawn in) for one event. */
-function PhotoThumb({ file, onOpen }: { file?: string | null; onOpen: (file: string) => void }) {
+/** Events of one check (same saved frame, or within 2 s) shown together with one picture. */
+type Moment = { time: string; photo: string | null; events: HistoryEvent[] };
+
+function moments(events: HistoryEvent[]): Moment[] {
+  const out: Moment[] = [];
+  for (const e of [...events].reverse()) {
+    const last = out[out.length - 1];
+    const close = last && Math.abs(Date.parse(last.time) - Date.parse(e.time)) <= 2000;
+    if (last && ((e.photo && e.photo === last.photo) || (close && (!e.photo || !last.photo)))) {
+      last.events.push(e);
+      last.photo ??= e.photo ?? null;
+    } else {
+      out.push({ time: e.time, photo: e.photo ?? null, events: [e] });
+    }
+  }
+  return out;
+}
+
+const tone = (event: string) =>
+  event.endsWith("_on")
+    ? "bg-heat/15 text-heat ring-heat/30"
+    : event.endsWith("_off")
+      ? "bg-good/15 text-good ring-good/30"
+      : "bg-signal/15 text-signal ring-signal/30";
+
+/** 24 h strip: one lane per part, each session a bar at its time of day. */
+function DayStrip({ day, sessions }: { day: string; sessions: Session[] }) {
   const { t } = useTranslation();
-  if (!file) return <span className="w-28 shrink-0" />;
+  const start = new Date(`${day}T00:00:00`).getTime();
+  const span = 24 * 3600 * 1000;
+  const pos = (iso: string | null, fallback: number) =>
+    Math.min(1, Math.max(0, ((iso ? Date.parse(iso) : fallback) - start) / span));
+  const lanes: { part: Session["part"]; label: string; color: string }[] = [
+    { part: "hob", label: t("status.hob"), color: "bg-heat shadow-[0_0_12px] shadow-heat/60" },
+    { part: "oven", label: t("status.oven"), color: "bg-warm shadow-[0_0_12px] shadow-warm/60" },
+  ];
   return (
-    <button onClick={() => onOpen(file)} title={t("history.photo")}
-      className="w-28 shrink-0 overflow-hidden rounded border border-line hover:border-signal">
-      <img src={frameUrl(file, { w: 224, panel: true })} alt={t("history.panel")} loading="lazy"
-        className="block w-full" />
-    </button>
+    <section className="rounded-xl border border-line bg-panel px-4 pb-3 pt-4">
+      <div className="grid grid-cols-[5.5rem_1fr] items-center gap-y-3">
+        {lanes.map((lane) => (
+          <div key={lane.part} className="contents">
+            <span className="text-sm text-muted">{lane.label}</span>
+            <div className="relative h-3 rounded-full bg-raised">
+              {sessions.filter((s) => s.part === lane.part).map((s, i) => {
+                const a = pos(s.start, start);
+                const b = pos(s.end, Date.now());
+                return (
+                  <div key={i} title={`${clock(s.start)}–${s.end ? clock(s.end) : "…"} (${duration(s.minutes)})`}
+                    className={clsx("absolute inset-y-0 min-w-1.5 rounded-full", lane.color)}
+                    style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        <span />
+        <div className="relative h-4 text-[11px] text-faint">
+          {[0, 6, 12, 18, 24].map((h) => (
+            <span key={h} className={clsx("absolute -translate-x-1/2 first:translate-x-0 last:-translate-x-full",
+              h % 12 !== 0 && "max-sm:hidden")}
+              style={{ left: `${(h / 24) * 100}%` }}>
+              {String(h).padStart(2, "0")}:00
+            </span>
+          ))}
+        </div>
+      </div>
+      {sessions.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3 text-sm">
+          {sessions.map((s, i) => (
+            <li key={i} className="rounded-lg bg-raised px-3 py-1.5">
+              <span className="font-semibold">{s.part === "hob" ? t("status.hob") : t("status.oven")}</span>{" "}
+              <span className="text-muted">{clock(s.start)}–{s.end ? clock(s.end) : "…"}</span>{" "}
+              <span className={clsx("ml-1", s.end ? "text-faint" : "text-heat")}>
+                {s.end ? duration(s.minutes) : `${t("history.stillOn")}, ${duration(s.minutes)}`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -60,7 +131,7 @@ function PhotoViewer({ file, onClose }: { file: string; onClose: () => void }) {
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <span className="font-display text-lg font-semibold">
-            {t("history.photo")} · {stamp.slice(0, 2)}:{stamp.slice(2, 4)}:{stamp.slice(4, 6)}
+            {stamp.slice(0, 2)}:{stamp.slice(2, 4)}:{stamp.slice(4, 6)}
           </span>
           <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink"><X /></button>
         </div>
@@ -84,66 +155,67 @@ export default function History() {
   });
   const text = useEventText();
   const [open, setOpen] = useState<string | null>(null);
+  const list = useMemo(() => moments(detail.data?.events ?? []), [detail.data]);
 
   if (days.isPending) return <Loading />;
   if (days.isError) return <ErrorText error={days.error} />;
   if (!days.data.days.length) return <p className="text-sm text-muted">{t("history.noData")}</p>;
 
+  const all = days.data.days; // newest first
+  const idx = day ? all.indexOf(day) : 0;
+  const arrow = "rounded-lg border border-line bg-panel p-1.5 text-muted hover:text-ink disabled:opacity-30";
+
   return (
-    <div className="space-y-4">
-      <label className="flex items-center gap-2 text-sm">
-        <span className="text-muted">{t("history.day")}</span>
-        <select value={day ?? ""} onChange={(e) => setPicked(e.target.value)}
-          className="rounded-lg border border-line bg-panel px-2 py-1">
-          {days.data.days.map((d) => <option key={d} value={d}>{dateLabel(d)}</option>)}
+    <div className="mx-auto max-w-4xl space-y-5">
+      <div className="flex items-center gap-2">
+        <button className={arrow} disabled={idx >= all.length - 1} onClick={() => setPicked(all[idx + 1])}
+          aria-label={t("history.previousDay")}><ChevronLeft className="size-4" /></button>
+        <select value={day ?? ""} onChange={(e) => setPicked(e.target.value)} aria-label={t("history.day")}
+          className="rounded-lg border border-line bg-panel px-3 py-1.5 font-display font-semibold">
+          {all.map((d) => <option key={d} value={d}>{dateLabel(d)}</option>)}
         </select>
-      </label>
+        <button className={arrow} disabled={idx <= 0} onClick={() => setPicked(all[idx - 1])}
+          aria-label={t("history.nextDay")}><ChevronRight className="size-4" /></button>
+      </div>
+
       {detail.isPending && <Loading />}
       {detail.isError && <ErrorText error={detail.error} />}
-      {detail.data && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card title={t("history.sessions")}>
-            {!detail.data.sessions?.length && <p className="text-sm text-muted">{t("history.noSessions")}</p>}
-            <ol className="space-y-3">
-              {detail.data.sessions?.map((s, i) => (
-                <li key={i} className="rounded-lg bg-raised p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold">{s.part === "hob" ? t("status.hob") : t("status.oven")}</span>
-                    {s.end ? <Badge>{duration(s.minutes)}</Badge> : <Badge tone="heat">{t("history.stillOn")} · {duration(s.minutes)}</Badge>}
-                  </div>
-                  <div className="text-sm text-muted">{clock(s.start)} – {s.end ? clock(s.end) : "…"}</div>
-                  {(s.start_photo || s.end_photo) && (
-                    <div className="mt-2 flex gap-2">
-                      <PhotoThumb file={s.start_photo} onOpen={setOpen} />
-                      <PhotoThumb file={s.end_photo} onOpen={setOpen} />
+      {detail.data && day && (
+        <>
+          <DayStrip day={day} sessions={detail.data.sessions ?? []} />
+          {!list.length && <p className="text-sm text-muted">{t("history.noSessions")}</p>}
+          <ol className="relative space-y-4 before:absolute before:bottom-2 before:left-[4.6rem] before:top-2 before:w-px before:bg-line max-sm:before:hidden">
+            {list.map((m) => (
+              <li key={m.time + m.events[0].event} className="grid gap-3 sm:grid-cols-[4rem_1fr] sm:gap-5">
+                <div className="relative flex items-baseline gap-1.5 pt-1 font-display text-lg font-semibold sm:block sm:text-right">
+                  {clock(m.time)}
+                  <span className="text-xs font-normal text-faint sm:block">{clockSeconds(m.time).slice(-2)} s</span>
+                  <span className={clsx("absolute -right-[0.91rem] top-2.5 size-2.5 rounded-full ring-4 ring-page max-sm:hidden",
+                    m.events.some((e) => e.event.endsWith("_on")) ? "bg-heat"
+                      : m.events.some((e) => e.event.endsWith("_off")) ? "bg-good" : "bg-signal")} />
+                </div>
+                <div className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-3 md:flex-row md:items-center">
+                  {m.photo ? (
+                    <button onClick={() => setOpen(m.photo!)} title={t("history.photo")}
+                      className="shrink-0 overflow-hidden rounded-lg ring-1 ring-line hover:ring-signal focus-visible:ring-2 focus-visible:ring-signal md:w-80">
+                      <img src={frameUrl(m.photo, { w: 640, panel: true })} alt={t("history.panel")} loading="lazy"
+                        className="block aspect-[15/4] w-full object-cover" />
+                    </button>
+                  ) : (
+                    <div className="flex aspect-[15/4] shrink-0 items-center justify-center gap-2 rounded-lg bg-raised text-xs text-faint md:w-80">
+                      <ImageOff className="size-4" />{t("history.noPhoto")}
                     </div>
                   )}
-                  {s.changes.length > 0 && (
-                    <ul className="mt-2 space-y-1 text-sm">
-                      {s.changes.map((c, j) => (
-                        <li key={j} className="flex items-center gap-3">
-                          <PhotoThumb file={c.photo} onOpen={setOpen} />
-                          <span><span className="text-faint">{clock(c.time)}</span> {text(c)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </Card>
-          <Card title={t("history.events")}>
-            <ul className="space-y-1 text-sm">
-              {[...(detail.data.events ?? [])].reverse().map((e, i) => (
-                <li key={i} className="flex items-center gap-3">
-                  <PhotoThumb file={e.photo} onOpen={setOpen} />
-                  <span className="w-12 shrink-0 text-faint">{clock(e.time)}</span>
-                  <span>{text(e)}</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
+                  <ul className="flex flex-wrap content-center gap-2">
+                    {m.events.map((e, i) => (
+                      <li key={i} className={clsx("rounded-full px-3 py-1 text-sm ring-1", tone(e.event))}>{text(e)}</li>
+                    ))}
+                  </ul>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
       {open && <PhotoViewer file={open} onClose={() => setOpen(null)} />}
     </div>
