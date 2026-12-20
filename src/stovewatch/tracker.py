@@ -14,6 +14,9 @@ Every change is returned as an event and appended to events.jsonl. The state sur
 from __future__ import annotations
 
 import json
+import os
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -33,8 +36,18 @@ class Tracker:
             "hob": _empty_part() | {"levels": dict.fromkeys(HOB_KNOBS), "level_since": {}},
             "oven": _empty_part() | {"temp": None, "mode": None, "temp_since": None, "mode_since": None},
         }
-        if state_dir and (state_dir / "tracker.json").exists():
-            saved = json.loads((state_dir / "tracker.json").read_text())
+        self._saved: str | None = None  # last written state without last_seen
+        self._saved_at = 0.0
+        path = state_dir / "tracker.json" if state_dir else None
+        if path and path.exists():
+            try:
+                saved = json.loads(path.read_text())
+            except ValueError:
+                # e.g. empty after a power loss: keep it for a look, start without a session
+                broken = path.with_name(f"tracker.json.broken-{datetime.now():%Y%m%d-%H%M%S}")
+                path.replace(broken)
+                print(f"warning: {path} unreadable, moved to {broken.name}; starting fresh", file=sys.stderr)
+                saved = {}
             for part in ("hob", "oven"):
                 self.state[part].update(saved.get(part, {}))
 
@@ -124,14 +137,24 @@ class Tracker:
     def _save(self, events: list[dict]) -> None:
         if not self.state_dir:
             return
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_dir / "tracker.json.tmp"
-        tmp.write_text(json.dumps(self.state, indent=1))
-        tmp.replace(self.state_dir / "tracker.json")
+        # In fast mode this runs every second: write only on a change (last_seen alone does not count)
+        # or once a minute.
+        key = json.dumps({p: {k: v for k, v in s.items() if k != "last_seen"} for p, s in self.state.items()})
+        if events or key != self._saved or time.monotonic() - self._saved_at >= 60:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_dir / "tracker.json.tmp"
+            with tmp.open("w") as f:
+                f.write(json.dumps(self.state, indent=1))
+                f.flush()
+                os.fsync(f.fileno())  # data on disk before the rename, so a power loss cannot leave it empty
+            tmp.replace(self.state_dir / "tracker.json")
+            self._saved, self._saved_at = key, time.monotonic()
         if events:
             with (self.state_dir / "events.jsonl").open("a") as log:
                 for e in events:
                     log.write(json.dumps(e) + "\n")
+                log.flush()
+                os.fsync(log.fileno())
 
 
 def _minutes(since: str | None, now: str) -> int | None:

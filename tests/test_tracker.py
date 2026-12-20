@@ -88,3 +88,10 @@ def test_state_survives_restart(tmp_path):
     assert summary["hob"]["on"] is True
     assert summary["hob"]["since"] == t(0)
     assert summary["hob"]["level"] == "7"
+
+
+def test_empty_state_file_after_power_loss_starts_fresh(tmp_path):
+    (tmp_path / "tracker.json").write_text("")
+    summary, _ = Tracker(tmp_path).update(status(t(0), True, "3"))
+    assert summary["hob"]["on"] is True
+    assert list(tmp_path.glob("tracker.json.broken-*"))
