@@ -78,12 +78,8 @@ def save_capture(
 
 def stove_crop(frame: np.ndarray, layout, shift: tuple[int, int]) -> np.ndarray:
     """The stove: from well above the hob (pots, steam) down to the oven window, moved with the camera."""
-    x0, y0, x1, _ = layout.panel
-    _, _, wx1, wy1 = layout.oven_window
-    dx, dy = shift
     h, w = frame.shape[:2]
-    left, right = max(0, x0 - 250 + dx), min(w, max(x1, wx1) + 150 + dx)
-    top, bottom = max(0, y0 - 700 + dy), min(h, wy1 + 100 + dy)
+    left, top, right, bottom = vision.stove_rect(layout, shift, w, h)
     return frame[top:bottom, left:right]
 
 

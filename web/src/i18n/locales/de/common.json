@@ -117,23 +117,20 @@
     "markWrong": "Als falsch markieren",
     "unmarkWrong": "Doch richtig",
     "wrong": "als falsch markiert",
-    "run": {
-      "label": "Beschriften",
-      "edit": "Beschriftung ändern",
-      "done": "beschriftet",
-      "photos": "{{count}} Kochbilder",
-      "asDetected": "wie erkannt",
-      "plate": "Platte",
+    "moment": {
+      "edit": "Werte korrigieren, Geschirr eintragen",
+      "corrected": "beschriftet",
+      "detection": "Erkennung ansehen",
+      "pictureHint": "erstes Bild danach, auf dem niemand vor dem Herd steht",
+      "person": "jemand im Bild",
+      "title": "Stand nach {{time}}",
+      "pick": "Platte anklicken: Stufe, Geschirr und Zustand einstellen.",
       "level": "Stufe",
-      "vessel": "Gefäß",
-      "state": "Zustand",
-      "oven": "Backofen",
-      "temp": "Temperatur",
-      "mode": "Modus",
-      "save": "Speichern",
-      "remove": "Beschriftung entfernen",
-      "cancel": "Abbrechen",
-      "hint": "Gilt für alle Kochbilder dieses Laufs. Einträge an einzelnen Bildern gehen vor."
+      "hint": "Der Punkt zeigt den erkannten Wert. Die Werte gelten für alle Kochbilder bis zur nächsten Änderung; das Geschirr bleibt stehen, bis du es änderst oder alles aus ist.",
+      "inherited": "von vorher übernommen",
+      "reset": "Korrektur entfernen",
+      "previous": "Früherer Moment",
+      "next": "Späterer Moment"
     }
   },
   "cooking": {
@@ -177,7 +174,7 @@
     "doubtfulHint": "als an erkannt, aber nichts war eingeschaltet (Knöpfe auf aus)",
     "onlyDoubtful": "An diesem Tag gibt es nur Fehlerkennungen.",
     "noSession": "ohne Lauf",
-    "runLabeled": "Lauf beschriftet"
+    "historyLabeled": "im Verlauf beschriftet"
   },
   "diag": {
     "overlay": "Erkennung",

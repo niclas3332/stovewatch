@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
-from stovewatch.layout import PLATES, Calibration, switches
+from stovewatch.layout import PLATES, Calibration, Rect, switches
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
@@ -435,20 +435,24 @@ def jpeg_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def jpeg_response(path: Path, w: int | None) -> Response:
-    """The file as it is, or scaled to width w (thumbnails)."""
-    if not w:
+def jpeg_response(path: Path, w: int | None, crop: Rect | None = None) -> Response:
+    """The file as it is, or scaled to width w (thumbnails), optionally only the part `crop` (full-size px)."""
+    if not w and not crop:
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     data = path.read_bytes()
     if not data:
         raise HTTPException(404, "picture is empty")
     width = (jpeg_size(data) or (0, 0))[0]
-    w = max(64, min(w, width or w))
-    factor = next(f for f in (8, 4, 2, 1) if f == 1 or width // f >= w)  # decode no larger than needed
+    part = (crop[2] - crop[0]) if crop else width
+    w = max(64, min(w or part, part or w or 64))
+    factor = next(f for f in (8, 4, 2, 1) if f == 1 or part // f >= w)  # decode no larger than needed
     with SCALING:
         img = cv2.imdecode(np.frombuffer(data, np.uint8), REDUCED[factor])
         if img is None:
             raise HTTPException(404, "picture unreadable")
+        if crop:
+            x0, y0, x1, y1 = (round(v / factor) for v in crop)
+            img = img[y0:y1, x0:x1]
         if img.shape[1] != w:
             img = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
         _, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -505,20 +509,19 @@ def cooking_days(captures: Path) -> list[dict]:
     return days
 
 
-def cooking_day(captures: Path, day: str) -> list[dict]:
-    """Photos of a day with their labels; values labelled for the whole run fill in (from_run: True)."""
+def cooking_day(captures: Path, day: str, moments: list[dict] | None = None) -> list[dict]:
+    """Photos of a day with their labels; values labelled in the history fill in (from_history: True)."""
     d = captures / "cooking" / day
     labels = _labels(d)
-    run_labels = read_run_labels(captures)
     rows = [r for r in _read_jsonl(d / "log.jsonl") if (d / r.get("file", "")).exists()]
     for r in rows:
         entry = labels.get(r["file"], {})
         r["label"] = entry.get("label")
         r["plates"] = entry.get("plates", {})
         r["fix"] = entry.get("fix", {})  # corrected settings (detected values stay in the row)
-        run = run_label_at(run_labels, _photo_time(r))
-        if run:
-            apply_run_label(r, run)
+        m = moment_at(moments, _photo_time(r)) if moments else None
+        if m:
+            apply_moment(r, m)
     return rows
 
 
@@ -583,31 +586,6 @@ def photo_sessions(photos: list[dict], all_runs: list[dict]) -> list[dict]:
     return sorted(groups, key=lambda g: _t(g["start"]), reverse=True)
 
 
-def day_runs(sess: list[dict], run_labels: list[dict], photos: list[dict]) -> list[dict]:
-    """Runs for the history page: time, parts, the stored label (if one overlaps) and how many cooking photos
-    it covers."""
-    out = []
-    for r in runs(sess):
-        start, end = r["start"], r["end"]
-        label = next((e for e in run_labels if _overlaps(e, start, end)), None)
-        count = sum(
-            1
-            for p in photos
-            if (start - _photo_time(p)).total_seconds() <= 5
-            and (end is None or (_photo_time(p) - end).total_seconds() <= 30)
-        )
-        out.append(
-            {
-                "start": start.isoformat(),
-                "end": end.isoformat() if end else None,
-                "parts": sorted({s["part"] for s in r["sessions"]}),
-                "label": label,
-                "photos": count,
-            }
-        )
-    return out
-
-
 def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
     d = captures / "cooking" / day
     labels = _labels(d)
@@ -631,57 +609,166 @@ def set_plates(captures: Path, day: str, files: list[str], plates: dict[str, dic
     _save_labels(d, labels)
 
 
-# A whole run labelled at once from the history page ("front left stood on 5 the whole time, pot with lid").
-# captures/cooking/runs.json: [{"start", "end" (None = open), "fix": {...}, "plates": {...}}]. Applies to every
-# cooking photo in that time; an entry on the photo itself wins (per plate / per setting).
+# -- history moments -----------------------------------------------------------------------------------------
+# A moment = the events of one check (within MOMENT_GAP_S). Each moment of the history shows the stove as it was
+# afterwards, the best picture taken after it (nobody in front) and can be labelled: corrected settings and what
+# stands on the plates. Labels: captures/cooking/moments.json {"<moment start>": {"fix": {...}, "plates": {...}}}.
+# A corrected setting holds until the next moment; plates (vessel, state) carry on to later moments until they get
+# their own entry or hob and oven are both off. Cooking photos in that time get these values (photo entries win).
+
+MOMENT_GAP_S = 2
+PHOTO_WINDOW_S = 600  # look for a clear picture this long after a moment (or until the next one)
+SHAKY = {"person_in_front", "knobs_covered", "camera_moved", "stove_not_visible", "stove_covered"}
 
 
-def read_run_labels(captures: Path) -> list[dict]:
-    path = captures / "cooking" / "runs.json"
-    return json.loads(path.read_text()) if path.exists() else []
+def read_moment_labels(captures: Path) -> dict[str, dict]:
+    path = captures / "cooking" / "moments.json"
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
-def _overlaps(entry: dict, start: datetime, end: datetime | None) -> bool:
-    e_start, e_end = _t(entry["start"]), _t(entry["end"]) if entry.get("end") else None
-    return (end is None or e_start <= end) and (e_end is None or e_end >= start)
-
-
-def set_run_label(captures: Path, start: str, end: str | None, fix: dict, plates: dict) -> list[dict]:
-    """Replace the labels of every stored run that overlaps start..end; empty fix and plates remove it."""
-    a, b = _t(start), _t(end) if end else None
-    entries = [e for e in read_run_labels(captures) if not _overlaps(e, a, b)]
+def set_moment_label(captures: Path, start: str, fix: dict, plates: dict) -> None:
+    """Empty fix and plates remove the label."""
+    labels = read_moment_labels(captures)
     if fix or plates:
-        entries.append({"start": start, "end": end, "fix": fix, "plates": plates})
-    entries.sort(key=lambda e: _t(e["start"]))
+        labels[start] = {"fix": fix, "plates": plates}
+    else:
+        labels.pop(start, None)
     d = captures / "cooking"
     d.mkdir(parents=True, exist_ok=True)
-    tmp = d / "runs.json.tmp"
-    tmp.write_text(json.dumps(entries, indent=1))
-    tmp.replace(d / "runs.json")
-    return entries
+    tmp = d / "moments.json.tmp"
+    tmp.write_text(json.dumps(labels, indent=1, sort_keys=True))
+    tmp.replace(d / "moments.json")
 
 
-def run_label_at(entries: list[dict], t: datetime) -> dict | None:
-    for e in entries:
-        if _t(e["start"]) - timedelta(seconds=5) <= t and (
-            not e.get("end") or t <= _t(e["end"]) + timedelta(seconds=30)
-        ):
-            return e
-    return None
+def hidden_events(events: list[dict], wrong: set[str], sess: list[dict]) -> set[str]:
+    """Keys of events that do not count: marked wrong, or on/off of a false session (see mark_doubtful)."""
+    flagged = mark_doubtful_events(events, sess)
+    return wrong | {event_key(e) for e in flagged if e["doubtful"]}
 
 
-def apply_run_label(row: dict, entry: dict) -> None:
-    """Run values under the photo's own entries: per plate and per setting the photo wins."""
-    row["from_run"] = True
-    row["plates"] = entry.get("plates", {}) | row["plates"]
-    run_fix, own = entry.get("fix", {}), row["fix"]
-    fix = {k: v for k, v in run_fix.items() if k != "levels"} | {
-        k: v for k, v in own.items() if k != "levels"
+def build_moments(events: list[dict], hidden: set[str], labels: dict[str, dict]) -> list[dict]:
+    """All moments, oldest first: start, end (next counting moment), events, state afterwards, own label, plates.
+
+    state: what the stove was set to after the moment (hidden events do not change it): hob_on, oven_on,
+    levels (knob -> level), oven_temp, oven_mode.
+    """
+    groups: list[list[dict]] = []
+    for e in sorted(events, key=lambda e: _t(e["time"])):
+        if groups and (_t(e["time"]) - _t(groups[-1][0]["time"])).total_seconds() <= MOMENT_GAP_S:
+            groups[-1].append(e)
+        else:
+            groups.append([e])
+    state: dict = {"hob_on": None, "oven_on": None, "levels": {}, "oven_temp": None, "oven_mode": None}
+    plates: dict = {}
+    out: list[dict] = []
+    for g in groups:
+        counting = [e for e in g if event_key(e) not in hidden]
+        for e in counting:
+            kind = e["event"]
+            if kind in ("hob_on", "hob_off", "oven_on", "oven_off"):
+                state[f"{kind.split('_')[0]}_on"] = kind.endswith("_on")
+            elif kind == "level":
+                state["levels"] = state["levels"] | {e["knob"]: e["to"]}
+            elif kind in ("oven_temp", "oven_mode"):
+                state[kind] = e["to"]
+        if state["hob_on"] is False and state["oven_on"] is not True:
+            plates = {}  # everything off: no vessels from before
+        start = g[0]["time"]
+        own = labels.get(start)
+        plates = plates | (own or {}).get("plates", {})
+        out.append(
+            {
+                "start": start,
+                "end": None,
+                "events": [e | {"hidden": event_key(e) in hidden} for e in g],
+                "counts": bool(counting),
+                "state": {**state, "levels": dict(state["levels"])},
+                "label": own,
+                "plates": {p: v for p, v in plates.items() if v},
+            }
+        )
+    nxt = None
+    for m in reversed(out):  # end = start of the next moment that counts
+        m["end"] = nxt
+        if m["counts"]:
+            nxt = m["start"]
+    return out
+
+
+def moment_at(moments: list[dict], t: datetime) -> dict | None:
+    """The counting moment whose time span holds t."""
+    found = None
+    for m in moments:
+        if m["counts"] and _t(m["start"]) <= t:
+            found = m
+        elif _t(m["start"]) > t:
+            break
+    return found if found and (not found["end"] or t < _t(found["end"])) else None
+
+
+def apply_moment(row: dict, m: dict) -> None:
+    """Moment values under the photo's own entries: per plate and per setting the photo wins."""
+    own_fix = (m["label"] or {}).get("fix", {})
+    if not own_fix and not m["plates"]:
+        return
+    row["from_history"] = True
+    row["plates"] = m["plates"] | row["plates"]
+    fix = {k: v for k, v in own_fix.items() if k != "levels"} | {
+        k: v for k, v in row["fix"].items() if k != "levels"
     }
-    levels = run_fix.get("levels", {}) | own.get("levels", {})
+    levels = own_fix.get("levels", {}) | row["fix"].get("levels", {})
     if levels:
         fix["levels"] = levels
     row["fix"] = fix
+
+
+def picture_candidates(captures: Path, day: str) -> list[dict]:
+    """Pictures of a day for the history: cooking photos (stove crop, every few seconds while on) and the full
+    frames saved on every state change. clear = nobody in front and nothing covering the panel."""
+    out = []
+    d = captures / "cooking" / day
+    for r in _read_jsonl(d / "log.jsonl"):
+        if r.get("file") and (d / r["file"]).exists():
+            out.append(
+                {
+                    "kind": "cooking",
+                    "day": day,
+                    "file": r["file"],
+                    "time": _photo_time(r),
+                    "person": r.get("person"),
+                    "clear": r.get("person") is False and not SHAKY & set(r.get("issues") or []),
+                }
+            )
+    for r in frame_day(captures, day):
+        out.append(
+            {
+                "kind": "frame",
+                "day": day,
+                "file": r["file"],
+                "time": _t(r["time"]).astimezone(),  # frames without a log line: local time from the name
+                "person": r["person"],
+                "clear": r["person"] is False and r["camera"] == "in_place" and not SHAKY & set(r["issues"]),
+            }
+        )
+    return sorted(out, key=lambda c: (c["time"], c["kind"] != "cooking"))
+
+
+def best_picture(candidates: list[dict], start: datetime, end: datetime | None) -> dict | None:
+    """The first clear picture before the next moment; else the first clear one within PHOTO_WINDOW_S (nobody in
+    front matters more than a later state); else the first without a person; else the first one."""
+    stop = start + timedelta(seconds=PHOTO_WINDOW_S)
+    near = min(stop, end) if end else stop
+    window = [c for c in candidates if start - timedelta(seconds=1) <= c["time"] < stop]
+    inside = [c for c in window if c["time"] < near]
+    pick = (
+        next((c for c in inside if c["clear"]), None)
+        or next((c for c in window if c["clear"]), None)
+        or next((c for c in inside if c["person"] is False), None)
+    )
+    pick = pick or (inside[0] if inside else None)
+    if not pick:
+        return None
+    return {k: v for k, v in pick.items() if k != "time"} | {"time": pick["time"].isoformat()}
 
 
 # -- diagnostics ---------------------------------------------------------------------------------------------
@@ -778,6 +865,15 @@ def create_app(
     failures: dict[str, list[float]] = defaultdict(list)
     storage = StorageCache(captures)
     doubt: dict = {}  # finished session -> false detection (mark_doubtful)
+    stove_rect = vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
+
+    def history_state(events: list[dict], wrong: set[str], now: str) -> tuple[list[dict], list[dict]]:
+        """Sessions (marked doubtful or not, without events marked wrong) and all history moments."""
+        all_sessions = mark_doubtful(
+            sessions([e for e in events if event_key(e) not in wrong], now), captures, doubt
+        )
+        hidden = hidden_events(events, wrong, all_sessions)
+        return all_sessions, build_moments(events, hidden, read_moment_labels(captures))
 
     def client(request: Request) -> str:
         # Behind NPM the peer is the proxy; it passes the real address.
@@ -852,23 +948,26 @@ def create_app(
         if day:
             if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
                 raise HTTPException(400, "day must be YYYY-MM-DD")
-            # events marked wrong do not make sessions; they are still listed (flag "wrong")
-            all_sessions = sessions([e for e in events if event_key(e) not in wrong], now)
-            day_sessions = mark_doubtful(
-                [s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day],
-                captures,
-                doubt,
-            )
+            all_sessions, moments = history_state(events, wrong, now)
+            day_sessions = [
+                s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day
+            ]
             frames = frame_times(captures, day)
             day_events = [
                 e | {"wrong": event_key(e) in wrong}
                 for e in mark_doubtful_events([e for e in events if e["time"][:10] == day], day_sessions)
             ]
-            photos = (
-                cooking_day(captures, day.replace("-", ""))
-                if (captures / "cooking" / day.replace("-", "")).is_dir()
-                else []
-            )
+            pictures = picture_candidates(captures, day.replace("-", ""))
+            day_moments = [
+                m
+                | {
+                    "events": [e | {"wrong": event_key(e) in wrong} for e in m["events"]],
+                    "picture": best_picture(pictures, _t(m["start"]), _t(m["end"]) if m["end"] else None),
+                    "frame": photo_at(frames, m["start"]),  # full frame of the check itself (detection crop)
+                }
+                for m in moments
+                if m["start"][:10] == day
+            ]
             return {
                 "day": day,
                 "days": days,
@@ -882,9 +981,7 @@ def create_app(
                     for s in day_sessions
                 ],
                 "events": attach_photos(day_events, frames),
-                "runs": day_runs(
-                    [s for s in day_sessions if not s["doubtful"]], read_run_labels(captures), photos
-                ),
+                "moments": day_moments[::-1],  # newest first
             }
         return {"days": days}
 
@@ -906,21 +1003,21 @@ def create_app(
         set_wrong(state_dir, keys, wrong)
         return {"events": keys, "wrong": wrong}
 
-    @app.put("/api/runs/label")
-    async def run_label(request: Request):
-        """Label a whole run: {"start", "end", "fix": {levels, oven_temp, oven_mode}, "plates": {...}}."""
+    @app.put("/api/history/label")
+    async def moment_label(request: Request):
+        """Label one moment of the history: {"start": <its first event time>, "fix": {levels, oven_temp,
+        oven_mode}, "plates": {plate: {vessel, state}}}. Empty fix and plates remove the label."""
         body = await request.json()
-        start, end = body.get("start"), body.get("end")
+        start = body.get("start")
+        if start not in {e["time"] for e in read_events(state_dir)}:
+            raise HTTPException(404, "no event at this time")
         try:
-            _t(start)
-            if end is not None:
-                _t(end)
             fix = check_fix(body.get("fix") or {}, settings_choices(calib))
             plates = check_plates(body.get("plates") or {})
-        except (TypeError, ValueError) as e:
+        except ValueError as e:
             raise HTTPException(400, str(e)) from None
-        set_run_label(captures, start, end, fix, plates)
-        return {"start": start, "end": end, "fix": fix, "plates": plates}
+        set_moment_label(captures, start, fix, plates)
+        return {"start": start, "fix": fix, "plates": plates}
 
     @app.get("/api/run")
     def run():
@@ -956,11 +1053,11 @@ def create_app(
     @app.get("/api/cooking/{day}")
     def cooking_list(day: str):
         _day_dir(day)
-        photos = cooking_day(captures, day)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         wrong = read_wrong(state_dir)
-        events = [e for e in read_events(state_dir) if event_key(e) not in wrong]
-        all_runs = runs(mark_doubtful(sessions(events, now), captures, doubt))
+        all_sessions, moments = history_state(read_events(state_dir), wrong, now)
+        photos = cooking_day(captures, day, moments)
+        all_runs = runs(all_sessions)
         return {"day": day, "photos": photos, "sessions": photo_sessions(photos, all_runs), "labels": LABELS}
 
     @app.get("/api/cooking/{day}/{file}")
@@ -982,14 +1079,15 @@ def create_app(
         return frame_day(captures, day)
 
     @app.get("/api/frames/{day}/{file}")
-    def frame_photo(day: str, file: str, w: int | None = None, panel: bool = False):
-        """Full frame saved at a state change; panel=1: the knob/lamp crop with the detection drawn in."""
+    def frame_photo(day: str, file: str, w: int | None = None, panel: bool = False, stove: bool = False):
+        """Full frame saved at a state change; panel=1: the knob/lamp crop with the detection drawn in;
+        stove=1: only the stove (same part as the cooking photos)."""
         if not DAY_RE.match(day) or not FILE_RE.match(file):
             raise HTTPException(400, "bad name")
         path = captures / day / (file.replace(".jpg", "_panel.jpg") if panel else file)
         if not path.exists():
             raise HTTPException(404, "no such picture")
-        return jpeg_response(path, w)
+        return jpeg_response(path, w, None if panel or not stove else stove_rect)
 
     @app.put("/api/cooking/{day}/{file}/label")
     async def cooking_label(day: str, file: str, request: Request):

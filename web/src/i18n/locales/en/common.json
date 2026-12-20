@@ -117,23 +117,20 @@
     "markWrong": "Mark as wrong",
     "unmarkWrong": "Was right",
     "wrong": "marked as wrong",
-    "run": {
-      "label": "Label",
-      "edit": "Change label",
-      "done": "labelled",
-      "photos": "{{count}} cooking photos",
-      "asDetected": "as detected",
-      "plate": "Plate",
+    "moment": {
+      "edit": "Correct values, set cookware",
+      "corrected": "labelled",
+      "detection": "Show detection",
+      "pictureHint": "first picture after it with nobody in front of the stove",
+      "person": "someone in the picture",
+      "title": "State after {{time}}",
+      "pick": "Click a plate: set level, cookware and state.",
       "level": "Level",
-      "vessel": "Vessel",
-      "state": "State",
-      "oven": "Oven",
-      "temp": "Temperature",
-      "mode": "Mode",
-      "save": "Save",
-      "remove": "Remove label",
-      "cancel": "Cancel",
-      "hint": "Applies to every cooking photo of this run. Entries on single photos win."
+      "hint": "The dot marks the detected value. The values apply to every cooking photo until the next change; cookware stays until you change it or everything is off.",
+      "inherited": "carried over",
+      "reset": "Remove correction",
+      "previous": "Earlier moment",
+      "next": "Later moment"
     }
   },
   "cooking": {
@@ -177,7 +174,7 @@
     "doubtfulHint": "seen as on, but nothing was switched on (knobs off)",
     "onlyDoubtful": "This day has only false detections.",
     "noSession": "no run",
-    "runLabeled": "run labelled"
+    "historyLabeled": "labelled in the history"
   },
   "diag": {
     "overlay": "Detection",

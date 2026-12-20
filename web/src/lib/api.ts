@@ -100,14 +100,29 @@ export type Session = {
 };
 
 /** Labels for a whole run (history page); fill in every cooking photo of the run. */
-export type RunLabel = { start: string; end: string | null; fix: Fix; plates: Plates };
+/** Corrected values and cookware of one history moment (applies until the next one). */
+export type MomentLabel = { fix: Fix; plates: Plates };
 
-export type HistoryRun = {
+/** Picture for a history moment: a cooking photo or a saved full frame. */
+export type MomentPicture = { kind: "cooking" | "frame"; day: string; file: string; time: string; person: boolean | null; clear: boolean };
+
+/** The events of one check and how the stove stood afterwards. */
+export type HistoryMoment = {
   start: string;
-  end: string | null;
-  parts: ("hob" | "oven")[];
-  label: RunLabel | null;
-  photos: number; // cooking photos in this run
+  end: string | null; // next moment that counts
+  events: (HistoryEvent & { hidden: boolean })[];
+  counts: boolean; // false: every event is hidden (marked wrong / false detection)
+  state: {
+    hob_on: boolean | null;
+    oven_on: boolean | null;
+    levels: Record<string, string>; // knob -> level
+    oven_temp: string | null;
+    oven_mode: string | null;
+  };
+  label: MomentLabel | null; // own label
+  plates: Plates; // cookware in effect (own or carried over)
+  picture: MomentPicture | null;
+  frame: string | null; // full frame of the check itself
 };
 
 export type History = {
@@ -115,7 +130,7 @@ export type History = {
   days: string[];
   sessions?: Session[];
   events?: HistoryEvent[];
-  runs?: HistoryRun[];
+  moments?: HistoryMoment[]; // newest first
 };
 
 export type CookingDay = { day: string; count: number; labeled: number };
@@ -144,7 +159,7 @@ export type CookingPhoto = {
   label: string | null;
   plates: Plates;
   fix: Fix;
-  from_run?: boolean; // values labelled for the whole run fill in
+  from_history?: boolean; // values labelled in the history fill in
 };
 
 /** Corrected settings of one photo; missing keys = the detected value is right. */

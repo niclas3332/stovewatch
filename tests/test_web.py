@@ -1,6 +1,7 @@
 """Web API: login, status, history, cooking photos with labels."""
 
 import json
+from datetime import datetime, timedelta
 
 import cv2
 import numpy as np
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from stovewatch.layout import Calibration, Knob, Layout
 from stovewatch.web import (
     LiveState,
+    best_picture,
     check_token,
     create_app,
     current_run,
@@ -626,7 +628,8 @@ def test_events_marked_wrong(setup):
     client.put("/api/events/wrong", json={"events": [COOKING[4], COOKING[5]], "wrong": True})
     h = client.get("/api/history?day=2026-12-20").json()
     assert [s["part"] for s in h["sessions"]] == ["hob"]
-    assert [r["parts"] for r in h["runs"]] == [["hob"]]
+    oven = next(m for m in h["moments"] if m["events"][0]["event"] == "oven_on")
+    assert oven["counts"] is False and oven["state"]["oven_on"] is None
     run = client.get("/api/run").json()
     assert [e["event"] for e in run["events"]] == ["hob_on", "level", "hob_off"]
 
@@ -648,16 +651,76 @@ def test_events_wrong_is_checked(setup):
     assert client.put("/api/events/wrong", json={"events": [other], "wrong": True}).status_code == 404
 
 
-def test_label_a_whole_run(scaled):
-    """One label for the run fills in every cooking photo of it; the photo's own entries win."""
+def test_history_moments(setup):
+    """Each check with events is one moment: the stove afterwards, newest first; hidden events change nothing."""
+    client, _, state, _ = setup
+    _write_events(state, COOKING)
+    login(client)
+    client.put("/api/events/wrong", json={"events": [COOKING[2], COOKING[3]], "wrong": True})
+    moments = client.get("/api/history?day=2026-12-20").json()["moments"]
+    assert [m["start"][11:19] for m in moments] == [
+        "15:50:00",
+        "15:35:45",
+        "15:35:18",
+        "15:34:38",
+        "15:34:30",
+        "15:32:03",
+    ]
+    first = moments[-1]
+    assert [e["event"] for e in first["events"]] == ["hob_on", "level"]  # 15:32:03 + :04 = one check
+    assert first["state"]["levels"] == {"hob_4": "5"} and first["state"]["hob_on"] is True
+    assert first["end"] == "2026-12-20T15:35:18+01:00"  # next moment that counts (the wrong pair does not)
+    wrong = moments[3]
+    assert wrong["counts"] is False and wrong["events"][0]["wrong"] is True
+    assert wrong["state"]["levels"] == {"hob_4": "5"}
+
+
+def test_moment_picture_skips_the_person(setup):
+    """The picture of a moment: the first one after it without anybody in front."""
+    client, _, state, captures = setup
+    _write_events(state, COOKING)
+    d = captures / "cooking" / "20261220"
+    d.mkdir(parents=True)
+    rows = [
+        photo("15:32:05") | {"person": True, "issues": ["person_in_front"]},
+        photo("15:32:30") | {"person": False, "issues": ["knobs_covered"]},
+        photo("15:33:00") | {"person": False, "issues": []},
+    ]
+    for r in rows:
+        (d / r["file"]).write_bytes(b"\xff\xd8jpeg")
+    (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    login(client)
+    moments = client.get("/api/history?day=2026-12-20").json()["moments"]
+    assert moments[-1]["picture"]["file"] == "20261220-153300.jpg"
+    assert moments[-1]["picture"]["kind"] == "cooking"
+    assert moments[0]["picture"] is None  # 15:50: nothing after it
+
+
+def test_moment_picture_after_the_next_change_beats_a_person():
+    t0 = datetime(2026, 12, 20, 15, 39, 37).astimezone()
+
+    def pic(sec, person, clear=False):
+        return {"time": t0 + timedelta(seconds=sec), "file": f"{sec}.jpg", "person": person, "clear": clear}
+
+    end = t0 + timedelta(seconds=11)
+    busy = [pic(-1, True), pic(5, True), pic(24, False, clear=True)]
+    assert best_picture(busy, t0, end)["file"] == "24.jpg"
+    assert best_picture([pic(5, True), pic(9, False)], t0, end)["file"] == "9.jpg"  # no clear one: no person
+    assert best_picture([pic(5, True), pic(30, True)], t0, end)["file"] == "5.jpg"
+    assert best_picture([pic(700, False, clear=True)], t0, None) is None  # too late
+
+
+def test_label_a_moment(scaled):
+    """A label on a moment fills in the cooking photos until the next moment; vessels carry on, own entries win."""
     client, captures = scaled
     _write_events(captures.parent / "s", COOKING)  # state dir of the scaled app
     d = captures / "cooking" / "20261220"
     d.mkdir(parents=True, exist_ok=True)
     rows = [
         photo("15:33:00", hob_levels={"hob_4": "5"}),
-        photo("15:37:41", hob_levels={"hob_4": "7"}),  # misread level in the photo row
-        photo("16:30:00"),  # after the run
+        photo("15:34:33", hob_levels={"hob_4": "6"}),  # misread level in the photo row
+        photo("15:40:00"),  # after the next moment (15:35:45)
+        photo("16:30:00"),  # hob off
     ]
     for r in rows:
         (d / r["file"]).write_bytes(b"\xff\xd8jpeg")
@@ -665,36 +728,35 @@ def test_label_a_whole_run(scaled):
     login(client)
     client.put(
         "/api/cooking/20261220/plates",
-        json={"files": ["20261220-153741.jpg"], "plates": {"front_right": {"state": "smoke"}}},
+        json={"files": ["20261220-153433.jpg"], "plates": {"front_right": {"state": "smoke"}}},
     )
+    client.put("/api/events/wrong", json={"events": [COOKING[2], COOKING[3]], "wrong": True})
     body = {
         "start": "2026-12-20T15:32:03+01:00",
-        "end": "2026-12-20T15:50:00+01:00",
-        "fix": {"levels": {"front_right": "5"}, "oven_temp": "0", "oven_mode": "off"},
+        "fix": {"levels": {"front_right": "5"}},
         "plates": {"front_right": {"vessel": "pot_lid", "state": "ok"}},
     }
-    assert client.put("/api/runs/label", json=body).status_code == 200
+    assert client.put("/api/history/label", json=body).status_code == 200
 
     photos = {p["file"]: p for p in client.get("/api/cooking/20261220").json()["photos"]}
-    first, second, after = (
-        photos["20261220-153300.jpg"],
-        photos["20261220-153741.jpg"],
-        photos["20261220-163000.jpg"],
-    )
-    assert first["from_run"] is True
-    assert first["fix"] == {"levels": {"front_right": "5"}, "oven_temp": "0", "oven_mode": "off"}
+    first, second, later, off = (photos[r["file"]] for r in rows)
+    assert first["from_history"] is True
+    assert first["fix"] == {"levels": {"front_right": "5"}}
     assert first["plates"] == {"front_right": {"vessel": "pot_lid", "state": "ok"}}
     assert second["plates"] == {"front_right": {"state": "smoke"}}  # own entry wins
     assert second["fix"]["levels"] == {"front_right": "5"}
-    assert "from_run" not in after and after["fix"] == {}
+    assert (
+        later["plates"] == body["plates"] and later["fix"] == {}
+    )  # vessel carries on, the level fix does not
+    assert "from_history" not in off and off["plates"] == {}
 
-    h = client.get("/api/history?day=2026-12-20").json()
-    assert h["runs"][0]["label"]["plates"] == body["plates"]
-    assert h["runs"][0]["photos"] == 2
+    moments = client.get("/api/history?day=2026-12-20").json()["moments"]
+    assert moments[-1]["label"] == {"fix": body["fix"], "plates": body["plates"]}
+    assert moments[0]["plates"] == {}  # hob off: vessels end
 
-    # empty label removes it; bad values are refused
-    client.put("/api/runs/label", json={"start": body["start"], "end": body["end"], "fix": {}, "plates": {}})
-    assert client.get("/api/history?day=2026-12-20").json()["runs"][0]["label"] is None
+    # empty label removes it; bad values and unknown times are refused
+    client.put("/api/history/label", json={"start": body["start"], "fix": {}, "plates": {}})
+    assert client.get("/api/history?day=2026-12-20").json()["moments"][-1]["label"] is None
     bad = body | {"fix": {"levels": {"front_right": "12"}}}
-    assert client.put("/api/runs/label", json=bad).status_code == 400
-    assert client.put("/api/runs/label", json=body | {"start": "gestern"}).status_code == 400
+    assert client.put("/api/history/label", json=bad).status_code == 400
+    assert client.put("/api/history/label", json=body | {"start": "gestern"}).status_code == 404

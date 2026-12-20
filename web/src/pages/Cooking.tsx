@@ -38,7 +38,7 @@ function levelsOf(photo: CookingPhoto, stove: Stove | undefined) {
 const tempText = (v: string | null | undefined) => (!v || v === "0" ? "" : v === "max" ? "max" : `${v} °C`);
 
 /** Row of choices for one setting: the active one highlighted, the detected one marked with a dot. */
-function Choices({ values, detected, value, label, onPick, small }: {
+export function Choices({ values, detected, value, label, onPick, small }: {
   small?: boolean;
   values: string[];
   detected: string | null | undefined;
@@ -232,7 +232,7 @@ function GroupHeader({ group: g }: { group: Group }) {
       {g.doubtful && (
         <span title={t("cooking.doubtfulHint")}><Badge tone="warm">{t("cooking.doubtful")}</Badge></span>
       )}
-      {g.photos.some((p) => p.from_run) && <Badge tone="good">{t("cooking.runLabeled")}</Badge>}
+      {g.photos.some((p) => p.from_history) && <Badge tone="good">{t("cooking.historyLabeled")}</Badge>}
     </div>
   );
 }

@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Ban, ChevronLeft, ChevronRight, ImageOff, Tags, Undo2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Ban, ChevronLeft, ChevronRight, Gauge, ImageOff, Undo2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import {
   api,
   type Fix,
   type History as HistoryData,
   type HistoryEvent,
-  type HistoryRun,
+  type HistoryMoment,
+  type MomentLabel,
+  type MomentPicture,
   type PlateEntry,
   type PlateName,
   type Plates,
@@ -17,7 +20,8 @@ import {
   type Stove,
 } from "../lib/api";
 import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
-import { capitalize, plateOf, useStove } from "../lib/stove";
+import { capitalize, PLATE_KEYS, plateOf, useStove } from "../lib/stove";
+import { Choices } from "./Cooking";
 
 export function useEventText() {
   const { t } = useTranslation();
@@ -51,22 +55,24 @@ const frameUrl = (file: string, opts: { w?: number; panel?: boolean } = {}) => {
   return `/api/frames/${file.slice(0, 8)}/${file}${q.size ? `?${q}` : ""}`;
 };
 
-/** Events of one check (same saved frame, or within 2 s) shown together with one picture. */
-type Moment = { time: string; photo: string | null; events: HistoryEvent[] };
+/** Picture of a moment: the stove part of a cooking photo or of a saved full frame. */
+const pictureUrl = (p: MomentPicture, w?: number) =>
+  p.kind === "cooking"
+    ? `/api/cooking/${p.day}/${p.file}${w ? `?w=${w}` : ""}`
+    : `/api/frames/${p.day}/${p.file}?stove=1${w ? `&w=${w}` : ""}`;
 
-function moments(events: HistoryEvent[]): Moment[] {
-  const out: Moment[] = [];
-  for (const e of [...events].reverse()) {
-    const last = out[out.length - 1];
-    const close = last && Math.abs(Date.parse(last.time) - Date.parse(e.time)) <= 2000;
-    if (last && ((e.photo && e.photo === last.photo) || (close && (!e.photo || !last.photo)))) {
-      last.events.push(e);
-      last.photo ??= e.photo ?? null;
-    } else {
-      out.push({ time: e.time, photo: e.photo ?? null, events: [e] });
-    }
+const VESSEL_KEYS: Record<string, string> = { n: "none", t: "pot", d: "pot_lid", p: "pan", o: "other", g: "object" };
+const tempText = (v: string | null | undefined) => (!v || v === "0" ? "0" : v === "max" ? "max" : `${v} °C`);
+
+/** Detected level per plate after the moment, and the level in effect (correction first). */
+function levelsAfter(m: HistoryMoment, fix: Fix | undefined, stove: Stove | undefined) {
+  const detected: Partial<Record<PlateName, string | null>> = {};
+  const shown: Partial<Record<PlateName, string | null>> = {};
+  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) {
+    detected[plate] = m.state.levels[knob] ?? (m.state.hob_on === false ? "0" : null);
+    shown[plate] = fix?.levels?.[plate] ?? detected[plate];
   }
-  return out;
+  return { detected, shown };
 }
 
 const tone = (event: string) =>
@@ -143,137 +149,185 @@ function pairOf(e: HistoryEvent, all: HistoryEvent[]): HistoryEvent[] {
   return [e];
 }
 
-const SELECT = "w-full min-w-0 rounded-md border border-line bg-raised px-2 py-1 text-sm";
-
-/** One label for a whole run: real level per plate, what stood on it and how it went, the oven. */
-function RunLabelForm({ run, stove, day, onDone }: { run: HistoryRun; stove: Stove | undefined; day: string; onDone: () => void }) {
+/**
+ * One history moment in the editor: the picture large, the hob to click on. Every click saves at once: the level
+ * per plate, cookware and state, the oven. Picking the detected value again removes the correction.
+ */
+function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
+  moment: HistoryMoment;
+  list: HistoryMoment[]; // shown moments, newest first
+  stove: Stove | undefined;
+  day: string;
+  onMove: (start: string) => void;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
+  const text = useEventText();
   const qc = useQueryClient();
-  const [fix, setFix] = useState<Fix>(run.label?.fix ?? {});
-  const [plates, setPlates] = useState<Plates>(run.label?.plates ?? {});
+  const [label, setLabel] = useState<MomentLabel>({ fix: m.label?.fix ?? {}, plates: m.label?.plates ?? {} });
+  const [plate, setPlate] = useState<PlateName | null>(null);
   const save = useMutation({
-    mutationFn: (body: { fix: Fix; plates: Plates }) =>
-      api("/api/runs/label", {
-        method: "PUT",
-        // a run still going is labelled up to now
-        body: JSON.stringify({ start: run.start, end: run.end ?? new Date().toISOString(), ...body }),
-      }),
+    mutationFn: (next: MomentLabel) =>
+      api("/api/history/label", { method: "PUT", body: JSON.stringify({ start: m.start, ...next }) }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["history", day] });
       void qc.invalidateQueries({ queryKey: ["cooking"] });
-      onDone();
     },
   });
+  const store = useCallback((next: MomentLabel) => {
+    setLabel(next);
+    save.mutate(next);
+  }, [save]);
 
-  const setLevel = (p: PlateName, v: string) =>
-    setFix((f) => {
-      const levels = { ...f.levels };
-      if (v) levels[p] = v;
-      else delete levels[p];
-      const next: Fix = { ...f, levels };
-      if (!Object.keys(levels).length) delete next.levels;
-      return next;
-    });
-  const setOven = (key: "oven_temp" | "oven_mode", v: string) =>
-    setFix((f) => {
-      const next: Fix = { ...f };
-      if (v) next[key] = v;
-      else delete next[key];
-      return next;
-    });
-  const setPlate = (p: PlateName, key: keyof PlateEntry, v: string) =>
-    setPlates((ps) => {
-      const entry: PlateEntry = { ...ps[p], [key]: v || undefined };
-      if (!v) delete entry[key];
-      const next: Plates = { ...ps };
-      if (Object.keys(entry).length) next[p] = entry;
-      else delete next[p];
-      return next;
-    });
+  const index = list.findIndex((x) => x.start === m.start);
+  const older = list[index + 1];
+  const newer = list[index - 1];
+  const { detected, shown } = levelsAfter(m, label.fix, stove);
+  const plates: Plates = { ...m.plates, ...label.plates }; // carried over, own entries on top
+  const entry = plate ? plates[plate] : undefined;
+  const ovenTemp = label.fix.oven_temp ?? m.state.oven_temp;
+  const ovenMode = label.fix.oven_mode ?? m.state.oven_mode;
 
-  const plateList = Object.values(stove?.plates ?? {}) as PlateName[];
-  const asDetected = <option value="">{t("history.run.asDetected")}</option>;
+  const setFix = useCallback((key: "oven_temp" | "oven_mode" | PlateName, value: string, found: string | null | undefined) => {
+    const next: Fix = { ...label.fix, levels: { ...label.fix.levels } };
+    const remove = value === found;
+    if (key === "oven_temp" || key === "oven_mode") {
+      if (remove) delete next[key];
+      else next[key] = value;
+    } else if (remove) delete next.levels![key];
+    else next.levels![key] = value;
+    if (!Object.keys(next.levels!).length) delete next.levels;
+    store({ ...label, fix: next });
+  }, [label, store]);
+
+  const setEntry = useCallback((p: PlateName, change: PlateEntry) => {
+    const merged = Object.fromEntries(
+      Object.entries({ ...plates[p], ...change }).filter(([, v]) => v != null),
+    ) as PlateEntry;
+    const own: Plates = { ...label.plates };
+    if (Object.keys(merged).length) own[p] = merged;
+    else delete own[p];
+    store({ ...label, plates: own });
+  }, [label, plates, store]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowLeft" && older) onMove(older.start);
+      else if (e.key === "ArrowRight" && newer) onMove(newer.start);
+      else if (PLATE_KEYS[key]) setPlate(PLATE_KEYS[key]);
+      else if (plate && /^[0-9]$/.test(e.key) && stove?.settings.hob?.includes(e.key)) setFix(plate, e.key, detected[plate]);
+      else if (plate && VESSEL_KEYS[key]) setEntry(plate, { vessel: VESSEL_KEYS[key] });
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [older, newer, plate, stove, detected, onClose, onMove, setFix, setEntry]);
+
+  const choice = (active: boolean) =>
+    clsx("rounded-lg border px-2.5 py-1.5 text-sm", active ? "border-signal bg-signal/15 text-ink" : "border-line text-muted hover:border-muted hover:text-ink");
+  const corrected = Object.keys(label.fix).length > 0 || Object.keys(label.plates).length > 0;
+
   return (
-    <div className="space-y-3 border-t border-line px-4 py-3">
-      <div className="grid grid-cols-[auto_repeat(3,minmax(0,1fr))] items-center gap-x-3 gap-y-1.5">
-        <span />
-        <span className="text-xs text-muted">{t("history.run.level")}</span>
-        <span className="text-xs text-muted">{t("history.run.vessel")}</span>
-        <span className="text-xs text-muted">{t("history.run.state")}</span>
-        {plateList.map((p) => (
-          <div key={p} className="contents">
-            <span className="text-sm">{capitalize(t(`plate.${p}`))}</span>
-            <select className={SELECT} value={fix.levels?.[p] ?? ""} onChange={(e) => setLevel(p, e.target.value)}>
-              {asDetected}
-              {(stove?.settings.hob ?? []).map((v) => <option key={v} value={v}>{v}</option>)}
-            </select>
-            <select className={SELECT} value={plates[p]?.vessel ?? ""} onChange={(e) => setPlate(p, "vessel", e.target.value)}>
-              <option value="">–</option>
-              {(stove?.vessels ?? []).map((v) => <option key={v} value={v}>{t(`vessel.${v}`)}</option>)}
-            </select>
-            <select className={SELECT} value={plates[p]?.state ?? ""} onChange={(e) => setPlate(p, "state", e.target.value)}>
-              <option value="">–</option>
-              {(stove?.labels ?? []).map((v) => <option key={v} value={v}>{t(`cooking.label.${v}`)}</option>)}
-            </select>
+    <div className="fixed inset-0 z-50 bg-page/90 p-3" onClick={onClose}>
+      <div className="mx-auto grid h-full w-full max-w-[1700px] gap-5 overflow-auto rounded-xl border border-line bg-panel p-4 lg:grid-cols-[minmax(0,1fr)_21rem] lg:overflow-hidden"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="relative flex min-h-0 flex-col items-center justify-center gap-2">
+          {m.picture ? (
+            <img src={pictureUrl(m.picture)} alt={t("history.photo")} className="min-h-0 max-w-full flex-1 rounded-lg object-contain" />
+          ) : (
+            <div className="flex aspect-video w-full items-center justify-center gap-2 rounded-lg bg-raised text-sm text-faint">
+              <ImageOff className="size-5" />{t("history.noPhoto")}
+            </div>
+          )}
+          {m.picture && (
+            <div className="text-xs text-faint">
+              {clockSeconds(m.picture.time)} · {m.picture.clear ? t("history.moment.pictureHint") : t("history.moment.person")}
+            </div>
+          )}
+          <button onClick={() => older && onMove(older.start)} disabled={!older} aria-label={t("history.moment.previous")}
+            className="absolute left-2 top-1/2 rounded-full bg-page/70 p-2 disabled:opacity-30"><ChevronLeft /></button>
+          <button onClick={() => newer && onMove(newer.start)} disabled={!newer} aria-label={t("history.moment.next")}
+            className="absolute right-2 top-1/2 rounded-full bg-page/70 p-2 disabled:opacity-30"><ChevronRight /></button>
+        </div>
+
+        <div className="min-h-0 space-y-4 lg:overflow-auto">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-display text-xl font-semibold">{t("history.moment.title", { time: clockSeconds(m.start) })}</div>
+              <ul className="mt-1 space-y-0.5 text-sm text-muted">
+                {m.events.map((e, i) => <li key={i} className={clsx(e.hidden && "line-through opacity-60")}>{text(e)}</li>)}
+              </ul>
+            </div>
+            <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink"><X /></button>
           </div>
-        ))}
-        <span className="text-sm">{t("history.run.oven")}</span>
-        <select className={SELECT} value={fix.oven_temp ?? ""} onChange={(e) => setOven("oven_temp", e.target.value)}
-          aria-label={t("history.run.temp")}>
-          {asDetected}
-          {(stove?.settings.oven_temp ?? []).map((v) => (
-            <option key={v} value={v}>{v === "0" ? "0" : v === "max" ? "max" : `${v} °C`}</option>
-          ))}
-        </select>
-        <select className={SELECT} value={fix.oven_mode ?? ""} onChange={(e) => setOven("oven_mode", e.target.value)}
-          aria-label={t("history.run.mode")}>
-          {asDetected}
-          {(stove?.settings.oven_mode ?? []).map((v) => <option key={v} value={v}>{t(`ovenMode.${v}`)}</option>)}
-        </select>
-        <span />
-      </div>
-      <p className="text-xs text-faint">{t("history.run.hint")}</p>
-      {save.isError && <ErrorText error={save.error} />}
-      <div className="flex flex-wrap gap-2">
-        <button onClick={() => save.mutate({ fix, plates })} disabled={save.isPending}
-          className="rounded-lg bg-signal px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-          {t("history.run.save")}
-        </button>
-        {run.label && (
-          <button onClick={() => save.mutate({ fix: {}, plates: {} })} disabled={save.isPending}
-            className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:text-ink">
-            {t("history.run.remove")}
-          </button>
-        )}
-        <button onClick={onDone} className="px-3 py-1.5 text-sm text-muted hover:text-ink">{t("history.run.cancel")}</button>
+
+          <HobMap levels={shown} plates={plates} selected={plate} onSelect={setPlate} />
+          {!plate && <p className="text-sm text-faint">{t("history.moment.pick")}</p>}
+          {plate && stove && (
+            <div className="space-y-3 rounded-lg bg-raised p-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-semibold">{capitalize(t(`plate.${plate}`))}</span>
+                {entry && !label.plates[plate] && <span className="text-xs text-faint">{t("history.moment.inherited")}</span>}
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted">{t("history.moment.level")}</div>
+                <Choices small values={stove.settings.hob ?? []} detected={detected[plate]} value={shown[plate]}
+                  label={(v) => v} onPick={(v) => setFix(plate, v, detected[plate])} />
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted">{t("cooking.vessel")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {stove.vessels.map((v) => (
+                    <button key={v} className={choice(entry?.vessel === v)}
+                      onClick={() => setEntry(plate, { vessel: entry?.vessel === v ? undefined : v })}>
+                      {t(`vessel.${v}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs text-muted">{t("cooking.state")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {stove.labels.map((l) => (
+                    <button key={l} className={choice(entry?.state === l)}
+                      onClick={() => setEntry(plate, { state: entry?.state === l ? undefined : l })}>
+                      {t(`cooking.label.${l}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {stove && (
+            <div className="space-y-3 rounded-lg border border-line p-3">
+              <div>
+                <div className="mb-1 text-xs text-muted">{t("cooking.oven")} · {t("cooking.temp")}</div>
+                <Choices small values={stove.settings.oven_temp ?? []} detected={m.state.oven_temp} value={ovenTemp}
+                  label={(v) => (v === "0" ? "0" : v === "max" ? "max" : `${v}°`)}
+                  onPick={(v) => setFix("oven_temp", v, m.state.oven_temp)} />
+              </div>
+              <div>
+                <div className="mb-1 text-xs text-muted">{t("cooking.oven")} · {t("cooking.mode")}</div>
+                <Choices small values={stove.settings.oven_mode ?? []} detected={m.state.oven_mode} value={ovenMode}
+                  label={(v) => t(`ovenMode.${v}`)} onPick={(v) => setFix("oven_mode", v, m.state.oven_mode)} />
+              </div>
+            </div>
+          )}
+
+          <p className="text-xs leading-relaxed text-faint">{t("history.moment.hint")}</p>
+          {save.isError && <ErrorText error={save.error} />}
+          {corrected && (
+            <button onClick={() => store({ fix: {}, plates: {} })} disabled={save.isPending}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:text-ink">
+              {t("history.moment.reset")}
+            </button>
+          )}
+        </div>
       </div>
     </div>
-  );
-}
-
-/** Runs of the day (newest first), each with its coarse label. */
-function RunList({ runs, stove, day }: { runs: HistoryRun[]; stove: Stove | undefined; day: string }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState<string | null>(null);
-  if (!runs.length) return null;
-  return (
-    <section className="space-y-2">
-      {[...runs].reverse().map((r) => ( // newest first, like the timeline below
-        <div key={r.start} className="rounded-xl border border-line bg-panel">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
-            <span className="font-semibold">{r.parts.map((p) => t(p === "hob" ? "status.hob" : "status.oven")).join(" + ")}</span>
-            <span className="tabular-nums">{clock(r.start)}–{r.end ? clock(r.end) : "…"}</span>
-            <span className="text-sm text-faint">{t("history.run.photos", { count: r.photos })}</span>
-            {r.label && <Badge tone="good">{t("history.run.done")}</Badge>}
-            <button onClick={() => setOpen(open === r.start ? null : r.start)}
-              className="ml-auto flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm text-muted hover:border-muted hover:text-ink">
-              <Tags className="size-4" />{r.label ? t("history.run.edit") : t("history.run.label")}
-            </button>
-          </div>
-          {open === r.start && <RunLabelForm run={r} stove={stove} day={day} onDone={() => setOpen(null)} />}
-        </div>
-      ))}
-    </section>
   );
 }
 
@@ -327,7 +381,8 @@ export default function History() {
       void qc.invalidateQueries({ queryKey: ["run"] });
     },
   });
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null); // full frame with the detection
+  const [editing, setEditing] = useState<string | null>(null); // moment start
   // false detections (light seen while every knob stood at 0) are hidden unless asked for
   const [showDoubtful, setShowDoubtful] = useState(false);
   const doubtfulCount =
@@ -338,9 +393,10 @@ export default function History() {
     [detail.data, showDoubtful],
   );
   const list = useMemo(
-    () => moments((detail.data?.events ?? []).filter((e) => showDoubtful || (!e.doubtful && !e.wrong))),
+    () => (detail.data?.moments ?? []).filter((m) => showDoubtful || m.counts),
     [detail.data, showDoubtful],
   );
+  const editMoment = list.find((m) => m.start === editing);
 
   if (days.isPending) return <Loading />;
   if (days.isError) return <ErrorText error={days.error} />;
@@ -374,55 +430,85 @@ export default function History() {
       {detail.data && day && (
         <>
           <DayStrip day={day} sessions={shownSessions} />
-          <RunList runs={detail.data.runs ?? []} stove={stove} day={day} />
           {!list.length && <p className="text-sm text-muted">{t("history.noSessions")}</p>}
           <ol className="relative space-y-4 before:absolute before:bottom-2 before:left-[4.6rem] before:top-2 before:w-px before:bg-line max-sm:before:hidden">
-            {list.map((m) => (
-              <li key={m.time + m.events[0].event} className="grid gap-3 sm:grid-cols-[4rem_1fr] sm:gap-5">
-                <div className="relative flex items-baseline gap-1.5 pt-1 font-display text-lg font-semibold sm:block sm:text-right">
-                  {clock(m.time)}
-                  <span className="text-xs font-normal text-faint sm:block">{clockSeconds(m.time).slice(-2)} s</span>
-                  <span className={clsx("absolute -right-[0.91rem] top-2.5 size-2.5 rounded-full ring-4 ring-page max-sm:hidden",
-                    m.events.some((e) => e.event.endsWith("_on")) ? "bg-heat"
-                      : m.events.some((e) => e.event.endsWith("_off")) ? "bg-good" : "bg-signal")} />
-                </div>
-                <div className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-3 md:flex-row md:items-center">
-                  {m.photo ? (
-                    <button onClick={() => setOpen(m.photo!)} title={t("history.photo")}
-                      className="shrink-0 overflow-hidden rounded-lg ring-1 ring-line hover:ring-signal focus-visible:ring-2 focus-visible:ring-signal md:w-80">
-                      <img src={frameUrl(m.photo, { w: 640, panel: true })} alt={t("history.panel")} loading="lazy"
-                        className="block aspect-[15/4] w-full object-cover" />
+            {list.map((m) => {
+              const { shown } = levelsAfter(m, m.label?.fix, stove);
+              const visible = m.events.filter((e) => !e.hidden);
+              const ovenTemp = m.label?.fix.oven_temp ?? m.state.oven_temp;
+              const ovenMode = m.label?.fix.oven_mode ?? m.state.oven_mode;
+              const ovenOn = m.state.oven_on || m.label?.fix.oven_mode != null;
+              return (
+                <li key={m.start} className="grid gap-3 sm:grid-cols-[4rem_1fr] sm:gap-5">
+                  <div className="relative flex items-baseline gap-1.5 pt-1 font-display text-lg font-semibold sm:block sm:text-right">
+                    {clock(m.start)}
+                    <span className="text-xs font-normal text-faint sm:block">{clockSeconds(m.start).slice(-2)} s</span>
+                    <span className={clsx("absolute -right-[0.91rem] top-2.5 size-2.5 rounded-full ring-4 ring-page max-sm:hidden",
+                      !visible.length ? "bg-faint" : visible.some((e) => e.event.endsWith("_on")) ? "bg-heat"
+                        : visible.some((e) => e.event.endsWith("_off")) ? "bg-good" : "bg-signal")} />
+                  </div>
+                  <div className={clsx("flex flex-col gap-3 rounded-xl border border-line bg-panel p-3 md:flex-row md:items-start", !m.counts && "opacity-60")}>
+                    <button onClick={() => setEditing(m.start)} title={t("history.moment.edit")}
+                      className="shrink-0 overflow-hidden rounded-lg ring-1 ring-line hover:ring-signal focus-visible:ring-2 focus-visible:ring-signal md:w-56">
+                      {m.picture ? (
+                        <img src={pictureUrl(m.picture, 480)} alt={t("history.photo")} loading="lazy"
+                          className="block aspect-[4/3] w-full object-cover" />
+                      ) : (
+                        <div className="flex aspect-[4/3] w-full items-center justify-center gap-2 bg-raised text-xs text-faint">
+                          <ImageOff className="size-4" />{t("history.noPhoto")}
+                        </div>
+                      )}
                     </button>
-                  ) : (
-                    <div className="flex aspect-[15/4] shrink-0 items-center justify-center gap-2 rounded-lg bg-raised text-xs text-faint md:w-80">
-                      <ImageOff className="size-4" />{t("history.noPhoto")}
-                    </div>
-                  )}
-                  <ul className="flex flex-wrap content-center gap-2">
-                    {m.events.map((e, i) => {
-                      const off = e.doubtful || e.wrong;
-                      return (
-                        <li key={i} className={clsx("flex items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-sm ring-1", off ? "text-faint ring-line" : tone(e.event))}
-                          title={e.wrong ? t("history.wrong") : e.doubtful ? t("history.doubtful") : undefined}>
-                          <span className={clsx(off && "line-through")}>{text(e)}</span>
-                          <button disabled={markWrong.isPending}
-                            onClick={() => markWrong.mutate({ events: pairOf(e, detail.data?.events ?? []), wrong: !e.wrong })}
-                            title={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
-                            aria-label={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
-                            className="rounded-full p-0.5 opacity-50 hover:bg-raised hover:opacity-100">
-                            {e.wrong ? <Undo2 className="size-3.5" /> : <Ban className="size-3.5" />}
+                    <button onClick={() => setEditing(m.start)} title={t("history.moment.edit")} aria-label={t("history.moment.edit")}
+                      className="w-32 shrink-0 self-center rounded-2xl hover:ring-1 hover:ring-signal focus-visible:ring-2 focus-visible:ring-signal max-md:w-40">
+                      <HobMap size="md" levels={shown} plates={m.plates} />
+                    </button>
+                    <div className="flex min-w-0 flex-1 flex-col gap-2">
+                      <ul className="flex flex-wrap gap-2">
+                        {m.events.map((e, i) => {
+                          const off = e.hidden || e.wrong;
+                          return (
+                            <li key={i} className={clsx("flex items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-sm ring-1", off ? "text-faint ring-line" : tone(e.event))}
+                              title={e.wrong ? t("history.wrong") : e.hidden ? t("history.doubtful") : undefined}>
+                              <span className={clsx(off && "line-through")}>{text(e)}</span>
+                              <button disabled={markWrong.isPending}
+                                onClick={() => markWrong.mutate({ events: pairOf(e, detail.data?.events ?? []), wrong: !e.wrong })}
+                                title={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
+                                aria-label={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
+                                className="rounded-full p-0.5 opacity-50 hover:bg-raised hover:opacity-100">
+                                {e.wrong ? <Undo2 className="size-3.5" /> : <Ban className="size-3.5" />}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      <div className="flex flex-wrap items-center gap-2 text-sm">
+                        {ovenOn && (
+                          <Badge tone="warm">
+                            {t("cooking.oven")} {tempText(ovenTemp)}{ovenMode && ovenMode !== "off" ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
+                          </Badge>
+                        )}
+                        {m.label && <Badge tone="good">{t("history.moment.corrected")}</Badge>}
+                        {m.frame && (
+                          <button onClick={() => setOpen(m.frame!)}
+                            className="flex items-center gap-1 text-xs text-faint hover:text-ink">
+                            <Gauge className="size-3.5" />{t("history.moment.detection")}
                           </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </li>
-            ))}
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         </>
       )}
       {open && <PhotoViewer file={open} onClose={() => setOpen(null)} />}
+      {editMoment && day && (
+        <MomentEditor key={editMoment.start} moment={editMoment} list={list} stove={stove} day={day}
+          onMove={setEditing} onClose={() => setEditing(null)} />
+      )}
     </div>
   );
 }

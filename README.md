@@ -147,10 +147,12 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
   and the knob positions read at that moment
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
-- **Coarse labels in the history**: every event can be marked wrong (on/off together with its partner; stored in
-  `data/state/wrong_events.json`, such events make no sessions). Every run can be labelled at once: real level,
-  vessel and state per plate, oven temperature and mode (`captures/cooking/runs.json`). The run label fills in every
-  cooking photo of the run (`from_run`); entries on a single photo win per plate and per setting.
+- **Labels in the history**: every entry (the events of one check) shows the first picture after it with nobody in
+  front of the stove (cooking photo or saved full frame, stove part only) and the hob as it stood afterwards. Click
+  the picture or the hob to correct level, oven temperature/mode and set cookware and state per plate; every click
+  saves (`captures/cooking/moments.json`). Corrections apply to the cooking photos until the next change, cookware
+  carries on until it is changed or everything is off; entries on a single photo win. Every event can also be
+  marked wrong (on/off together with its partner; `data/state/wrong_events.json`), such events make no sessions.
 - **False detections** are hidden in history, cooking photos and the run log (a switch shows them): a finished
   session counts as false if the knobs of its part were read during it (`captures/<day>/log.jsonl`, colour mode)
   and stood at 0 every time. Sessions without a readable knob (dark, IR, covered) and running ones stay.
