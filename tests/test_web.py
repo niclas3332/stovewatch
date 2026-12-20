@@ -5,6 +5,7 @@ import json
 import cv2
 import numpy as np
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from stovewatch.layout import Calibration, Knob, Layout
@@ -442,3 +443,8 @@ def test_thumbnails_decode_small(tmp_path):
     for w in (100, 150, 400):
         out = cv2.imdecode(np.frombuffer(jpeg_response(path, w).body, np.uint8), cv2.IMREAD_COLOR)
         assert out.shape[1] == w and out.shape[0] == w // 2
+    empty = tmp_path / "empty.jpg"  # left behind when the NAS froze while writing
+    empty.write_bytes(b"")
+    with pytest.raises(HTTPException) as err:
+        jpeg_response(empty, 100)
+    assert err.value.status_code == 404

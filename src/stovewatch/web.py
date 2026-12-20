@@ -324,6 +324,8 @@ def jpeg_response(path: Path, w: int | None) -> Response:
     if not w:
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
     data = path.read_bytes()
+    if not data:
+        raise HTTPException(404, "picture is empty")
     width = (jpeg_size(data) or (0, 0))[0]
     w = max(64, min(w, width or w))
     factor = next(f for f in (8, 4, 2, 1) if f == 1 or width // f >= w)  # decode no larger than needed
@@ -355,6 +357,8 @@ def frame_day(captures: Path, day: str) -> list[dict]:
     seen = {r["stamp"]: r for r in _read_jsonl(d / "log.jsonl") if r.get("full_frame") and r.get("stamp")}
     rows = []
     for t, name in frame_times(captures, day):
+        if (d / name).stat().st_size == 0:  # left empty when the NAS froze while writing
+            continue
         r = seen.get(name[:15], {})
         rows.append(
             {
