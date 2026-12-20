@@ -146,25 +146,42 @@ function KnobSlot({ icon, dial, value, text, hot }: {
   );
 }
 
+/** One indicator lamp as the camera saw it (null = not detected). */
+export type PanelLamp = { name: string; parts: ("hob" | "oven")[]; shows: "on" | "heating"; on: boolean | null | undefined };
+
 /** Red indicator lamp of the panel as the camera saw it (null = not detected). */
-function Lamp({ on, title }: { on: boolean | null | undefined; title: string }) {
+function Lamp({ lamp }: { lamp: PanelLamp }) {
+  const { t } = useTranslation();
+  const on = lamp.on;
+  const title = `${t(`status.lamp.${lamp.parts.length > 1 ? "hob_oven" : lamp.parts[0]}`)}${
+    lamp.shows === "heating" ? ` (${t("status.lamp.heating")})` : ""}: ${t(`status.lamp.${lampState(on)}`)}`;
   return (
     <span title={title} aria-label={title} role="img"
-      className={clsx("absolute left-1/2 top-0 size-2.5 -translate-x-1/2 rounded-full",
+      className={clsx("size-2.5 rounded-full",
         on ? "bg-[#ff3b2f] shadow-[0_0_10px_3px_rgba(255,59,47,0.65)] ring-1 ring-[#ffb4a8]/60"
           : on === false ? "bg-[#4a1d1b] ring-1 ring-black/40"
             : "bg-white/10 ring-1 ring-white/25")} />
   );
 }
 
-/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. The two red
- * lamps sit where they are on the panel: between the oven knobs and between hob knobs 2 and 3. */
+/** Lamps of one knob group, centred above it (on this stove: between the two oven knobs, between hob knobs 2 and 3). */
+function LampRow({ lamps }: { lamps: PanelLamp[] }) {
+  if (!lamps.length) return null;
+  return (
+    <span className="absolute left-1/2 top-0 flex -translate-x-1/2 gap-3">
+      {lamps.map((l) => <Lamp key={l.name} lamp={l} />)}
+    </span>
+  );
+}
+
+/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. The lamps
+ * the stove has sit above their knob group; a lamp for both parts sits above the hob knobs. */
 export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
   stove: Stove | undefined;
   levels: Record<string, string | null | undefined>;
   ovenTemp: string | null | undefined;
   ovenMode: string | null | undefined;
-  lamps?: { hob?: boolean | null; oven?: boolean | null };
+  lamps?: PanelLamp[];
 }) {
   const { t } = useTranslation();
   const dials = stove?.dials;
@@ -172,7 +189,7 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
   return (
     <div className="flex items-start gap-3 rounded-xl border-t border-white/15 bg-[linear-gradient(180deg,#3a3f47_0%,#2b2f36_55%,#24272d_100%)] px-3 py-3 shadow-inner">
       <div className="relative flex flex-[2] gap-1">
-        {lamps && <Lamp on={lamps.oven} title={`${t("status.lamp.oven")}: ${t(`status.lamp.${lampState(lamps.oven)}`)}`} />}
+        <LampRow lamps={(lamps ?? []).filter((l) => !l.parts.includes("hob"))} />
         <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
           text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
         <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
@@ -180,7 +197,7 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
           hot={!!ovenTemp && ovenTemp !== "0"} />
       </div>
       <div className="relative flex flex-[4] gap-1">
-        {lamps && <Lamp on={lamps.hob} title={`${t("status.lamp.hob")}: ${t(`status.lamp.${lampState(lamps.hob)}`)}`} />}
+        <LampRow lamps={(lamps ?? []).filter((l) => l.parts.includes("hob"))} />
         {Object.entries(stove?.plates ?? {}).map(([knob, plate]) => {
           const level = levels[knob];
           return (

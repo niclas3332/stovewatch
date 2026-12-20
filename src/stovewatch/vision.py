@@ -261,8 +261,8 @@ def knob_overlay(frame: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0, color=
 
 def stove_rect(layout, shift: tuple[int, int], width: int, height: int) -> Rect:
     """The stove in the frame: from well above the hob (pots, steam) down to the oven window."""
-    x0, y0, x1, _ = layout.panel
-    _, _, wx1, wy1 = layout.oven_window
+    x0, y0, x1, y1 = layout.panel
+    _, _, wx1, wy1 = layout.oven_window or (x0, y0, x1, y1 + 400)  # no window: a bit below the panel
     dx, dy = shift
     left, right = max(0, x0 - 250 + dx), min(width, max(x1, wx1) + 150 + dx)
     top, bottom = max(0, y0 - 700 + dy), min(height, wy1 + 100 + dy)

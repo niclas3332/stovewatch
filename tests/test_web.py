@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from stovewatch.layout import Calibration, Knob, Layout
+from stovewatch.layout import Calibration, Knob, Lamp, Layout
 from stovewatch.web import (
     LiveState,
     best_picture,
@@ -31,7 +31,7 @@ USER, PASSWORD = "cam", "s3cret$pw"
 def setup(tmp_path):
     layout = Layout(
         panel=(10, 10, 50, 30),
-        lamps={"hob": (20, 20)},
+        lamps={"hob": Lamp((20, 20), ["hob"])},
         oven_window=(10, 40, 50, 60),
         knobs=[Knob("hob_4", "hob", 30, 20, 5, mark_deg=0.0)],
     )

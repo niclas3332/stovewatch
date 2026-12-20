@@ -65,7 +65,9 @@
       "oven": "Oven indicator lamp",
       "on": "lit",
       "off": "off",
-      "unknown": "not detected"
+      "unknown": "not detected",
+      "hob_oven": "Stove indicator lamp",
+      "heating": "heating"
     },
     "ovenLight": {
       "title": "Oven light (brightness of the glass)",

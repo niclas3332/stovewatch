@@ -43,15 +43,36 @@ class Knob:
     refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
 
 
+PARTS = ("hob", "oven")
+# What a light tells: "on" = lit exactly while its part is on (dark means off); "heating" = lit only while it heats,
+# e.g. the oven thermostat lamp (lit means on, dark says nothing).
+SHOWS = ("on", "heating")
+
+
+@dataclass
+class Lamp:
+    pos: tuple[int, int]
+    parts: list[str]  # ["hob"], ["oven"] or ["hob", "oven"] (one lamp for the whole stove)
+    shows: str = "on"
+
+
+def check_light(where: str, parts: list[str], shows: str) -> None:
+    if not parts or set(parts) - set(PARTS):
+        raise ValueError(f"{where}: parts must be a list of {', '.join(PARTS)}")
+    if shows not in SHOWS:
+        raise ValueError(f"{where}: shows must be one of {', '.join(SHOWS)}")
+
+
 @dataclass
 class Layout:
     panel: Rect
-    lamps: dict[str, tuple[int, int]]  # "hob" / "oven" -> lamp centre
-    oven_window: Rect
+    lamps: dict[str, Lamp]  # indicator lamps on the panel, any number (none is fine)
+    oven_window: Rect | None  # oven light seen through the glass; None: not used
     knobs: list[Knob]
     background: dict[str, Rect] = field(default_factory=dict)  # areas away from the stove
     # scale name -> [(clockwise angle from 0, label), ...]
     scales: dict[str, list[tuple[float, str]]] = field(default_factory=dict)
+    window_shows: str = "on"  # what the oven light tells (see SHOWS)
 
 
 @dataclass
@@ -74,11 +95,12 @@ class Calibration:
         lay = data["layout"]
         layout = Layout(
             panel=tuple(lay["panel"]),
-            lamps={k: tuple(v) for k, v in lay["lamps"].items()},
-            oven_window=tuple(lay["oven_window"]),
+            lamps={k: _lamp(k, v) for k, v in lay.get("lamps", {}).items()},
+            oven_window=tuple(lay["oven_window"]) if lay.get("oven_window") else None,
             knobs=[Knob(**k) for k in lay["knobs"]],
             background={k: tuple(v) for k, v in lay.get("background", {}).items()},
             scales={k: [tuple(p) for p in v] for k, v in lay.get("scales", {}).items()},
+            window_shows=lay.get("window_shows", "on"),
         )
         return cls(
             layout=layout,
@@ -90,12 +112,27 @@ class Calibration:
         )
 
 
+def _lamp(name: str, v: list | dict) -> Lamp:
+    """Lamp from calibration.json; older files only have the position and are named after their part."""
+    if isinstance(v, dict):
+        return Lamp(pos=tuple(v["pos"]), parts=list(v["parts"]), shows=v.get("shows", "on"))
+    return Lamp(pos=tuple(v), parts=[name] if name in PARTS else list(PARTS))
+
+
 def load_layout(path: Path) -> Layout:
     data = tomllib.loads(path.read_text())
+    lamps = {}
+    for v in data.get("lamp", []):
+        check_light(f"lamp {v['name']}", v["parts"], v.get("shows", "on"))
+        lamps[v["name"]] = Lamp(pos=tuple(v["pos"]), parts=list(v["parts"]), shows=v.get("shows", "on"))
+    window = data.get("oven_window")
+    if window:
+        check_light("oven_window", ["oven"], window.get("shows", "on"))
     return Layout(
         panel=tuple(data["panel"]["rect"]),
-        lamps={name: tuple(v["pos"]) for name, v in data["lamps"].items()},
-        oven_window=tuple(data["oven_window"]["rect"]),
+        lamps=lamps,
+        oven_window=tuple(window["rect"]) if window else None,
+        window_shows=window.get("shows", "on") if window else "on",
         knobs=[
             Knob(
                 name=k["name"],

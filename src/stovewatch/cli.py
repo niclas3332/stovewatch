@@ -66,8 +66,9 @@ def save_capture(
         return None
 
     cv2.imwrite(str(day / f"{stamp}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
-    for name, (x, y) in calib.layout.lamps.items():
+    for name, lamp in calib.layout.lamps.items():
         on = status.lamps.get(name, {}).get("on")
+        x, y = lamp.pos
         cv2.circle(overlay, (x + dx, y + dy), 14, (0, 0, 255) if on else (128, 128, 128), 2)
     x0, y0, x1, y1 = calib.layout.panel
     cv2.imwrite(

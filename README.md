@@ -54,6 +54,20 @@ downloaded only once. If the download fails, stovewatch prints a warning and run
 If the camera slipped only a little, just take a new reference: `calibrate` aligns it with the previous
 calibration in the output directory and moves the whole layout by the measured shift (stored as `layout_shift`).
 
+### Lights of your stove
+
+`config/layout.toml` lists the lights the camera can see; every one is optional:
+
+- `[[lamp]]`: an indicator lamp on the panel, as many as the stove has (none is fine). `parts` says what it
+  belongs to: `["hob"]`, `["oven"]`, or `["hob", "oven"]` for one lamp for the whole stove (then the knobs tell
+  which part is on). `shows = "on"`: lit exactly while that part is on, so a dark lamp means off.
+  `shows = "heating"`: lit only while heating, e.g. an oven thermostat lamp that goes out once the oven is hot;
+  then a dark lamp says nothing.
+- `[oven_window]`: the oven light seen through the glass, with the same `shows`. Leave the section out if the
+  camera cannot see it or the light does not follow the oven.
+
+Without lamps the knobs decide alone. The check "light on, but every knob at 0" only runs for lights that exist.
+
 Whenever the camera is moved a lot:
 
 1. Adjust the rough positions in `config/layout.toml` (panel, lamps, oven window, knobs).

@@ -7,14 +7,26 @@
       1548
     ],
     "lamps": {
-      "hob": [
-        3486,
-        1400
-      ],
-      "oven": [
-        3011,
-        1435
-      ]
+      "hob": {
+        "pos": [
+          3486,
+          1400
+        ],
+        "parts": [
+          "hob"
+        ],
+        "shows": "on"
+      },
+      "oven": {
+        "pos": [
+          3011,
+          1435
+        ],
+        "parts": [
+          "oven"
+        ],
+        "shows": "heating"
+      }
     },
     "oven_window": [
       3001,
@@ -211,7 +223,8 @@
           "grill_fan"
         ]
       ]
-    }
+    },
+    "window_shows": "on"
   },
   "templates": [
     "panel_0.png",

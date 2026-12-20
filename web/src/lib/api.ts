@@ -73,7 +73,7 @@ export type Status = {
   hob: HobSummary;
   oven: OvenSummary;
   knobs?: Record<string, KnobInfo>;
-  lamps?: Partial<Record<"hob" | "oven", { on: boolean | null; peak?: number; contrast?: number }>>; // red indicator lamps
+  lamps?: Record<string, { on: boolean | null; peak?: number; contrast?: number }>; // indicator lamps by name
   oven_window?: { lit: boolean | null; brightness?: number; ratio?: number }; // oven light through the glass
 };
 
@@ -179,6 +179,8 @@ export type Stove = {
   labels: string[];
   settings: { hob?: string[]; oven_temp?: string[]; oven_mode?: string[] }; // possible knob positions
   dials: { hob?: [number, string][]; oven_temp?: [number, string][]; oven_mode?: [number, string][] }; // angle, label
+  lamps?: Record<string, { parts: ("hob" | "oven")[]; shows: "on" | "heating" }>; // indicator lamps of the panel
+  oven_window?: { shows: "on" | "heating" } | null; // oven light through the glass; null: not watched
 };
 
 export type Diagnostics = {

@@ -20,11 +20,14 @@ def _move(rect, dx: int, dy: int):
 def shift_layout(layout: Layout, dx: int, dy: int) -> Layout:
     return Layout(
         panel=_move(layout.panel, dx, dy),
-        lamps={n: (x + dx, y + dy) for n, (x, y) in layout.lamps.items()},
-        oven_window=_move(layout.oven_window, dx, dy),
+        lamps={
+            n: replace(lamp, pos=(lamp.pos[0] + dx, lamp.pos[1] + dy)) for n, lamp in layout.lamps.items()
+        },
+        oven_window=_move(layout.oven_window, dx, dy) if layout.oven_window else None,
         knobs=[replace(k, cx=k.cx + dx, cy=k.cy + dy) for k in layout.knobs],
         background={n: _move(r, dx, dy) for n, r in layout.background.items()},
         scales=layout.scales,
+        window_shows=layout.window_shows,
     )
 
 
@@ -76,6 +79,7 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
         knobs=knobs,
         background=layout.background,
         scales=layout.scales,
+        window_shows=layout.window_shows,
     )
 
     # Further references may come from an older camera position: cut their templates where their
@@ -120,10 +124,11 @@ def calibrate(layout: Layout, references: list[Path], out_dir: Path) -> Calibrat
     check = frames[0].copy()
     for k in knobs:
         vision.knob_overlay(check, k)
-    for x, y in layout.lamps.values():
-        cv2.circle(check, (x, y), 10, (0, 0, 255), 1)
-    x0, y0, x1, y1 = layout.oven_window
-    cv2.rectangle(check, (x0, y0), (x1, y1), (255, 0, 0), 2)
+    for lamp in layout.lamps.values():
+        cv2.circle(check, lamp.pos, 10, (0, 0, 255), 1)
+    if layout.oven_window:
+        x0, y0, x1, y1 = layout.oven_window
+        cv2.rectangle(check, (x0, y0), (x1, y1), (255, 0, 0), 2)
     x0, y0, x1, y1 = layout.panel
     cv2.rectangle(check, (x0, y0), (x1, y1), (0, 255, 255), 2)
     cv2.imwrite(str(out_dir / "calibration_check.jpg"), check)

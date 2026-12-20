@@ -65,7 +65,9 @@
       "oven": "Kontrolllampe Backofen",
       "on": "leuchtet",
       "off": "aus",
-      "unknown": "nicht erkannt"
+      "unknown": "nicht erkannt",
+      "hob_oven": "Kontrolllampe Herd",
+      "heating": "Heizen"
     },
     "ovenLight": {
       "title": "Backofenlicht (Helligkeit der Scheibe)",

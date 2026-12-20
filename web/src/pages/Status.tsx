@@ -96,13 +96,13 @@ function StoveCard({ s }: { s: Status }) {
     <section className="space-y-3 rounded-xl border border-line bg-panel p-3">
       <Ceran levels={levels} since={since} />
       <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode}
-        lamps={{ hob: s.lamps?.hob?.on, oven: s.lamps?.oven?.on }} />
+        lamps={Object.entries(stove?.lamps ?? {}).map(([name, l]) => ({ name, ...l, on: s.lamps?.[name]?.on }))} />
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-3">
           {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}
           <RunLog run={run} />
         </div>
-        <OvenWindow lit={s.oven_window?.lit} ratio={s.oven_window?.ratio} />
+        {stove?.oven_window && <OvenWindow lit={s.oven_window?.lit} ratio={s.oven_window?.ratio} />}
       </div>
     </section>
   );

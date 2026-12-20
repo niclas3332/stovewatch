@@ -6,14 +6,27 @@
 # Control panel incl. knobs and lamps. Used to align frames and to check that the stove is in view.
 rect = [2880, 1380, 3700, 1540]
 
-[lamps.hob]
+# Indicator lamps on the panel: as many as the stove has, none is fine.
+#   parts: what the lamp belongs to: ["hob"], ["oven"], or ["hob", "oven"] for one lamp for the whole stove
+#   shows: "on"      = lit exactly while that part is on (dark means off)
+#          "heating" = lit only while it heats, e.g. an oven thermostat lamp (dark says nothing)
+[[lamp]]
+name = "hob"
 pos = [3485, 1392]
+parts = ["hob"]
+shows = "on"
 
-[lamps.oven]
+[[lamp]]
+name = "oven"
 pos = [3010, 1427]
+parts = ["oven"]
+shows = "heating"  # "Heizen": goes out once the oven is hot
 
+# Oven light seen through the oven glass. Leave this section out if the camera cannot see it or the light does not
+# follow the oven. shows: "on" = lit while the oven is on, "heating" = only while it heats.
 [oven_window]
 rect = [3000, 1656, 3576, 1920]
+shows = "on"
 
 # Knobs from left to right. kind = "oven" or "hob".
 [[knob]]

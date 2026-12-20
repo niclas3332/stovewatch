@@ -838,8 +838,9 @@ def overlay_jpeg(frame: np.ndarray, calib: Calibration, out: dict) -> bytes:
                 (255, 0, 255),
                 2,
             )
-    for name, (x, y) in calib.layout.lamps.items():
+    for name, lamp in calib.layout.lamps.items():
         on = (out.get("lamps") or {}).get(name, {}).get("on")
+        x, y = lamp.pos
         cv2.circle(img, (x + dx, y + dy), 14, (0, 0, 255) if on else (160, 160, 160), 2)
     x0, y0, x1, y1 = calib.layout.panel
     h, w = img.shape[:2]
@@ -1036,6 +1037,11 @@ def create_app(
             "labels": LABELS,
             "settings": settings_choices(calib),
             "dials": dials(calib),
+            # lights the stove has, for the panel drawing
+            "lamps": {
+                n: {"parts": lamp.parts, "shows": lamp.shows} for n, lamp in calib.layout.lamps.items()
+            },
+            "oven_window": None if calib.layout.oven_window is None else {"shows": calib.layout.window_shows},
         }
 
     @app.get("/api/cooking")

@@ -9,7 +9,7 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.calibrate import References
-from stovewatch.layout import Calibration, switches
+from stovewatch.layout import Calibration, Layout, switches
 from stovewatch.person import Person, covers
 
 
@@ -63,6 +63,81 @@ def nearest_label(scale: list[tuple[float, str]], angle: float) -> str:
     return min(scale, key=lambda e: abs((angle - e[0] + 180) % 360 - 180))[1]
 
 
+def light_signals(
+    part: str, lay: Layout, lamps: dict, window_lit: bool | None, others_off=lambda part: False
+) -> tuple[list[bool | None], list[bool | None]]:
+    """Readings of the lights for one part: (lit, dark).
+
+    lit: readings that show the part on when lit. A lamp shared by hob and oven only counts for this part if
+    every other part of it is known to be off (others_off). dark: readings that show the part off when dark
+    (only lights with shows = "on"; a "heating" lamp goes out once the oven is hot).
+    """
+    lit: list[bool | None] = []
+    dark: list[bool | None] = []
+    for name, lamp in lay.lamps.items():
+        if part not in lamp.parts:
+            continue
+        seen = lamps.get(name, {}).get("on")
+        if all(p == part or others_off(p) for p in lamp.parts):
+            lit.append(seen)
+        if lamp.shows == "on":
+            dark.append(seen)
+    if part == "oven" and lay.oven_window is not None:
+        lit.append(window_lit)
+        if lay.window_shows == "on":
+            dark.append(window_lit)
+    return lit, dark
+
+
+def lights_only(part: str, lay: Layout, lamps: dict, window_lit: bool | None, allow_off: bool) -> bool | None:
+    """Part state from the lights alone (no knobs readable): on if one is lit, off only if allow_off and every
+    light that shows "off" is dark."""
+    lit, dark = light_signals(part, lay, lamps, window_lit)
+    if any(lit):
+        return True
+    if allow_off and dark and all(v is False for v in dark):
+        return False
+    return None
+
+
+def knobs_off(lay: Layout, knobs: dict, part: str) -> bool:
+    """Every knob that switches this part on is read and clearly at 0 (False if the part has no knobs)."""
+    switch = [k for k in lay.knobs if k.kind == part and switches(k.name, part)] or [
+        k for k in lay.knobs if k.kind == part
+    ]
+    return bool(switch) and all(
+        knobs[k.name]["state"] == "zero" and knobs[k.name].get("level") in (None, "0", "off") for k in switch
+    )
+
+
+def part_on(
+    part: str, lay: Layout, lamps: dict, window_lit: bool | None, knobs: dict, issues: list[str]
+) -> bool | None:
+    """On if a light or a switching knob says so. Off if every light that shows "off" was seen dark, or every
+    switching knob is seen at 0 (oven: the function knob). Otherwise (something hidden): unknown.
+
+    A light seen while every knob of this part is clearly at 0: one of the two readings is wrong. That is
+    reported as an issue and the state stays unknown, so the tracker keeps what it saw before.
+    """
+    row = [k for k in lay.knobs if k.kind == part]
+    # Only knobs that switch the part on count (oven: the function knob, not the temperature).
+    switch = [k for k in row if switches(k.name, part)] or row
+    states = [knobs[k.name]["state"] for k in switch]
+    # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
+    # then "turned" of this row does not count, the lights decide.
+    trusted = bool(row) and all(knobs[k.name]["state"] != "unknown" for k in row)
+    lit, dark = light_signals(part, lay, lamps, window_lit, lambda other: knobs_off(lay, knobs, other))
+    if any(lit) and knobs_off(lay, knobs, part):
+        issues.append(f"{part}_light_knobs_off")
+        return None
+    if any(lit) or ("turned" in states and trusted):
+        return True
+    # off from the knobs only if the whole row is readable (a hidden knob next to it: rather unknown)
+    if (dark and all(v is False for v in dark)) or (trusted and all(st == "zero" for st in states)):
+        return False
+    return None
+
+
 def camera_position(
     frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds
 ) -> tuple[str, dict]:
@@ -106,11 +181,13 @@ def analyze(
     if mode == "dark":
         # Black frame: only light sources are visible. No alignment possible, use calibrated positions.
         lamps = {}
-        for name, (x, y) in lay.lamps.items():
-            peak, contrast = vision.lamp_contrast(frame, x, y)
+        for name, lamp in lay.lamps.items():
+            peak, contrast = vision.lamp_contrast(frame, *lamp.pos)
             lamps[name] = {"on": peak >= th.lamp_peak_dark, "peak": round(peak), "contrast": round(contrast)}
-        win = vision.mean_brightness(frame, lay.oven_window)
-        window = {"lit": win >= th.window_lit_dark, "brightness": round(win, 1)}
+        window = {}
+        if lay.oven_window:
+            win = vision.mean_brightness(frame, lay.oven_window)
+            window = {"lit": win >= th.window_lit_dark, "brightness": round(win, 1)}
         knobs = {k.name: {"state": "unknown"} for k in lay.knobs}
         return Status(
             time=now,
@@ -118,8 +195,8 @@ def analyze(
             stove_visible=None,
             panel_score=None,
             shift=(0, 0),
-            hob_on=lamps["hob"]["on"],
-            oven_on=lamps["oven"]["on"] or window["lit"],
+            hob_on=lights_only("hob", lay, lamps, window.get("lit"), allow_off=True),
+            oven_on=lights_only("oven", lay, lamps, window.get("lit"), allow_off=True),
             lamps=lamps,
             oven_window=window,
             knobs=knobs,
@@ -141,8 +218,8 @@ def analyze(
             # Stove (mostly) hidden. A lamp that is still seen glowing counts anyway: the lamps are the
             # most important signal. Stricter limits here, because whatever covers the panel is unknown.
             lamps = {}
-            for name, (x, y) in lay.lamps.items():
-                lx, ly = x + last_shift[0], y + last_shift[1]
+            for name, lamp in lay.lamps.items():
+                lx, ly = lamp.pos[0] + last_shift[0], lamp.pos[1] + last_shift[1]
                 peak, contrast = vision.lamp_contrast(frame, lx, ly, search=th.hidden_lamp_search)
                 on = peak >= th.hidden_lamp_peak and contrast >= th.hidden_lamp_contrast
                 lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
@@ -152,8 +229,8 @@ def analyze(
                 stove_visible=False,
                 panel_score=round(score, 2),
                 shift=(dx, dy),
-                hob_on=True if lamps["hob"]["on"] else None,
-                oven_on=True if lamps["oven"]["on"] else None,
+                hob_on=lights_only("hob", lay, lamps, None, allow_off=False),
+                oven_on=lights_only("oven", lay, lamps, None, allow_off=False),
                 lamps=lamps,
                 knobs={
                     k.name: {"state": "unknown", "present": p, "edge": e}
@@ -176,21 +253,24 @@ def analyze(
 
     # Something behind a person can still be seen glowing, but "not glowing" means nothing there.
     lamps = {}
-    for name, (x, y) in lay.lamps.items():
+    for name, lamp in lay.lamps.items():
+        x, y = lamp.pos
         peak, contrast = vision.lamp_contrast(frame, x + dx, y + dy)
         on: bool | None = contrast >= th.lamp_contrast
         if not on and behind_person(x + dx, y + dy):
             on = None
         lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
 
-    win = vision.mean_brightness(frame, lay.oven_window, dx, dy)
-    panel = max(vision.mean_brightness(frame, lay.panel, dx, dy), 1.0)
-    lit_ratio = th.window_lit_ratio_ir if mode == "ir" else th.window_lit_ratio
-    lit: bool | None = win / panel >= lit_ratio
-    wx0, wy0, wx1, wy1 = lay.oven_window
-    if not lit and behind_person((wx0 + wx1) / 2 + dx, (wy0 + wy1) / 2 + dy):
-        lit = None
-    window = {"lit": lit, "brightness": round(win, 1), "ratio": round(win / panel, 2)}
+    window: dict = {}
+    if lay.oven_window:
+        win = vision.mean_brightness(frame, lay.oven_window, dx, dy)
+        panel = max(vision.mean_brightness(frame, lay.panel, dx, dy), 1.0)
+        lit_ratio = th.window_lit_ratio_ir if mode == "ir" else th.window_lit_ratio
+        lit: bool | None = win / panel >= lit_ratio
+        wx0, wy0, wx1, wy1 = lay.oven_window
+        if not lit and behind_person((wx0 + wx1) / 2 + dx, (wy0 + wy1) / 2 + dy):
+            lit = None
+        window = {"lit": lit, "brightness": round(win, 1), "ratio": round(win / panel, 2)}
 
     gray = vision.to_gray(frame)
     # A knob is only read if it is actually seen as a round knob (a person may cover some of them).
@@ -231,34 +311,6 @@ def analyze(
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
 
-    def on(signals: list[bool | None], kind: str) -> bool | None:
-        """On if any signal or switching knob says so. Off if every light signal was seen off, or every
-        switching knob is seen at 0 (oven: the function knob). Otherwise (something hidden): unknown.
-
-        Light seen but every knob of this kind clearly at 0: one of the two readings is wrong. That is
-        reported as an issue and the state stays unknown, so the tracker keeps what it saw before.
-        """
-        row = [k for k in lay.knobs if k.kind == kind]
-        # Only knobs that switch the part on count (oven: the function knob, not the temperature).
-        switch = [k for k in row if switches(k.name, kind)] or row
-        states = [knobs[k.name]["state"] for k in switch]
-        # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
-        # then "turned" of this row does not count, the lamps decide.
-        knobs_trusted = all(knobs[k.name]["state"] != "unknown" for k in row)
-        knobs_off = all(
-            knobs[k.name]["state"] == "zero" and knobs[k.name].get("level") in (None, "0", "off")
-            for k in switch
-        )
-        if any(signals) and knobs_off:
-            issues.append(f"{kind}_light_knobs_off")
-            return None
-        if any(signals) or ("turned" in states and knobs_trusted):
-            return True
-        # off from the knobs only if the whole row is readable (a hidden knob next to it: rather unknown)
-        if all(sig is False for sig in signals) or (knobs_trusted and all(st == "zero" for st in states)):
-            return False
-        return None
-
     hob_levels = [knobs[k.name]["level"] for k in lay.knobs if k.kind == "hob" and "level" in knobs[k.name]]
     return Status(
         time=now,
@@ -269,8 +321,8 @@ def analyze(
         oven_mode=knobs.get("oven_function", {}).get("level"),
         panel_score=round(score, 2),
         shift=(dx, dy),
-        hob_on=on([lamps["hob"]["on"]], "hob"),
-        oven_on=on([lamps["oven"]["on"], window["lit"]], "oven"),
+        hob_on=part_on("hob", lay, lamps, window.get("lit"), knobs, issues),
+        oven_on=part_on("oven", lay, lamps, window.get("lit"), knobs, issues),
         lamps=lamps,
         oven_window=window,
         knobs=knobs,
