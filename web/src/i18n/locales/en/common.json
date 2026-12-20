@@ -111,7 +111,9 @@
     "close": "Close",
     "noPhoto": "no photo saved",
     "previousDay": "Previous day",
-    "nextDay": "Next day"
+    "nextDay": "Next day",
+    "showDoubtful": "Show false detections ({{count}})",
+    "doubtful": "false detection"
   },
   "cooking": {
     "intro": "Pictures of the stove while hob or oven are on. Label them as training data.",
@@ -148,7 +150,12 @@
     "temp": "Temperature",
     "mode": "Mode",
     "fixHint": "Only change this if the camera read it wrong. The detected value stays saved.",
-    "fixTitle": "Correct detected values"
+    "fixTitle": "Correct detected values",
+    "showDoubtful": "Show false detections ({{count}})",
+    "doubtful": "false detection",
+    "doubtfulHint": "light seen, but every knob was at 0",
+    "onlyDoubtful": "This day has only false detections.",
+    "noSession": "no run"
   },
   "diag": {
     "overlay": "Detection",

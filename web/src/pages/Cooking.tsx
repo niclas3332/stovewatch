@@ -6,11 +6,12 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
-import { api, type CookingDay, type CookingPhoto, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
-import { clockSeconds, dateLabel, dayToIso } from "../lib/format";
+import { api, type CookingDay, type CookingPhoto, type CookingSession, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
+import { clock, clockSeconds, dateLabel, dayToIso, duration } from "../lib/format";
 import { capitalize, knobOf, PLATE_KEYS, useStove } from "../lib/stove";
 
-type DayData = { day: string; photos: CookingPhoto[]; labels: string[] };
+type DayData = { day: string; photos: CookingPhoto[]; sessions: CookingSession[]; labels: string[] };
+type Group = CookingSession & { photos: CookingPhoto[] };
 
 const LABEL_TONE: Record<string, "good" | "warm" | "heat" | "signal"> = {
   ok: "good",
@@ -107,6 +108,8 @@ function DayView({ day }: { day: string }) {
   const stove = useStove().data;
   const q = useQuery({ queryKey: ["cooking", day], queryFn: () => api<DayData>(`/api/cooking/${day}`) });
   const [onlyUnlabeled, setOnlyUnlabeled] = useState(false);
+  // false detections (light seen while every knob stood at 0) are hidden unless asked for
+  const [showDoubtful, setShowDoubtful] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [plate, setPlate] = useState<PlateName | null>(null); // stays selected while browsing
   // "correct detected values" stays open once opened (also after a reload)
@@ -117,10 +120,21 @@ function DayView({ day }: { day: string }) {
   }, []);
 
   const all = useMemo(() => q.data?.photos ?? [], [q.data]);
-  const photos = useMemo(
-    () => all.filter((p) => !onlyUnlabeled || (!p.label && !hasPlates(p))),
-    [all, onlyUnlabeled],
-  );
+  // one group per cooking run, newest run first; inside a run the photos go from first to last
+  const groups = useMemo<Group[]>(() => {
+    const byFile = new Map(all.map((p) => [p.file, p]));
+    return (q.data?.sessions ?? [])
+      .filter((g) => showDoubtful || !g.doubtful)
+      .map((g) => ({
+        ...g,
+        photos: g.files
+          .map((f) => byFile.get(f))
+          .filter((p): p is CookingPhoto => !!p && (!onlyUnlabeled || (!p.label && !hasPlates(p)))),
+      }))
+      .filter((g) => g.photos.length > 0);
+  }, [all, q.data, showDoubtful, onlyUnlabeled]);
+  const photos = useMemo(() => groups.flatMap((g) => g.photos), [groups]); // order of the viewer
+  const doubtfulCount = (q.data?.sessions ?? []).filter((g) => g.doubtful).length;
 
   const patch = useCallback((files: string[], change: Partial<CookingPhoto>) => {
     qc.setQueryData<DayData>(["cooking", day], (old) =>
@@ -155,33 +169,68 @@ function DayView({ day }: { day: string }) {
           <ChevronLeft className="size-4" />{t("cooking.back")}
         </Link>
         <h1 className="font-display text-lg font-semibold">{dateLabel(dayToIso(day))}</h1>
-        <label className="ml-auto flex items-center gap-2 text-sm text-muted">
-          <input type="checkbox" checked={onlyUnlabeled} onChange={(e) => setOnlyUnlabeled(e.target.checked)} />
-          {t("cooking.onlyUnlabeled")}
-        </label>
+        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-1">
+          {doubtfulCount > 0 && (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              <input type="checkbox" checked={showDoubtful} onChange={(e) => setShowDoubtful(e.target.checked)} />
+              {t("cooking.showDoubtful", { count: doubtfulCount })}
+            </label>
+          )}
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <input type="checkbox" checked={onlyUnlabeled} onChange={(e) => setOnlyUnlabeled(e.target.checked)} />
+            {t("cooking.onlyUnlabeled")}
+          </label>
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-        {photos.map((p) => (
-          <button key={p.file} onClick={() => setOpen(p.file)}
-            className="group relative overflow-hidden rounded-lg border border-line bg-raised text-left focus-visible:outline-2 focus-visible:outline-signal">
-            <img src={`/api/cooking/${day}/${p.file}?w=360`} loading="lazy" alt={p.file}
-              className="aspect-[9/10] w-full object-cover group-hover:opacity-80" />
-            <div className="absolute right-1.5 top-1.5">
-              <HobMap size="sm" levels={levelsOf(p, stove)} plates={p.plates} />
-            </div>
-            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-page/80 px-2 py-1 text-xs">
-              <span>{clockSeconds(p.time)}</span>
-              {p.label && <Badge tone={LABEL_TONE[p.label]}>{t(`cooking.label.${p.label}`)}</Badge>}
-            </div>
-          </button>
-        ))}
-      </div>
+      {!groups.length && doubtfulCount > 0 && !showDoubtful && (
+        <p className="text-sm text-muted">{t("cooking.onlyDoubtful")}</p>
+      )}
+      {groups.map((g) => (
+        <section key={g.start} className="space-y-2">
+          <GroupHeader group={g} />
+          <div className={clsx("grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5", g.doubtful && "opacity-60")}>
+            {g.photos.map((p) => (
+              <button key={p.file} onClick={() => setOpen(p.file)}
+                className="group relative overflow-hidden rounded-lg border border-line bg-raised text-left focus-visible:outline-2 focus-visible:outline-signal">
+                <img src={`/api/cooking/${day}/${p.file}?w=360`} loading="lazy" alt={p.file}
+                  className="aspect-[9/10] w-full object-cover group-hover:opacity-80" />
+                <div className="absolute right-1.5 top-1.5">
+                  <HobMap size="sm" levels={levelsOf(p, stove)} plates={p.plates} />
+                </div>
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-page/80 px-2 py-1 text-xs">
+                  <span>{clockSeconds(p.time)}</span>
+                  {p.label && <Badge tone={LABEL_TONE[p.label]}>{t(`cooking.label.${p.label}`)}</Badge>}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
       {open && (
         <Viewer day={day} all={all} photos={photos} file={open} labels={q.data.labels} stove={stove}
           plate={plate} onPlate={setPlate} fixOpen={fixOpen} onFixOpen={toggleFix} onClose={() => setOpen(null)} onMove={setOpen}
           onLabel={(file, value) => label.mutate({ file, value })}
           onPlates={(files, value) => plates.mutate({ files, value })}
           onFix={(file, value) => fix.mutate({ file, value })} />
+      )}
+    </div>
+  );
+}
+
+/** Which parts were on, from when to when, how many photos; marked if it was a false detection. */
+function GroupHeader({ group: g }: { group: Group }) {
+  const { t } = useTranslation();
+  const parts = g.parts.map((p) => t(p === "hob" ? "status.hob" : "status.oven")).join(" + ") || t("cooking.noSession");
+  const end = g.end ?? g.photos[g.photos.length - 1]?.time ?? g.start;
+  const minutes = Math.round((Date.parse(end) - Date.parse(g.start)) / 60000);
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line pb-1.5 pt-2">
+      <h2 className="font-display text-base font-semibold">{parts}</h2>
+      <span className="text-sm tabular-nums">{clock(g.start)}–{g.end ? clock(g.end) : "…"}</span>
+      <span className="text-sm text-muted">{duration(minutes)}</span>
+      <span className="text-sm text-faint">{t("cooking.photos", { count: g.photos.length })}</span>
+      {g.doubtful && (
+        <span title={t("cooking.doubtfulHint")}><Badge tone="warm">{t("cooking.doubtful")}</Badge></span>
       )}
     </div>
   );

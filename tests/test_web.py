@@ -9,7 +9,17 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from stovewatch.layout import Calibration, Knob, Layout
-from stovewatch.web import LiveState, check_token, create_app, current_run, make_token, sessions
+from stovewatch.web import (
+    LiveState,
+    check_token,
+    create_app,
+    current_run,
+    make_token,
+    mark_doubtful,
+    photo_sessions,
+    runs,
+    sessions,
+)
 
 USER, PASSWORD = "cam", "s3cret$pw"
 
@@ -448,3 +458,121 @@ def test_thumbnails_decode_small(tmp_path):
     with pytest.raises(HTTPException) as err:
         jpeg_response(empty, 100)
     assert err.value.status_code == 404
+
+
+def status_line(time, oven="zero", hob="zero", mode="color", visible=True):
+    """One line of captures/<day>/log.jsonl as far as the false-detection filter reads it."""
+    knobs = {"oven_function": {"state": oven, "level": "off" if oven == "zero" else "grill"}}
+    knobs |= {"oven_temp": {"state": "zero", "level": "0"}, "hob_4": {"state": hob, "level": "0"}}
+    return {"time": f"2026-12-20T{time}+01:00", "mode": mode, "stove_visible": visible, "knobs": knobs}
+
+
+def write_log(captures, lines):
+    d = captures / "20261220"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+
+# 09:07 daylight on the oven glass, knobs at 0: false. 18:00 oven really on (knob turned).
+# 03:00 dark (knobs not readable): cannot tell, stays.
+DAY = [
+    ev("03:00:00", "oven_on"),
+    ev("03:05:00", "oven_off", minutes=5),
+    ev("09:07:51", "oven_on"),
+    ev("09:12:22", "oven_off", minutes=4),
+    ev("18:00:00", "oven_on"),
+    ev("18:00:00", "oven_mode", **{"from": "off", "to": "grill"}),
+    ev("18:30:00", "oven_off", minutes=30),
+]
+DAY_LOG = [
+    status_line("03:00:00", mode="dark", visible=None),
+    status_line("09:07:51"),
+    status_line("09:10:00"),
+    status_line("09:12:22"),
+    status_line("18:00:00", oven="turned"),
+    status_line("18:30:00"),
+]
+
+
+def test_false_detection_knobs_at_zero_the_whole_time(tmp_path):
+    write_log(tmp_path, DAY_LOG)
+    marked = mark_doubtful(sessions(DAY), tmp_path)
+    assert [(s["start"][11:16], s["doubtful"]) for s in marked] == [
+        ("03:00", False),
+        ("09:07", True),
+        ("18:00", False),
+    ]
+
+
+def test_running_session_and_hob_lines_are_never_doubtful(tmp_path):
+    write_log(tmp_path, [status_line("10:00:00"), status_line("10:01:00", hob="turned")])
+    events = [ev("10:00:00", "oven_on"), ev("10:00:30", "hob_on"), ev("10:02:00", "hob_off", minutes=1)]
+    marked = mark_doubtful(sessions(events), tmp_path)
+    assert [(s["part"], s["doubtful"]) for s in marked] == [("oven", False), ("hob", False)]
+
+
+def test_last_run_skips_false_detections(tmp_path):
+    write_log(tmp_path, [*DAY_LOG, status_line("19:00:00"), status_line("19:01:00")])
+    events = [*DAY, ev("19:00:00", "oven_on"), ev("19:01:00", "oven_off", minutes=1)]
+    run = current_run(events, "2026-12-20T20:00:00+01:00", tmp_path)
+    assert (run["start"], run["end"]) == ("2026-12-20T18:00:00+01:00", "2026-12-20T18:30:00+01:00")
+    assert "doubtful" not in run["events"][0]
+    assert current_run(events, "2026-12-20T20:00:00+01:00")["start"].endswith("19:00:00+01:00")  # unfiltered
+
+
+def test_history_marks_false_detections(setup):
+    client, _, state, captures = setup
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in DAY))
+    write_log(captures, DAY_LOG)
+    login(client)
+    h = client.get("/api/history?day=2026-12-20").json()
+    assert [s["doubtful"] for s in h["sessions"]] == [False, True, False]
+    assert [e["doubtful"] for e in h["events"]] == [False, False, True, True, False, False, False]
+
+
+def photo(time, **kw):
+    return {"file": f"20261220-{time.replace(':', '')}.jpg", "time": f"2026-12-20T{time}+01:00", **kw}
+
+
+def test_cooking_photos_grouped_by_run(tmp_path):
+    """Newest run first, photos inside a run oldest first; a false run is marked; stray photos by gaps."""
+    write_log(tmp_path, DAY_LOG)
+    all_runs = runs(mark_doubtful(sessions(DAY), tmp_path))
+    photos = [
+        photo("18:20:00"),
+        photo("09:08:00"),
+        photo("18:00:10"),
+        photo("09:10:00"),
+        photo("21:00:00", hob_on=True),  # no run recorded
+        photo("21:03:00", hob_on=True),
+        photo("21:30:00", oven_on=True),  # more than 5 min later: own group
+    ]
+    groups = photo_sessions(photos, all_runs)
+    assert [(g["start"][11:16], g["doubtful"], g["parts"]) for g in groups] == [
+        ("21:30", False, ["oven"]),
+        ("21:00", False, ["hob"]),
+        ("18:00", False, ["oven"]),
+        ("09:07", True, ["oven"]),
+    ]
+    assert groups[2]["files"] == ["20261220-180010.jpg", "20261220-182000.jpg"]
+    assert groups[1]["files"] == ["20261220-210000.jpg", "20261220-210300.jpg"]
+
+
+def test_cooking_day_returns_sessions(setup):
+    client, _, state, captures = setup
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in DAY))
+    write_log(captures, DAY_LOG)
+    d = captures / "cooking" / "20261220"
+    d.mkdir(parents=True)
+    rows = [photo("09:08:00", oven_on=True), photo("18:00:10", oven_on=True)]
+    for r in rows:
+        (d / r["file"]).write_bytes(b"\xff\xd8jpeg")
+    (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    login(client)
+    data = client.get("/api/cooking/20261220").json()
+    assert [(g["doubtful"], g["files"]) for g in data["sessions"]] == [
+        (False, ["20261220-180010.jpg"]),
+        (True, ["20261220-090800.jpg"]),
+    ]

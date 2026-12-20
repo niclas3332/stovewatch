@@ -141,7 +141,11 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
   and the knob positions read at that moment
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
-- **Cooking photos**: photos from `captures/cooking/`, labelled for training in `captures/cooking/<day>/labels.json`:
+- **False detections** are hidden in history, cooking photos and the run log (a switch shows them): a finished
+  session counts as false if the knobs of its part were read during it (`captures/<day>/log.jsonl`, colour mode)
+  and stood at 0 every time. Sessions without a readable knob (dark, IR, covered) and running ones stay.
+- **Cooking photos**: photos from `captures/cooking/`, one group per run (overlapping hob/oven sessions), newest run
+  first, inside a run from the first to the last photo. Labelled for training in `captures/cooking/<day>/labels.json`:
   - per plate (front/back, left/right; knob → plate in `PLATES`, `layout.py`): what is on it (`none`, `pot`,
     `pot_lid`, `pan`, `other` = other cookware, `object` = no cookware, e.g. sponge or foil) and its state (`ok`,
     `smoke`, `burnt`, `boiling_over`), also for plates that are off

@@ -84,6 +84,7 @@ export type HistoryEvent = {
   since?: string;
   minutes?: number;
   photo?: string | null; // full frame saved by this check (captures/<day>/<file>)
+  doubtful?: boolean; // part of a false detection (light seen, every knob at 0)
 };
 
 export type Session = {
@@ -94,11 +95,21 @@ export type Session = {
   changes: HistoryEvent[];
   start_photo?: string | null;
   end_photo?: string | null;
+  doubtful?: boolean; // false detection: the knobs were read at 0 during the whole session
 };
 
 export type History = { day?: string; days: string[]; sessions?: Session[]; events?: HistoryEvent[] };
 
 export type CookingDay = { day: string; count: number; labeled: number };
+
+/** Cooking photos of one run (overlapping hob/oven sessions); files oldest first. */
+export type CookingSession = {
+  start: string;
+  end: string | null;
+  parts: ("hob" | "oven")[];
+  doubtful: boolean;
+  files: string[];
+};
 
 export type CookingPhoto = {
   file: string;

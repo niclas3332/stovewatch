@@ -143,21 +143,40 @@ def sessions(events: list[dict], now: str | None = None) -> list[dict]:
     return out
 
 
-def current_run(events: list[dict], now: str) -> dict | None:
+def runs(sess: list[dict]) -> list[dict]:
+    """Overlapping hob and oven sessions joined: from the first on until everything is off. Oldest first.
+
+    Each run: start / end (datetime, end None = still on) and its sessions.
+    """
+    out: list[dict] = []
+    for s in sorted((s for s in sess if s["start"]), key=lambda s: _t(s["start"])):
+        end = _t(s["end"]) if s["end"] else None
+        cur = out[-1] if out else None
+        if cur and (cur["end"] is None or _t(s["start"]) <= cur["end"]):
+            cur["end"] = None if end is None or cur["end"] is None else max(cur["end"], end)
+            cur["sessions"].append(s)
+        else:
+            out.append({"start": _t(s["start"]), "end": end, "sessions": [s]})
+    return out
+
+
+def current_run(
+    events: list[dict], now: str, captures: Path | None = None, cache: dict | None = None
+) -> dict | None:
     """The latest run: hob and oven sessions that overlap, from the first on until everything is off.
 
     active = something is still on (end None). events = every change inside the run, oldest first.
+    With captures: false detections (see mark_doubtful) are left out.
     """
-    found: dict | None = None
-    for s in sorted((s for s in sessions(events) if s["start"]), key=lambda s: _t(s["start"])):
-        end = _t(s["end"]) if s["end"] else None
-        if found and (found["end"] is None or _t(s["start"]) <= found["end"]):
-            found["end"] = None if end is None or found["end"] is None else max(found["end"], end)
-        else:
-            found = {"start": _t(s["start"]), "end": end}
-    if found is None:
+    sess = sessions(events)
+    if captures is not None:
+        sess = mark_doubtful(sess, captures, cache)
+        events = [e for e in mark_doubtful_events(events, sess) if not e.pop("doubtful")]
+        sess = [s for s in sess if not s["doubtful"]]
+    found = runs(sess)
+    if not found:
         return None
-    start, end = found["start"], found["end"]
+    start, end = found[-1]["start"], found[-1]["end"]
     stop = end or _t(now)
     return {
         "active": end is None,
@@ -170,6 +189,74 @@ def current_run(events: list[dict], now: str) -> dict | None:
 
 def _t(iso: str) -> datetime:
     return datetime.fromisoformat(iso)
+
+
+# -- false detections ----------------------------------------------------------------------------------------
+
+
+def _turned(knob: dict) -> bool | None:
+    """Knob seen turned (True), seen at 0 (False) or not readable (None)."""
+    if knob.get("state") not in ("zero", "turned"):
+        return None
+    return knob["state"] == "turned" or knob.get("level") not in (None, "0", "off")
+
+
+def _knob_lines(path: Path) -> list[tuple[datetime, dict[str, bool]]]:
+    """Per status line of captures/<day>/log.jsonl: time and, per part whose knobs were all readable,
+    whether any of them was turned."""
+    out = []
+    for r in _read_jsonl(path):
+        if r.get("mode") != "color" or not r.get("stove_visible") or not r.get("time"):
+            continue
+        parts: dict[str, list] = {}
+        for name, k in (r.get("knobs") or {}).items():
+            parts.setdefault(name.split("_")[0], []).append(_turned(k))  # hob_1 -> hob, oven_temp -> oven
+        out.append((_t(r["time"]), {p: any(v) for p, v in parts.items() if None not in v}))
+    return out
+
+
+def mark_doubtful(sess: list[dict], captures: Path, cache: dict | None = None) -> list[dict]:
+    """Sets s["doubtful"]: a finished session is a false detection if the knobs of its part were read during
+    it and stood at 0 every time (lamp or oven window seemed lit with nothing switched on: daylight on the
+    glass, reflections). Sessions without a readable knob (dark, IR, covered) and running ones stay real.
+
+    cache: results of sessions that ended a while ago (they do not change any more).
+    """
+    cache = {} if cache is None else cache
+    todo = []
+    for s in sess:
+        s["doubtful"] = False
+        if s["start"] and s["end"]:
+            key = (s["part"], s["start"], s["end"])
+            if key in cache:
+                s["doubtful"] = cache[key]
+            else:
+                todo.append((s, key))
+    if not todo:
+        return sess
+    days = sorted({_t(x).strftime("%Y%m%d") for s, _ in todo for x in (s["start"], s["end"])})
+    lines = [line for d in days for line in _knob_lines(captures / d / "log.jsonl")]
+    now = datetime.now().astimezone()
+    for s, key in todo:
+        a, b = _t(s["start"]), _t(s["end"])
+        seen = [parts[s["part"]] for t, parts in lines if a <= t <= b and s["part"] in parts]
+        s["doubtful"] = bool(seen) and not any(seen)
+        if (now - b).total_seconds() > 120:  # the log line of the last check is written by then
+            cache[key] = s["doubtful"]
+    return sess
+
+
+def _event_part(e: dict) -> str:
+    return "hob" if e["event"] in ("hob_on", "hob_off", "level") else "oven"
+
+
+def mark_doubtful_events(events: list[dict], sess: list[dict]) -> list[dict]:
+    """Copies of the events with "doubtful": True for those inside a false session of the same part."""
+    spans = [(s["part"], _t(s["start"]), _t(s["end"])) for s in sess if s.get("doubtful")]
+    return [
+        e | {"doubtful": any(p == _event_part(e) and a <= _t(e["time"]) <= b for p, a, b in spans)}
+        for e in events
+    ]
 
 
 # -- cooking photos ------------------------------------------------------------------------------------------
@@ -401,6 +488,67 @@ def cooking_day(captures: Path, day: str) -> list[dict]:
     return rows
 
 
+PHOTO_GAP_S = 300  # photos outside a recorded run: a longer break starts a new group
+
+
+def _photo_time(photo: dict) -> datetime:
+    """Time of a cooking photo; older lines without one: from the file name (local time)."""
+    if photo.get("time"):
+        return _t(photo["time"])
+    return datetime.strptime(photo["file"][:15], "%Y%m%d-%H%M%S").astimezone()
+
+
+def photo_sessions(photos: list[dict], all_runs: list[dict]) -> list[dict]:
+    """Cooking photos grouped by run (overlapping hob/oven sessions), newest run first, photos oldest first.
+
+    Each group: start, end, parts (hob / oven), doubtful (every session of the run is a false detection),
+    files. Photos outside any recorded run are grouped by breaks of more than PHOTO_GAP_S.
+    """
+    groups: list[dict] = []
+    by_run: dict[int, dict] = {}
+    loose: dict | None = None
+    timed = [(_photo_time(p), p) for p in photos]
+    for t, p in sorted(timed, key=lambda x: x[0]):
+        i = next(
+            (
+                i
+                for i, r in enumerate(all_runs)
+                if (r["start"] - t).total_seconds() <= 5
+                and (r["end"] is None or (t - r["end"]).total_seconds() <= 30)
+            ),
+            None,
+        )
+        if i is not None:
+            if i not in by_run:
+                r = all_runs[i]
+                real = [s for s in r["sessions"] if not s.get("doubtful")]
+                by_run[i] = {
+                    "start": r["start"].isoformat(),
+                    "end": r["end"].isoformat() if r["end"] else None,
+                    "parts": sorted({s["part"] for s in real or r["sessions"]}),
+                    "doubtful": not real,
+                    "files": [],
+                }
+                groups.append(by_run[i])
+            by_run[i]["files"].append(p["file"])
+            continue
+        if loose is None or (t - _t(loose["end"])).total_seconds() > PHOTO_GAP_S:
+            loose = {
+                "start": t.isoformat(),
+                "end": t.isoformat(),
+                "parts": [],
+                "doubtful": False,
+                "files": [],
+            }
+            groups.append(loose)
+        loose["end"] = t.isoformat()
+        loose["files"].append(p["file"])
+        for part in ("hob", "oven"):
+            if p.get(f"{part}_on") and part not in loose["parts"]:
+                loose["parts"].append(part)
+    return sorted(groups, key=lambda g: _t(g["start"]), reverse=True)
+
+
 def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
     d = captures / "cooking" / day
     labels = _labels(d)
@@ -517,6 +665,7 @@ def create_app(
     secret = _secret(state_dir)
     failures: dict[str, list[float]] = defaultdict(list)
     storage = StorageCache(captures)
+    doubt: dict = {}  # finished session -> false detection (mark_doubtful)
 
     def client(request: Request) -> str:
         # Behind NPM the peer is the proxy; it passes the real address.
@@ -591,10 +740,13 @@ def create_app(
             if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
                 raise HTTPException(400, "day must be YYYY-MM-DD")
             all_sessions = sessions(events, now)
-            day_sessions = [
-                s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day
-            ]
+            day_sessions = mark_doubtful(
+                [s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day],
+                captures,
+                doubt,
+            )
             frames = frame_times(captures, day)
+            day_events = mark_doubtful_events([e for e in events if e["time"][:10] == day], day_sessions)
             return {
                 "day": day,
                 "days": days,
@@ -607,14 +759,15 @@ def create_app(
                     }
                     for s in day_sessions
                 ],
-                "events": attach_photos([e for e in events if e["time"][:10] == day], frames),
+                "events": attach_photos(day_events, frames),
             }
         return {"days": days}
 
     @app.get("/api/run")
     def run():
         """Current (or last) run of the stove with every change, for the log on the status page."""
-        return current_run(read_events(state_dir), datetime.now().astimezone().isoformat(timespec="seconds"))
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        return current_run(read_events(state_dir), now, captures, doubt)
 
     @app.get("/api/stove")
     def stove():
@@ -642,7 +795,10 @@ def create_app(
     @app.get("/api/cooking/{day}")
     def cooking_list(day: str):
         _day_dir(day)
-        return {"day": day, "photos": cooking_day(captures, day), "labels": LABELS}
+        photos = cooking_day(captures, day)
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        all_runs = runs(mark_doubtful(sessions(read_events(state_dir), now), captures, doubt))
+        return {"day": day, "photos": photos, "sessions": photo_sessions(photos, all_runs), "labels": LABELS}
 
     @app.get("/api/cooking/{day}/{file}")
     def cooking_photo(day: str, file: str, w: int | None = None):

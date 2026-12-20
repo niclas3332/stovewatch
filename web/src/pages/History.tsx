@@ -88,7 +88,7 @@ function DayStrip({ day, sessions }: { day: string; sessions: Session[] }) {
                 const b = pos(s.end, Date.now());
                 return (
                   <div key={i} title={`${clock(s.start)}–${s.end ? clock(s.end) : "…"} (${duration(s.minutes)})`}
-                    className={clsx("absolute inset-y-0 min-w-1.5 rounded-full", lane.color)}
+                    className={clsx("absolute inset-y-0 min-w-1.5 rounded-full", s.doubtful ? "bg-faint/50" : lane.color)}
                     style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }} />
                 );
               })}
@@ -109,7 +109,8 @@ function DayStrip({ day, sessions }: { day: string; sessions: Session[] }) {
       {sessions.length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3 text-sm">
           {sessions.map((s, i) => (
-            <li key={i} className="rounded-lg bg-raised px-3 py-1.5">
+            <li key={i} className={clsx("rounded-lg bg-raised px-3 py-1.5", s.doubtful && "opacity-50")}
+              title={s.doubtful ? t("history.doubtful") : undefined}>
               <span className="font-semibold">{s.part === "hob" ? t("status.hob") : t("status.oven")}</span>{" "}
               <span className="text-muted">{clock(s.start)}–{s.end ? clock(s.end) : "…"}</span>{" "}
               <span className={clsx("ml-1", s.end ? "text-faint" : "text-heat")}>
@@ -161,7 +162,17 @@ export default function History() {
   });
   const text = useEventText();
   const [open, setOpen] = useState<string | null>(null);
-  const list = useMemo(() => moments(detail.data?.events ?? []), [detail.data]);
+  // false detections (light seen while every knob stood at 0) are hidden unless asked for
+  const [showDoubtful, setShowDoubtful] = useState(false);
+  const doubtfulCount = (detail.data?.sessions ?? []).filter((s) => s.doubtful).length;
+  const shownSessions = useMemo(
+    () => (detail.data?.sessions ?? []).filter((s) => showDoubtful || !s.doubtful),
+    [detail.data, showDoubtful],
+  );
+  const list = useMemo(
+    () => moments((detail.data?.events ?? []).filter((e) => showDoubtful || !e.doubtful)),
+    [detail.data, showDoubtful],
+  );
 
   if (days.isPending) return <Loading />;
   if (days.isError) return <ErrorText error={days.error} />;
@@ -182,13 +193,19 @@ export default function History() {
         </select>
         <button className={arrow} disabled={idx <= 0} onClick={() => setPicked(all[idx - 1])}
           aria-label={t("history.nextDay")}><ChevronRight className="size-4" /></button>
+        {doubtfulCount > 0 && (
+          <label className="ml-auto flex items-center gap-2 text-sm text-muted">
+            <input type="checkbox" checked={showDoubtful} onChange={(e) => setShowDoubtful(e.target.checked)} />
+            {t("history.showDoubtful", { count: doubtfulCount })}
+          </label>
+        )}
       </div>
 
       {detail.isPending && <Loading />}
       {detail.isError && <ErrorText error={detail.error} />}
       {detail.data && day && (
         <>
-          <DayStrip day={day} sessions={detail.data.sessions ?? []} />
+          <DayStrip day={day} sessions={shownSessions} />
           {!list.length && <p className="text-sm text-muted">{t("history.noSessions")}</p>}
           <ol className="relative space-y-4 before:absolute before:bottom-2 before:left-[4.6rem] before:top-2 before:w-px before:bg-line max-sm:before:hidden">
             {list.map((m) => (
@@ -214,7 +231,8 @@ export default function History() {
                   )}
                   <ul className="flex flex-wrap content-center gap-2">
                     {m.events.map((e, i) => (
-                      <li key={i} className={clsx("rounded-full px-3 py-1 text-sm ring-1", tone(e.event))}>{text(e)}</li>
+                      <li key={i} className={clsx("rounded-full px-3 py-1 text-sm ring-1", e.doubtful ? "text-faint ring-line line-through" : tone(e.event))}
+                        title={e.doubtful ? t("history.doubtful") : undefined}>{text(e)}</li>
                     ))}
                   </ul>
                 </div>
