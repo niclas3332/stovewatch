@@ -67,6 +67,11 @@ uv run stovewatch check --image f.jpg   # analyse a saved frame
 uv run stovewatch watch --interval 60 --save
 ```
 
+While hob or oven are on, `watch --save` also stores the stove (from above the pots down to the oven window) in
+full resolution every `--cooking-interval` seconds (10) and on every change, under `data/captures/cooking/<day>/`
+with one line per picture in `log.jsonl` (hob levels, oven temperature/mode, person, issues). Meant as training data,
+e.g. for smoke or burning food; no pictures while the stove is off.
+
 `--save` collects training data under `data/captures/`: one crop per knob and one line in `<day>/log.jsonl` on every check, the full frame and an annotated panel crop only when the state changes (`watch`) or always (`check`).
 
 Output fields: `hob_on`, `oven_on` (`null` = cannot tell), `stove_visible`, `mode` (`color` / `ir` / `dark`),

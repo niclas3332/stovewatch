@@ -73,21 +73,57 @@ def save_capture(
     return day / f"{stamp}.jpg"
 
 
-def stove_photo(frame: np.ndarray, layout, shift: tuple[int, int], width: int = 1100) -> bytes:
-    """JPEG of the stove: from well above the hob (pots, steam) down to the oven window, moved with the camera."""
+def stove_crop(frame: np.ndarray, layout, shift: tuple[int, int]) -> np.ndarray:
+    """The stove: from well above the hob (pots, steam) down to the oven window, moved with the camera."""
     x0, y0, x1, _ = layout.panel
     _, _, wx1, wy1 = layout.oven_window
     dx, dy = shift
     h, w = frame.shape[:2]
     left, right = max(0, x0 - 250 + dx), min(w, max(x1, wx1) + 150 + dx)
     top, bottom = max(0, y0 - 700 + dy), min(h, wy1 + 100 + dy)
-    crop = frame[top:bottom, left:right]
+    return frame[top:bottom, left:right]
+
+
+def stove_photo(frame: np.ndarray, layout, shift: tuple[int, int], width: int = 1100) -> bytes:
+    """JPEG of stove_crop for Home Assistant, scaled down to `width`."""
+    crop = stove_crop(frame, layout, shift)
     if crop.shape[1] > width:
         crop = cv2.resize(
             crop, (width, round(crop.shape[0] * width / crop.shape[1])), interpolation=cv2.INTER_AREA
         )
     ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return jpeg.tobytes() if ok else b""
+
+
+def save_cooking_photo(crop: np.ndarray, status: Status, summary: dict, root: Path) -> Path:
+    """Training data while the stove is on: full-resolution stove crop + one log line with the settings.
+
+    data/captures/cooking/<day>/<time>.jpg and <day>/log.jsonl (file, hob levels, oven, person, issues).
+    """
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    day = root / "cooking" / stamp[:8]
+    day.mkdir(parents=True, exist_ok=True)
+    path = day / f"{stamp}.jpg"
+    cv2.imwrite(str(path), crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    hob, oven = summary["hob"], summary["oven"]
+    line = {
+        "file": path.name,
+        "time": status.time,
+        "mode": status.mode,
+        "hob_on": hob["on"],
+        "hob_since": hob["since"],
+        "hob_levels": hob["levels"],
+        "oven_on": oven["on"],
+        "oven_since": oven["since"],
+        "oven_temp": oven["temp"],
+        "oven_mode": oven["mode"],
+        "held": hob["held"] or oven["held"],
+        "person": status.person,
+        "issues": status.issues,
+    }
+    with (day / "log.jsonl").open("a") as log:
+        log.write(json.dumps(line) + "\n")
+    return path
 
 
 def _state_key(status: Status) -> tuple:
@@ -226,6 +262,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     last_report_key = None
     last_report = 0.0  # time.monotonic() of the last log line / MQTT message
     last_photo = 0.0
+    last_cooking = 0.0
     last_shift = (0, 0)  # shift of the last frame with the stove in view
     summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
@@ -259,6 +296,19 @@ def cmd_watch(args: argparse.Namespace) -> None:
                             out["saved"] = str(saved)
                     if publisher:
                         publisher.publish(out)
+                # Training data while hob or oven are on (no idle pictures): every --cooking-interval and on
+                # every change.
+                cooking = summary["hob"]["on"] or summary["oven"]["on"]
+                if (
+                    args.save
+                    and cooking
+                    and (events or time.monotonic() - last_cooking >= args.cooking_interval)
+                ):
+                    crop = stove_crop(
+                        frame, calib.layout, status.shift if status.stove_visible else last_shift
+                    )
+                    save_cooking_photo(crop, status, summary, args.captures)
+                    last_cooking = time.monotonic()
                 # Photo of the stove for HA: with every report, in fast mode at least every --photo-interval.
                 if publisher and (report or (fast and time.monotonic() - last_photo >= args.photo_interval)):
                     photo = stove_photo(
@@ -355,6 +405,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     c.add_argument(
         "--photo-interval", type=float, default=5.0, help="seconds between stove photos to MQTT in fast mode"
+    )
+    c.add_argument(
+        "--cooking-interval",
+        type=float,
+        default=10.0,
+        help="with --save: seconds between full-size stove photos while hob or oven are on",
     )
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")
