@@ -11,7 +11,8 @@
     "diagnostics": "Diagnose",
     "frames": "Aufnahmen",
     "learn": "Einlernen",
-    "setup": "Einrichten"
+    "setup": "Einrichten",
+    "settings": "Einstellungen"
   },
   "login": {
     "title": "Anmelden",
@@ -625,6 +626,13 @@
     "guard": {
       "worse": "im Test schlechter ({{now}} % statt {{before}} %), das alte Modell bleibt",
       "other": "{{text}}"
+    }
+  },
+  "settings": {
+    "account": "Konto",
+    "lang": {
+      "de": "Deutsch",
+      "en": "English"
     }
   }
 }

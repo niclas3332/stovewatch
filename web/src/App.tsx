@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, Camera, Flame, History as HistoryIcon, Images, LogOut, RotateCw, SlidersHorizontal, Stethoscope } from "lucide-react";
+import { Activity, Camera, Flame, History as HistoryIcon, Images, RotateCw, Settings as SettingsIcon, SlidersHorizontal, Stethoscope } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, Navigate, Route, Routes } from "react-router";
-import { setLanguage, type Language } from "./i18n";
 import { api, UNAUTHORIZED_EVENT } from "./lib/api";
 import Cooking from "./pages/Cooking";
 import Diagnostics from "./pages/Diagnostics";
@@ -12,11 +11,12 @@ import Frames from "./pages/Frames";
 import History from "./pages/History";
 import Learn from "./pages/Learn";
 import Login from "./pages/Login";
+import Settings from "./pages/Settings";
 import Setup from "./pages/Setup";
 import StatusPage from "./pages/Status";
 
 export default function App() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const session = useQuery({
     queryKey: ["session"],
@@ -50,6 +50,7 @@ export default function App() {
     { to: "/learn", label: t("nav.learn"), icon: RotateCw },
     { to: "/diagnostics", label: t("nav.diagnostics"), icon: Stethoscope },
     { to: "/setup", label: t("nav.setup"), icon: SlidersHorizontal },
+    { to: "/settings", label: t("nav.settings"), icon: SettingsIcon },
   ];
 
   return (
@@ -71,18 +72,6 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2 text-sm">
-          <select aria-label={t("app.language")} value={i18n.language}
-            onChange={(e) => setLanguage(e.target.value as Language)}
-            className="rounded-lg border border-line bg-panel px-2 py-1 text-muted">
-            <option value="de">DE</option>
-            <option value="en">EN</option>
-          </select>
-          <button onClick={logout} className="flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:text-ink">
-            <LogOut className="size-4" />
-            {t("app.logout")}
-          </button>
-        </div>
       </header>
       <Routes>
         <Route path="/" element={<StatusPage />} />
@@ -93,6 +82,7 @@ export default function App() {
         <Route path="/learn" element={<Learn />} />
         <Route path="/diagnostics" element={<Diagnostics />} />
         <Route path="/setup" element={<Setup />} />
+        <Route path="/settings" element={<Settings onLogout={logout} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>

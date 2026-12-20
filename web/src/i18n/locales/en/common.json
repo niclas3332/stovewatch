@@ -11,7 +11,8 @@
     "diagnostics": "Diagnostics",
     "frames": "Recordings",
     "learn": "Learn",
-    "setup": "Setup"
+    "setup": "Setup",
+    "settings": "Settings"
   },
   "login": {
     "title": "Log in",
@@ -625,6 +626,13 @@
     "guard": {
       "worse": "worse in the test ({{now}} % instead of {{before}} %), the old model stays",
       "other": "{{text}}"
+    }
+  },
+  "settings": {
+    "account": "Account",
+    "lang": {
+      "de": "Deutsch",
+      "en": "English"
     }
   }
 }
