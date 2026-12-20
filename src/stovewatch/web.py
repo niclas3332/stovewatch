@@ -983,8 +983,8 @@ def knob_block(info: dict | None) -> str | None:
         return "covered"
     if info.get("row_covered"):
         return "row_covered"
-    if not mlmod.knob_clear(info):
-        return "covered"
+    if not mlmod.knob_clear(info):  # seen, but its position was not read (too dark, line not found)
+        return "too_dark" if info.get("too_dark") else "no_reading"
     return None
 
 

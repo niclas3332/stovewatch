@@ -469,6 +469,14 @@ def test_confirm_plan_takes_only_clear_readings():
         )
     )
     assert plan["save"] == {"lamp:hob": "off"} and plan["skipped"]["knob:hob_1"]["why"] == "no_reading"
+    # seen but not read (the line too dark): no position, and not "covered"
+    dark = {"hob_1": {"state": "unknown", "present": True, "too_dark": True, "line_level": "3"}}
+    assert ml_confirm_plan(live_check(knobs=dark))["skipped"]["knob:hob_1"] == {
+        "why": "too_dark",
+        "label": None,
+    }
+    unread = {"hob_1": {"state": "unknown", "present": True}}
+    assert ml_confirm_plan(live_check(knobs=unread))["skipped"]["knob:hob_1"]["why"] == "no_reading"
     # the lamp model says on, the brightness clearly says off: not certain
     plan = ml_confirm_plan(live_check(lamps={"hob": {"on": True, "classic": False, "contrast": 4}}))
     assert plan["skipped"]["lamp:hob"]["why"] == "disagree"

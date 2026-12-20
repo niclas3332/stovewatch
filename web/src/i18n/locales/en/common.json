@@ -736,7 +736,8 @@
         "no_colour_picture": "no colour picture",
         "no_log": "no data for this picture",
         "no_value": "no value known",
-        "no_frame": "no picture saved"
+        "no_frame": "no picture saved",
+        "too_dark": "too dark"
       }
     },
     "samples": {
