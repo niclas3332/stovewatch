@@ -432,9 +432,10 @@
   },
   "setup": {
     "title": "Setup",
-    "intro": "Mark on a still picture where the control panel, knobs, indicator lamps and oven window are. Knobs at the same spot keep their learned data.",
+    "intro": "First choose the part of the picture with the stove, then mark the control panel, knobs, indicator lamps and oven window in it. Knobs at the same spot keep their learned data.",
     "step": {
       "picture": "Picture",
+      "stove": "Stove area",
       "panel": "Panel",
       "knobs": "Knobs",
       "lamps": "Lamps",
@@ -443,6 +444,7 @@
     },
     "hint": {
       "picture": "Everything off, light on, nobody in front of the stove. This picture becomes the reference for detection.",
+      "stove": "Drag a rectangle around the whole stove: the hob with room above it for pots and steam, the control panel and the oven. This part is saved for the cooking photos, and the next steps show only it.",
       "panel": "Drag a rectangle around the control panel with all knobs and lamps.",
       "knobs": "Tap the centre of a knob to add it. Drag to move it; set the radius below.",
       "lamps": "Tap every indicator lamp. No lamp is fine too.",
@@ -454,7 +456,7 @@
     "dark": "The picture is too dark or in night mode. Switch the kitchen light on and take a new picture.",
     "next": "Next",
     "back": "Back",
-    "whole": "Whole picture",
+    "whole": "Whole stove",
     "zoom": "Panel",
     "delete": "Remove",
     "noneYet": "None marked yet.",
@@ -513,7 +515,8 @@
     "zoomOut": "Farther",
     "positionsCount_one": "{{count}} position",
     "positionsCount_other": "{{count}} positions",
-    "sameKnob": "same knob, nothing learned yet"
+    "sameKnob": "same knob, nothing learned yet",
+    "outside": "The control panel is not fully inside the stove area. Make the stove area larger or mark the panel again."
   },
   "ml": {
     "tabLearn": "Learn positions",

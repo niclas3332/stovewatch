@@ -5,6 +5,8 @@ width), so it does not depend on the stream resolution:
 
     {
       "version": 1,
+      "stove": [x0, y0, x1, y1],                 # the whole stove: hob with what stands on it, panel, oven (cooking
+                                                 # photos, stove photo); the setup page shows only this part
       "panel": [x0, y0, x1, y1],                 # control panel incl. knobs and lamps (alignment, "stove in view")
       "knobs": [{"name": "hob_1", "type": "plate", "positions": ["0", ..., "9"], "plate": "front_left",
                  "center": [x, y], "r": r}, ...],
@@ -87,14 +89,28 @@ def _point(v, where: str) -> list[float]:
     return [_num(x, where) for x in v]
 
 
-def check_setup(data: dict, reserved: set[str] | frozenset[str] = frozenset()) -> dict:
+def check_setup(
+    data: dict, reserved: set[str] | frozenset[str] = frozenset(), require_stove: bool = False
+) -> dict:
     """The setup cleaned up; ValueError with a readable message if something is missing or wrong.
 
     reserved: names a new plate knob must not get (knobs of earlier setups with learned data: a new knob at
-    another spot must not inherit their tables and pictures)."""
+    another spot must not inherit their tables and pictures). require_stove: the stove area must be marked (setup
+    page); without it (older setups) "stove" is None and the stove crop is worked out from panel and oven window."""
     if not isinstance(data, dict):
         raise ValueError("setup must be an object")
-    out: dict = {"version": VERSION, "panel": _rect(data.get("panel"), "panel")}
+    out: dict = {"version": VERSION}
+    if data.get("stove") is not None or require_stove:
+        if data.get("stove") is None:
+            raise ValueError("stove area: mark the whole stove first")
+        out["stove"] = _rect(data.get("stove"), "stove area")
+    else:
+        out["stove"] = None
+    out["panel"] = _rect(data.get("panel"), "panel")
+    if out["stove"] and not _inside(out["panel"], out["stove"]):
+        raise ValueError(
+            "panel: must lie inside the stove area (mark the stove area larger or the panel again)"
+        )
     knobs = data.get("knobs") or []
     if not isinstance(knobs, list) or not knobs:
         raise ValueError("mark at least one knob")
@@ -175,6 +191,15 @@ def check_setup(data: dict, reserved: set[str] | frozenset[str] = frozenset()) -
     return out
 
 
+def _inside(inner: list[float], outer: list[float], tolerance: float = 0.002) -> bool:
+    return (
+        inner[0] >= outer[0] - tolerance
+        and inner[1] >= outer[1] - tolerance
+        and inner[2] <= outer[2] + tolerance
+        and inner[3] <= outer[3] + tolerance
+    )
+
+
 def give_names(setup: dict, reserved: set[str] | frozenset[str] = frozenset()) -> None:
     """Knobs without a name: plates hob_1, hob_2, ... (the next free number, not a reserved one), oven knobs
     oven_temp/oven_function (fixed names: there is only one of each)."""
@@ -245,6 +270,7 @@ def to_layout(setup: dict, size: tuple[int, int], scales: dict | None = None) ->
     }
     window = setup.get("oven_window")
     return Layout(
+        stove=_abs_rect(setup["stove"], w, h) if setup.get("stove") else None,
         panel=_abs_rect(setup["panel"], w, h),
         lamps=lamps,
         oven_window=_abs_rect(window["rect"], w, h) if window else None,
@@ -275,6 +301,7 @@ def from_calibration(calib: Calibration) -> dict:
     win = lay.oven_window
     return check_setup(
         {
+            "stove": stove_rel(lay, (w, h)),
             "panel": [_rel(x0, w), _rel(y0, h), _rel(x1, w), _rel(y1, h)],
             "knobs": knobs,
             "lamps": [
@@ -294,6 +321,16 @@ def from_calibration(calib: Calibration) -> dict:
             else None,
         }
     )
+
+
+def stove_rel(lay: Layout, size: tuple[int, int]) -> list[float]:
+    """The stove area of a layout as fractions of the picture: the marked one, else today's crop (panel and oven
+    window), always with the panel inside."""
+    w, h = size
+    sx0, sy0, sx1, sy1 = vision.stove_rect(lay, (0, 0), w, h)
+    x0, y0, x1, y1 = lay.panel
+    sx0, sy0, sx1, sy1 = min(sx0, x0), min(sy0, y0), max(sx1, x1), max(sy1, y1)
+    return [_rel(sx0, w), _rel(sy0, h), _rel(sx1, w), _rel(sy1, h)]
 
 
 def carry_names(setup: dict, old: dict | None) -> dict[str, str]:
@@ -382,12 +419,20 @@ def stove_area(layout: Layout) -> Rect:
         ys += [k.cy - k.r, k.cy + k.r]
     w = max(xs) - min(xs)
     # the hob (pots, steam, the cook) is above the panel
-    return (
+    area = (
         round(min(xs) - 0.2 * w),
         round(min(ys) - 1.5 * w),
         round(max(xs) + 0.2 * w),
         round(max(ys) + 0.3 * w),
     )
+    if layout.stove:  # the marked stove area belongs to it too
+        area = (
+            min(area[0], layout.stove[0]),
+            min(area[1], layout.stove[1]),
+            max(area[2], layout.stove[2]),
+            max(area[3], layout.stove[3]),
+        )
+    return area
 
 
 def placeholder_calibration() -> Calibration:
@@ -404,6 +449,7 @@ def is_placeholder(calib: Calibration) -> bool:
 
 EMPTY_SETUP = {
     "version": VERSION,
+    "stove": [0.2, 0.2, 0.8, 1.0],
     "panel": [0.3, 0.5, 0.7, 0.7],
     "knobs": [],
     "lamps": [],

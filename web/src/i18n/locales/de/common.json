@@ -432,9 +432,10 @@
   },
   "setup": {
     "title": "Einrichten",
-    "intro": "Markiere auf einem Standbild, wo Bedienfeld, Knöpfe, Kontrollleuchten und Backofenfenster sind. Knöpfe an derselben Stelle behalten ihre eingelernten Daten.",
+    "intro": "Wähle zuerst den Ausschnitt mit dem Herd, dann markiere darin Bedienfeld, Knöpfe, Kontrollleuchten und Backofenfenster. Knöpfe an derselben Stelle behalten ihre eingelernten Daten.",
     "step": {
       "picture": "Bild",
+      "stove": "Herdbereich",
       "panel": "Bedienfeld",
       "knobs": "Knöpfe",
       "lamps": "Leuchten",
@@ -443,6 +444,7 @@
     },
     "hint": {
       "picture": "Alles aus, Licht an, niemand vor dem Herd. Dieses Bild wird die Referenz für die Erkennung.",
+      "stove": "Ziehe ein Rechteck um den ganzen Herd: das Kochfeld mit Platz darüber für Töpfe und Dampf, das Bedienfeld und den Backofen. Dieser Ausschnitt wird für die Kochbilder gespeichert, und die nächsten Schritte zeigen nur ihn.",
       "panel": "Ziehe ein Rechteck um das Bedienfeld mit allen Knöpfen und Leuchten.",
       "knobs": "Tippe auf die Mitte eines Knopfs, um ihn hinzuzufügen. Ziehen verschiebt ihn, den Radius stellst du unten ein.",
       "lamps": "Tippe auf jede Kontrollleuchte. Keine Leuchte ist auch in Ordnung.",
@@ -454,7 +456,7 @@
     "dark": "Das Bild ist zu dunkel oder im Nachtmodus. Mach das Küchenlicht an und nimm ein neues Bild auf.",
     "next": "Weiter",
     "back": "Zurück",
-    "whole": "Ganzes Bild",
+    "whole": "Ganzer Herd",
     "zoom": "Bedienfeld",
     "delete": "Entfernen",
     "noneYet": "Noch keine markiert.",
@@ -513,7 +515,8 @@
     "zoomOut": "Weiter weg",
     "positionsCount_one": "{{count}} Stellung",
     "positionsCount_other": "{{count}} Stellungen",
-    "sameKnob": "gleicher Knopf, noch nichts eingelernt"
+    "sameKnob": "gleicher Knopf, noch nichts eingelernt",
+    "outside": "Das Bedienfeld liegt nicht ganz im Herdbereich. Mache den Herdbereich größer oder markiere das Bedienfeld neu."
   },
   "ml": {
     "tabLearn": "Stellungen einlernen",

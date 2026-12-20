@@ -10,46 +10,18 @@ import {
   type SetupReport, type SetupState, type StoveSetup,
 } from "../lib/api";
 import { clockSeconds } from "../lib/format";
+import { closer, fromCrop, inside, knobBand, pictureWidth, rectOf } from "../lib/setupView";
 
-const STEPS = ["picture", "panel", "knobs", "lamps", "window", "summary"] as const;
+const STEPS = ["picture", "stove", "panel", "knobs", "lamps", "window", "summary"] as const;
 type Step = (typeof STEPS)[number];
 const MODE_DEFAULT = ["off", "top_bottom_heat", "fan", "grill", "grill_fan"];
 const TEMP_DEFAULT = ["0", "50", "100", "150", "200", "250", "max"];
 
-const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
-const rectOf = (a: Rel, b: Rel): RelRect => [
-  Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]),
-];
-
-/** Part of the picture around the panel, wide enough to tap the knobs on a phone. */
-function panelView(panel: RelRect, size: [number, number], below = 1): RelRect {
-  const [W, H] = size;
-  const pw = (panel[2] - panel[0]) * W;
-  const ph = (panel[3] - panel[1]) * H;
-  const vw = Math.min(W, pw * 1.3);
-  const vh = Math.min(H, Math.max(ph * 2 * below, vw * 0.5 * below));
-  const cx = ((panel[0] + panel[2]) / 2) * W;
-  const top = below > 1 ? panel[1] * H - ph * 0.6 : ((panel[1] + panel[3]) / 2) * H - vh / 2;
-  const x0 = clamp(cx - vw / 2, 0, W - vw);
-  const y0 = clamp(top, 0, H - vh);
-  return [x0 / W, y0 / H, (x0 + vw) / W, (y0 + vh) / H];
-}
-
-/** `view` made `zoom` times closer around `focus` (stays inside the picture). */
-function closer(view: RelRect, zoom: number, focus: Rel | null): RelRect {
-  if (zoom <= 1) return view;
-  const w = (view[2] - view[0]) / zoom;
-  const h = (view[3] - view[1]) / zoom;
-  const [cx, cy] = focus ?? [(view[0] + view[2]) / 2, (view[1] + view[3]) / 2];
-  const x0 = clamp(cx - w / 2, 0, 1 - w);
-  const y0 = clamp(cy - h / 2, 0, 1 - h);
-  return [x0, y0, x0 + w, y0 + h];
-}
-
 type Gesture = { start: Rel; moved: boolean };
 
-/** A part of the still picture (full resolution) with an overlay in picture pixels; reports taps and drags in
- * picture fractions. */
+/** A part of the still picture (full resolution, as sharp as the screen) with an overlay in picture pixels; reports
+ * taps and drags in picture fractions. Never taller than most of the screen, so the page can still be scrolled
+ * next to it on a phone. */
 function MarkView({ view, size, version, onDown, onMove, onUp, children }: {
   view: RelRect;
   size: [number, number];
@@ -60,19 +32,29 @@ function MarkView({ view, size, version, onDown, onMove, onUp, children }: {
   children?: ReactNode;
 }) {
   const svg = useRef<SVGSVGElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const gesture = useRef<(Gesture & { sx: number; sy: number }) | null>(null);
+  const [shown, setShown] = useState(800);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setShown(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [W, H] = size;
   const [vx, vy, vx1, vy1] = [view[0] * W, view[1] * H, view[2] * W, view[3] * H];
+  const ratio = (vx1 - vx) / Math.max(1, vy1 - vy);
   const at = (e: React.PointerEvent): Rel => {
-    const m = svg.current?.getScreenCTM();
-    if (!svg.current || !m) return [0, 0];
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
-    return [clamp(p.x / W), clamp(p.y / H)];
+    const r = svg.current?.getBoundingClientRect();
+    if (!r || !r.width || !r.height) return [0, 0];
+    return fromCrop([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], view);
   };
-  const src = `/api/setup/picture?rect=${view.map((v) => v.toFixed(4)).join(",")}&w=1600&v=${version}`;
+  const w = pictureWidth(shown, window.devicePixelRatio || 1, view, size);
+  const src = `/api/setup/picture?rect=${view.map((v) => v.toFixed(4)).join(",")}&w=${w}&v=${version}`;
   return (
-    <div className="relative overflow-hidden rounded-xl border border-line bg-raised"
-      style={{ aspectRatio: `${vx1 - vx} / ${vy1 - vy}` }}>
+    <div ref={box} className="relative mx-auto overflow-hidden rounded-xl border border-line bg-raised"
+      style={{ aspectRatio: `${vx1 - vx} / ${vy1 - vy}`, width: `min(100%, calc(72vh * ${ratio.toFixed(4)}))` }}>
       <img src={src} alt="" draggable={false} className="absolute inset-0 size-full select-none object-fill" />
       <svg ref={svg} viewBox={`${vx} ${vy} ${vx1 - vx} ${vy1 - vy}`} preserveAspectRatio="none"
         className="absolute inset-0 size-full touch-none"
@@ -186,9 +168,12 @@ export default function Setup() {
     setDraft(next);
     apply.reset();
   };
-  const zoomed: RelRect = whole
-    ? [0, 0, 1, 1]
-    : closer(panelView(draft.panel, size, step === "window" ? 3.2 : 1), step === "window" ? 1 : zoom, focus);
+  // The steps after "stove" show only the stove area; knobs and lamps a band of it around the panel (zoom inside).
+  const stove = draft.stove;
+  const zoomed: RelRect = whole || step === "window" || step === "panel" || step === "summary"
+    ? stove
+    : closer(knobBand(stove, draft.panel, size), zoom, focus, stove);
+  const panelOutside = !inside(draft.panel, stove);
   const select = (i: number | null) => {
     setSelected(i);
     if (i === null) return;
@@ -198,7 +183,7 @@ export default function Setup() {
 
   // -- overlays (picture pixels) -------------------------------------------------------------------------
   const px = (p: Rel): Rel => [p[0] * size[0], p[1] * size[1]];
-  const stroke = (w: number) => (whole ? w * 4 : w);
+  const stroke = (w: number) => w;
   const rectEl = (r: RelRect, color: string, key: string, dashed = false) => (
     <rect key={key} x={r[0] * size[0]} y={r[1] * size[1]} width={(r[2] - r[0]) * size[0]} height={(r[3] - r[1]) * size[1]}
       fill="none" stroke={color} strokeWidth={stroke(3)} strokeDasharray={dashed ? `${stroke(10)} ${stroke(6)}` : undefined}
@@ -232,6 +217,7 @@ export default function Setup() {
   });
   const overlay = (
     <>
+      {(step === "picture" || step === "stove") && rectEl(stove, "#7cc4ff", "stove", step !== "stove")}
       {rectEl(draft.panel, "#f2a33a", "panel", step !== "panel")}
       {draft.oven_window && rectEl(draft.oven_window.rect, "#3fb97f", "window", step !== "window")}
       {drawing && rectEl(drawing, "#eceef1", "drawing")}
@@ -275,7 +261,7 @@ export default function Setup() {
   const learnedOf = (name: string | null) => (name ? state.knobs[name] : undefined);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="mx-auto max-w-5xl space-y-4">
       <div className="space-y-1.5">
         <h1 className="font-display text-2xl font-semibold">{t("setup.title")}</h1>
         <p className="text-sm leading-relaxed text-muted">{t("setup.intro")}</p>
@@ -315,9 +301,20 @@ export default function Setup() {
         </section>
       )}
 
-      {step === "panel" && (
+      {step === "stove" && (
         <MarkView view={[0, 0, 1, 1]} size={size} version={version}
+          {...rectGesture((r) => update((d) => { d.stove = r; }))}>{overlay}</MarkView>
+      )}
+
+      {step === "panel" && (
+        <MarkView view={zoomed} size={size} version={version}
           {...rectGesture((r) => update((d) => { d.panel = r; }))}>{overlay}</MarkView>
+      )}
+
+      {(step === "panel" || step === "summary") && panelOutside && (
+        <p className="flex items-start gap-2 rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />{t("setup.outside")}
+        </p>
       )}
 
       {(step === "knobs" || step === "lamps" || step === "window") && (
@@ -355,7 +352,7 @@ export default function Setup() {
                 <input type="checkbox" className="size-5 accent-signal" checked={!!draft.oven_window}
                   onChange={(e) => update((d) => {
                     d.oven_window = e.target.checked
-                      ? { rect: [d.panel[0], d.panel[3] + 0.02, d.panel[2], Math.min(1, d.panel[3] + 0.15)], shows: "on" }
+                      ? { rect: [d.panel[0], Math.min(d.stove[3] - 0.02, d.panel[3] + 0.02), d.panel[2], Math.min(d.stove[3], d.panel[3] + 0.15)], shows: "on" }
                       : null;
                   })} />
                 {t("setup.windowVisible")}
@@ -373,13 +370,13 @@ export default function Setup() {
               )}
             </>
           )}
-          <div className="flex flex-wrap items-center gap-1">
+          {step !== "window" && <div className="flex flex-wrap items-center gap-1">
             <button onClick={() => setWhole((w) => !w)}
               className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm text-muted hover:text-ink">
               {whole ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
               {whole ? t("setup.zoom") : t("setup.whole")}
             </button>
-            {step !== "window" && !whole && (
+            {!whole && (
               <div className="ml-auto flex items-center gap-1">
                 <button aria-label={t("setup.zoomOut")} onClick={() => setZoom((z) => Math.max(1, z - 1))} disabled={zoom <= 1}
                   className="flex size-10 items-center justify-center rounded-lg border border-line text-muted disabled:opacity-40">
@@ -392,7 +389,7 @@ export default function Setup() {
                 </button>
               </div>
             )}
-          </div>
+          </div>}
         </section>
       )}
 
@@ -432,6 +429,8 @@ export default function Setup() {
           )}
         </section>
       )}
+
+      {step === "summary" && <MarkView view={zoomed} size={size} version={version}>{overlay}</MarkView>}
 
       {step === "summary" && (
         <Summary state={state} draft={draft} check={check} applied={apply.data}

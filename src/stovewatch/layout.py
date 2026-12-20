@@ -116,6 +116,9 @@ class Layout:
     # scale name -> [(clockwise angle from 0, label), ...]
     scales: dict[str, list[tuple[float, str]]] = field(default_factory=dict)
     window_shows: str = "on"  # what the oven light tells (see SHOWS)
+    # the whole stove as marked on the setup page (hob with what stands on it, panel, oven): cooking photos, the
+    # stove photo and the gallery crop; None (older files): worked out from the panel and the oven window
+    stove: Rect | None = None
 
 
 @dataclass
@@ -144,6 +147,7 @@ class Calibration:
             background={k: tuple(v) for k, v in lay.get("background", {}).items()},
             scales={k: [tuple(p) for p in v] for k, v in lay.get("scales", {}).items()},
             window_shows=lay.get("window_shows", "on"),
+            stove=tuple(lay["stove"]) if lay.get("stove") else None,
         )
         return cls(
             layout=layout,

@@ -181,3 +181,59 @@ def test_learning_runs_on_disk_become_samples_once(tmp_path):
     assert {s["label"] for s in samples} == {"0", "1"}
     assert all("180250" not in s["image"] for s in samples)
     assert next(s for s in samples if s["label"] == "1")["angle"] == 54.0
+
+
+# -- stove area (marked first on the setup page) ------------------------------------------------------------------
+
+
+def test_old_calibration_without_stove_area_keeps_its_stove_crop():
+    """calibration.json from before the stove area: stove is None, the crop is the old one from panel and window."""
+    from stovewatch import vision
+
+    calib = old_calib()
+    assert calib.layout.stove is None
+    w, h = calib.frame_size
+    x0, y0, x1, _ = calib.layout.panel
+    _, _, wx1, wy1 = calib.layout.oven_window
+    assert vision.stove_rect(calib.layout, (0, 0), w, h) == (
+        max(0, x0 - 250),
+        max(0, y0 - 700),
+        min(w, max(x1, wx1) + 150),
+        min(h, wy1 + 100),
+    )
+    # its setup gets today's crop as stove area, with the panel inside
+    setup = stove.from_calibration(calib)
+    lay = stove.to_layout(setup, calib.frame_size, calib.layout.scales)
+    sx0, sy0, sx1, sy1 = lay.stove
+    old = vision.stove_rect(calib.layout, (0, 0), w, h)
+    assert all(abs(a - b) <= 1 for a, b in zip((sx0, sy0, sx1, sy1), old, strict=True))
+
+
+def test_marked_stove_area_is_stored_and_used_for_the_stove_crop(tmp_path):
+    from stovewatch import vision
+
+    calib = old_calib()
+    setup = stove.from_calibration(calib)
+    setup["stove"] = [0.6, 0.3, 0.98, 0.99]
+    lay = stove.to_layout(stove.check_setup(setup), (3840, 2160))
+    assert lay.stove == (2304, 648, 3763, 2138)
+    # saved and loaded with calibration.json
+    calib.layout = lay
+    calib.save(tmp_path / "calibration.json")
+    again = Calibration.load(tmp_path / "calibration.json")
+    assert again.layout.stove == (2304, 648, 3763, 2138)
+    # the stove crop (cooking photos, stove photo) is the marked area, moved with the camera and kept in the picture
+    assert vision.stove_rect(again.layout, (0, 0), 3840, 2160) == (2304, 648, 3763, 2138)
+    assert vision.stove_rect(again.layout, (100, 50), 3840, 2160) == (2404, 698, 3840, 2160)
+    assert vision.stove_rect(again.layout, (-2400, 0), 3840, 2160) == (0, 648, 1363, 2138)
+
+
+def test_panel_outside_the_stove_area_is_refused():
+    setup = stove.from_calibration(old_calib())
+    setup["stove"] = [0.0, 0.0, 0.3, 0.3]
+    with pytest.raises(ValueError, match="panel: must lie inside the stove area"):
+        stove.check_setup(setup)
+    setup.pop("stove")
+    with pytest.raises(ValueError, match="stove area: mark the whole stove"):
+        stove.check_setup(setup, require_stove=True)
+    assert stove.check_setup(setup)["stove"] is None  # older setups without it stay valid

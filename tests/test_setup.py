@@ -345,3 +345,21 @@ def test_watch_starts_in_setup_mode_and_loads_the_first_setup(tmp_path, app, mon
     assert (calib_dir / "calibration.json").exists()
     last = outs[-1]
     assert "setup_needed" not in last and "hob" in last  # a normal check ran with the new setup
+
+
+def test_stove_area_is_offered_for_old_setups_and_needed_to_apply(app):
+    client, _, store, calib_dir, _, calib = app
+    old = stove.from_calibration(calib)
+    old.pop("stove")  # a setup saved before the stove area existed
+    store.add_setup(old, None)
+    offered = client.get("/api/setup").json()["setup"]["stove"]
+    assert offered == stove.stove_rel(calib.layout, calib.frame_size)
+    setup = marked(client)
+    setup.pop("stove")
+    r = client.post("/api/setup/check", json={"setup": setup})
+    assert r.status_code == 400 and "stove area" in r.json()["detail"]
+    setup = marked(client)
+    assert client.post("/api/setup/apply", json={"setup": setup}).status_code == 200
+    new = Calibration.load(calib_dir / "calibration.json")
+    w, h = new.frame_size
+    assert new.layout.stove == tuple(round(v * s) for v, s in zip(setup["stove"], (w, h, w, h), strict=True))
