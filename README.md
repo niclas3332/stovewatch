@@ -201,3 +201,8 @@ uv run ruff check src tests
 
 The analysis tests use real frames in `data/samples/` (not in git) and are skipped without them; the person
 tests also need the model file.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). The person detection model (YOLOX-S, OpenCV model zoo) and the image
+model used for learning (DINOv2-small) are Apache-2.0 too; they are downloaded at runtime and not part of the repository.
