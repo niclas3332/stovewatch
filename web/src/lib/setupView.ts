@@ -24,17 +24,20 @@ export function toCrop(p: Rel, view: RelRect): Rel {
   return [(p[0] - view[0]) / (view[2] - view[0]), (p[1] - view[1]) / (view[3] - view[1])];
 }
 
-/** The band of the stove area around the panel, for knobs and lamps: the full width of the stove area and about
- * half as high (in pixels), so the knobs are big; never outside the stove area. */
+/** The part around the panel, for knobs and lamps: the panel's width plus a small margin and a bit more than half
+ * as high (in pixels), so the knobs fill the screen width (on a phone too); never outside the stove area. */
 export function knobBand(stove: RelRect, panel: RelRect, size: [number, number]): RelRect {
   const [W, H] = size;
+  const margin = (panel[2] - panel[0]) * 0.06;
+  const x0 = Math.max(stove[0], panel[0] - margin);
+  const x1 = Math.min(stove[2], panel[2] + margin);
+  const vw = (x1 - x0) * W;
   const sh = (stove[3] - stove[1]) * H;
-  const vw = (stove[2] - stove[0]) * W;
   const ph = (panel[3] - panel[1]) * H;
-  const vh = Math.min(sh, Math.max(vw * 0.5, ph * 2.5));
+  const vh = Math.min(sh, Math.max(vw * 0.45, ph * 2.5));
   const cy = ((panel[1] + panel[3]) / 2) * H;
   const top = clamp(cy - vh / 2, stove[1] * H, stove[3] * H - vh);
-  return [stove[0], top / H, stove[2], (top + vh) / H];
+  return [x0, top / H, x1, (top + vh) / H];
 }
 
 /** `view` made `zoom` times closer around `focus`, staying inside `bounds` (the stove area). */
