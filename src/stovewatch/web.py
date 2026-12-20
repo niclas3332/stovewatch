@@ -12,7 +12,6 @@ import hashlib
 import hmac
 import json
 import math
-import os
 import re
 import secrets
 import shutil
@@ -33,6 +32,8 @@ from fastapi.staticfiles import StaticFiles
 from stovewatch import vision
 from stovewatch.analyze import why
 from stovewatch.camera import CameraConfig, audio_cmd
+from stovewatch.files import KINDS, FileIndex, select, summary
+from stovewatch.files import resolve as files_resolve
 from stovewatch.layout import PLATES, Calibration, Rect, switches
 from stovewatch.learn import Learning, learned_counts, learned_image
 
@@ -812,43 +813,77 @@ def best_picture(candidates: list[dict], start: datetime, end: datetime | None) 
 
 
 class StorageCache:
-    """Walking all captures takes a while; refresh at most every 10 minutes."""
+    """Storage numbers of the captures dir, from the same file index as the gallery (so both count the same files)."""
 
-    def __init__(self, captures: Path):
+    def __init__(self, captures: Path, index: FileIndex | None = None):
         self.captures = captures
-        self.value: dict | None = None
-        self.at = 0.0
-        self.lock = threading.Lock()
+        self.index = index or FileIndex(captures)
 
     def get(self) -> dict:
-        with self.lock:
-            if self.value is None or time.time() - self.at > 600:
-                files, size = 0, 0
-                parts: dict[str, int] = defaultdict(int)
-                if self.captures.exists():
-                    for root, _, names in os.walk(self.captures):
-                        top = Path(root).relative_to(self.captures).parts[:1]
-                        group = top[0] if top else "."
-                        group = "cooking" if group == "cooking" else "knobs" if group == "knobs" else "frames"
-                        for n in names:
-                            try:
-                                s = (Path(root) / n).stat().st_size
-                            except OSError:
-                                continue
-                            files += 1
-                            size += s
-                            parts[group] += s
-                disk = shutil.disk_usage(self.captures if self.captures.exists() else "/")
-                self.value = {
-                    "captures_bytes": size,
-                    "captures_files": files,
-                    "by_kind": dict(parts),
-                    "disk_free_bytes": disk.free,
-                    "disk_total_bytes": disk.total,
-                    "measured": datetime.now().astimezone().isoformat(timespec="seconds"),
-                }
-                self.at = time.time()
-            return self.value
+        entries = self.index.entries() if self.captures.exists() else []
+        parts: dict[str, int] = defaultdict(int)
+        for e in entries:
+            parts[e.kind] += e.size
+        disk = shutil.disk_usage(self.captures if self.captures.exists() else "/")
+        return {
+            "captures_bytes": sum(e.size for e in entries),
+            "captures_files": len(entries),
+            "by_kind": dict(parts),
+            "disk_free_bytes": disk.free,
+            "disk_total_bytes": disk.total,
+            "measured": self.index.measured or datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+
+
+def frame_info(captures: Path, cache: dict, day: str) -> dict[str, dict]:
+    """What the check saw for each full frame of a day (from <day>/log.jsonl), by stamp; cached per log version."""
+    log = captures / day / "log.jsonl"
+    try:
+        version = log.stat().st_mtime_ns
+    except OSError:
+        return {}
+    hit = cache.get(day)
+    if hit and hit[0] == version:
+        return hit[1]
+    rows = {}
+    for r in _read_jsonl(log):
+        if not (r.get("full_frame") and r.get("stamp")):
+            continue
+        try:
+            rows[r["stamp"]] = {
+                "mode": r.get("mode"),
+                "camera": r.get("camera"),
+                "hob_on": r.get("hob_on"),
+                "oven_on": r.get("oven_on"),
+                "levels": {k: v.get("level") for k, v in (r.get("knobs") or {}).items()},
+                "oven_temp": r.get("oven_temp"),
+                "oven_mode": r.get("oven_mode"),
+                "person": r.get("person"),
+                "issues": r.get("issues") or [],
+                "lamps": {name: v.get("on") for name, v in (r.get("lamps") or {}).items()},
+                "oven_window": {k: r["oven_window"].get(k) for k in ("lit", "ratio")}
+                if r.get("oven_window")
+                else None,
+            }
+        except (AttributeError, TypeError):  # a broken log line must not break the whole gallery
+            continue
+    cache[day] = (version, rows)
+    return rows
+
+
+CHECK_FILTERS = {
+    "on": lambda c: bool(c.get("hob_on") or c.get("oven_on")),
+    "person": lambda c: bool(c.get("person")),
+    "issues": lambda c: any(i != "person_in_front" for i in c.get("issues") or []),
+}
+TEXT_TYPES = {
+    ".json": "application/json",
+    ".jsonl": "text/plain",
+    ".txt": "text/plain",
+    ".csv": "text/plain",
+    ".log": "text/plain",
+}
+IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
 
 def overlay_jpeg(frame: np.ndarray, calib: Calibration, out: dict) -> bytes:
@@ -906,7 +941,9 @@ def create_app(
     learning = learning or Learning(calib, state_dir, None)
     secret = _secret(state_dir)
     failures: dict[str, list[float]] = defaultdict(list)
-    storage = StorageCache(captures)
+    file_index = FileIndex(captures)
+    storage = StorageCache(captures, file_index)
+    frame_infos: dict = {}
     doubt: dict = {}  # finished session -> false detection (mark_doubtful)
     stove_rect = vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
 
@@ -1166,6 +1203,107 @@ def create_app(
         if not path.exists():
             raise HTTPException(404, "no such picture")
         return jpeg_response(path, w, None if panel or not stove else stove_rect)
+
+    # -- gallery: every file of the captures dir (files.py) ------------------------------------------------------
+
+    @app.get("/api/files/summary")
+    def files_summary():
+        return summary(file_index.entries()) | {"measured": file_index.measured}
+
+    @app.get("/api/files")
+    def files_list(
+        kind: str | None = None,
+        day: str | None = None,
+        knob: str | None = None,
+        mode: str | None = None,
+        state: str | None = None,
+        check: str | None = None,
+        cursor: str | None = None,
+        limit: int = 200,
+    ):
+        """One page of files, newest first. Full frames and their panel crops carry what the check saw.
+        check = on / person / issues: only frames (and panel crops) whose check saw the stove on, a person, issues."""
+        if kind and kind not in KINDS:
+            raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
+        if day and not DAY_RE.match(day):
+            raise HTTPException(400, "day must be YYYYMMDD")
+        if check and check not in CHECK_FILTERS:
+            raise HTTPException(400, f"check must be one of {', '.join(CHECK_FILTERS)}")
+
+        def where(e) -> bool:
+            info = (
+                frame_info(captures, frame_infos, e.day).get(e.info.get("stamp", ""))
+                if e.kind in ("frame", "panel")
+                else None
+            )
+            return bool(info) and CHECK_FILTERS[check](info)
+
+        page, nxt = select(
+            file_index.entries(),
+            kind,
+            day,
+            knob,
+            mode,
+            state,
+            cursor,
+            max(1, min(limit, 500)),
+            where if check else None,
+        )
+        items = []
+        for e in page:
+            item = e.json()
+            if e.kind in ("frame", "panel"):
+                info = frame_info(captures, frame_infos, e.day).get(e.info["stamp"])
+                if info:
+                    item["check"] = info
+            items.append(item)
+        return {"items": items, "next": nxt}
+
+    @app.get("/api/files/thumb/{rel:path}")
+    def files_thumb(rel: str, w: int = 320):
+        path = files_resolve(captures, rel)
+        suffix = path.suffix.lower() if path else ""
+        if not path or suffix not in IMAGE_TYPES:
+            raise HTTPException(404, "no such picture")
+        w = max(64, min(w, 3840))
+        if suffix == ".png":
+            if path.stat().st_size <= 300_000:  # knob crops: small, sent as they are
+                return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+            with SCALING:
+                img = cv2.imread(str(path), cv2.IMREAD_REDUCED_COLOR_2)
+                if img is None:
+                    raise HTTPException(404, "picture unreadable")
+                if img.shape[1] > w:
+                    img = cv2.resize(
+                        img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA
+                    )
+                _, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            return Response(
+                jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"}
+            )
+        return jpeg_response(path, w)
+
+    @app.get("/api/files/raw/{rel:path}")
+    def files_raw(rel: str, head: int | None = None):
+        """The file as it is; head=n: only the first n bytes of a text file (big logs in the viewer)."""
+        path = files_resolve(captures, rel)
+        if not path:
+            raise HTTPException(404, "no such file")
+        suffix = path.suffix.lower()
+        if head and suffix in TEXT_TYPES:
+            with path.open("rb") as f:
+                data = f.read(max(1, min(head, 5_000_000)))
+            return Response(
+                data, media_type=f"{TEXT_TYPES[suffix]}; charset=utf-8", headers={"Cache-Control": "no-store"}
+            )
+        media = IMAGE_TYPES.get(suffix) or TEXT_TYPES.get(suffix) or "application/octet-stream"
+        if suffix in TEXT_TYPES:
+            media += "; charset=utf-8"
+        return FileResponse(
+            path,
+            media_type=media,
+            headers={"Cache-Control": "no-store" if suffix in TEXT_TYPES else "max-age=86400"},
+        )
 
     @app.put("/api/cooking/{day}/{file}/label")
     async def cooking_label(day: str, file: str, request: Request):
