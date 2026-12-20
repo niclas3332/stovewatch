@@ -103,3 +103,13 @@ def test_light_with_all_knobs_off_is_reported(calibrated):
     assert s.oven_on is None
     assert "oven_light_knobs_off" in s.issues
     assert s.hob_on is False
+
+
+@pytest.mark.parametrize("name", ["f4_oven_temp150.jpg", "f4_oven_tempmax.jpg"])
+def test_temperature_alone_does_not_switch_the_oven_on(calibrated, name):
+    """2026-12-20 03:28: only the temperature knob was turned, the function knob stayed at off. The oven does not
+    heat then (user); the temperature is still read."""
+    s = run(calibrated, name)
+    assert s.knobs["oven_temp"]["state"] == "turned"
+    assert s.oven_mode == "off"
+    assert s.oven_on is False

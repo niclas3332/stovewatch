@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
-from stovewatch.layout import PLATES, Calibration
+from stovewatch.layout import PLATES, Calibration, switches
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
@@ -202,23 +202,26 @@ def _turned(knob: dict) -> bool | None:
 
 
 def _knob_lines(path: Path) -> list[tuple[datetime, dict[str, bool]]]:
-    """Per status line of captures/<day>/log.jsonl: time and, per part whose knobs were all readable,
-    whether any of them was turned."""
+    """Per status line of captures/<day>/log.jsonl: time and, per part whose switching knobs were all readable,
+    whether any of them was turned (oven: only the function knob; the temperature alone does not switch it on)."""
     out = []
     for r in _read_jsonl(path):
         if r.get("mode") != "color" or not r.get("stove_visible") or not r.get("time"):
             continue
         parts: dict[str, list] = {}
         for name, k in (r.get("knobs") or {}).items():
-            parts.setdefault(name.split("_")[0], []).append(_turned(k))  # hob_1 -> hob, oven_temp -> oven
+            part = name.split("_")[0]  # hob_1 -> hob, oven_temp -> oven
+            if switches(name, part):
+                parts.setdefault(part, []).append(_turned(k))
         out.append((_t(r["time"]), {p: any(v) for p, v in parts.items() if None not in v}))
     return out
 
 
 def mark_doubtful(sess: list[dict], captures: Path, cache: dict | None = None) -> list[dict]:
-    """Sets s["doubtful"]: a finished session is a false detection if the knobs of its part were read during
-    it and stood at 0 every time (lamp or oven window seemed lit with nothing switched on: daylight on the
-    glass, reflections). Sessions without a readable knob (dark, IR, covered) and running ones stay real.
+    """Sets s["doubtful"]: a finished session is a false detection if the switching knobs of its part were read
+    during it and stood at 0 / off every time (lamp or oven window seemed lit with nothing switched on: daylight
+    on the glass, reflections; or only the oven temperature turned). Sessions without a readable knob (dark, IR,
+    covered) and running ones stay real.
 
     cache: results of sessions that ended a while ago (they do not change any more).
     """
@@ -251,10 +254,15 @@ def _event_part(e: dict) -> str:
 
 
 def mark_doubtful_events(events: list[dict], sess: list[dict]) -> list[dict]:
-    """Copies of the events with "doubtful": True for those inside a false session of the same part."""
+    """Copies of the events with "doubtful": True for the on/off events of a false session. Setting changes
+    inside it (level, oven temperature/mode) stay: the knobs really were turned."""
     spans = [(s["part"], _t(s["start"]), _t(s["end"])) for s in sess if s.get("doubtful")]
     return [
-        e | {"doubtful": any(p == _event_part(e) and a <= _t(e["time"]) <= b for p, a, b in spans)}
+        e
+        | {
+            "doubtful": e["event"].endswith(("_on", "_off"))
+            and any(p == _event_part(e) and a <= _t(e["time"]) <= b for p, a, b in spans)
+        }
         for e in events
     ]
 

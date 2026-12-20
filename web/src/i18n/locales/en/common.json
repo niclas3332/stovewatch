@@ -153,7 +153,7 @@
     "fixTitle": "Correct detected values",
     "showDoubtful": "Show false detections ({{count}})",
     "doubtful": "false detection",
-    "doubtfulHint": "light seen, but every knob was at 0",
+    "doubtfulHint": "seen as on, but nothing was switched on (knobs off)",
     "onlyDoubtful": "This day has only false detections.",
     "noSession": "no run"
   },

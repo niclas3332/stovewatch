@@ -9,7 +9,7 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.calibrate import References
-from stovewatch.layout import Calibration
+from stovewatch.layout import Calibration, switches
 from stovewatch.person import Person, covers
 
 
@@ -232,27 +232,30 @@ def analyze(
         issues.append("person_in_front")
 
     def on(signals: list[bool | None], kind: str) -> bool | None:
-        """On if any signal or knob says so. Off if every light signal was seen off, or every knob
-        of this kind is seen at 0. Otherwise (something hidden behind a person): unknown.
+        """On if any signal or switching knob says so. Off if every light signal was seen off, or every
+        switching knob is seen at 0 (oven: the function knob). Otherwise (something hidden): unknown.
 
         Light seen but every knob of this kind clearly at 0: one of the two readings is wrong. That is
         reported as an issue and the state stays unknown, so the tracker keeps what it saw before.
         """
-        states = [knobs[k.name]["state"] for k in lay.knobs if k.kind == kind]
+        row = [k for k in lay.knobs if k.kind == kind]
+        # Only knobs that switch the part on count (oven: the function knob, not the temperature).
+        switch = [k for k in row if switches(k.name, kind)] or row
+        states = [knobs[k.name]["state"] for k in switch]
         # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
         # then "turned" of this row does not count, the lamps decide.
-        knobs_trusted = "unknown" not in states
+        knobs_trusted = all(knobs[k.name]["state"] != "unknown" for k in row)
         knobs_off = all(
             knobs[k.name]["state"] == "zero" and knobs[k.name].get("level") in (None, "0", "off")
-            for k in lay.knobs
-            if k.kind == kind
+            for k in switch
         )
         if any(signals) and knobs_off:
             issues.append(f"{kind}_light_knobs_off")
             return None
         if any(signals) or ("turned" in states and knobs_trusted):
             return True
-        if all(sig is False for sig in signals) or all(st == "zero" for st in states):
+        # off from the knobs only if the whole row is readable (a hidden knob next to it: rather unknown)
+        if all(sig is False for sig in signals) or (knobs_trusted and all(st == "zero" for st in states)):
             return False
         return None
 

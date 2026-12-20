@@ -12,6 +12,16 @@ Rect = tuple[int, int, int, int]  # x0, y0, x1, y1 in full-resolution pixels
 # Which cooking zone each hob knob switches (symbols on the panel, told by the user 2026-12-20).
 # Positions as seen standing in front of the stove.
 PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "hob_4": "front_right"}
+# The knob that switches a part on. The oven only heats (and lights up) with a function chosen; turning the
+# temperature knob alone does nothing (user 2026-12-20). Not listed: every knob of the part switches it.
+SWITCH_KNOB = {"oven": "oven_function"}
+
+
+def switches(name: str, kind: str) -> bool:
+    """Does turning this knob switch its part on?"""
+    return SWITCH_KNOB.get(kind, name) == name
+
+
 PLATE_NAMES = {  # plate -> (english, german)
     "front_left": ("front left", "vorne links"),
     "back_left": ("back left", "hinten links"),

@@ -19,6 +19,9 @@ Classical image processing with OpenCV. One small ML model (YOLOX-S, CPU) only f
 
 The oven indicator lamp is a heating lamp: it goes off when the oven reaches its temperature. It is not a reliable "oven on" signal on its own.
 
+The oven is only switched on by the function knob: turning the temperature knob alone does not count as "oven on"
+(the oven does not heat without a function). Temperature changes are still recorded.
+
 Light and knobs are cross-checked: if a lamp or the oven window looks lit while every knob of that part is clearly
 at 0, one reading is wrong. That part is then reported as unknown (the session tracker keeps its last state) and
 the issue `oven_light_knobs_off` / `hob_light_knobs_off` is set. The oven window counts as lit from 1.4 × the panel

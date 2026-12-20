@@ -16,6 +16,7 @@ from stovewatch.web import (
     current_run,
     make_token,
     mark_doubtful,
+    mark_doubtful_events,
     photo_sessions,
     runs,
     sessions,
@@ -576,3 +577,20 @@ def test_cooking_day_returns_sessions(setup):
         (False, ["20261220-180010.jpg"]),
         (True, ["20261220-090800.jpg"]),
     ]
+
+
+def test_only_temperature_turned_is_a_false_oven_session(tmp_path):
+    """03:28: the temperature knob turned 0 -> 100 -> 0, the function knob stayed at off. "Oven on" was wrong,
+    the temperature changes were right and stay visible."""
+    temp = {"oven_temp": {"state": "turned", "level": "100"}}
+    write_log(tmp_path, [status_line("03:28:39") | {"knobs": status_line("03:28:39")["knobs"] | temp}])
+    events = [
+        ev("03:28:39", "oven_on"),
+        ev("03:28:39", "oven_temp", **{"from": "0", "to": "100"}),
+        ev("03:29:14", "oven_temp", **{"from": "100", "to": "0"}),
+        ev("03:29:14", "oven_off", minutes=0),
+    ]
+    marked = mark_doubtful(sessions(events), tmp_path)
+    assert marked[0]["doubtful"] is True
+    flags = [(e["event"], e["doubtful"]) for e in mark_doubtful_events(events, marked)]
+    assert flags == [("oven_on", True), ("oven_temp", False), ("oven_temp", False), ("oven_off", True)]
