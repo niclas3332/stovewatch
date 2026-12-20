@@ -584,11 +584,18 @@ def score(rows: list[dict], labels: list[str], optimistic: bool) -> dict:
         for k in range(1, len(br) + 1):
             if sum(ok[:k]) / k >= TARGET_ACCURACY:
                 best = k
+        # Only one position tested in this light (e.g. only "off" pictures taken while the stove was off): the test
+        # cannot show that the model tells positions apart there, a model that reads "dim = off" would pass it.
+        kinds = len({r["label"] for r in br})
         reliable = (
-            light != "unknown" and len(br) >= MIN_BUCKET_N and best >= math.ceil(MIN_COVERAGE * len(br))
+            light != "unknown"
+            and len(br) >= MIN_BUCKET_N
+            and best >= math.ceil(MIN_COVERAGE * len(br))
+            and kinds >= 2
         )
         buckets[light] = {
             "n": len(br),
+            "kinds": kinds,  # different true values among the test pictures
             "accuracy": round(sum(ok) / len(br), 3),
             # every test reading of this light within the target: no evidence for a cut-off above CONF_FLOOR
             "threshold": round(
@@ -903,6 +910,7 @@ class Reader:
                     # pictures in this light; light_ok: enough of them and right often enough; threshold: confidence
                     # from which readings in this light count
                     "tested": bucket.get("n", 0),
+                    "tested_kinds": bucket.get("kinds"),
                     "light_ok": bool(bucket.get("reliable")),
                     "threshold": bucket.get("threshold"),
                 }

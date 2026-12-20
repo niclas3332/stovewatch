@@ -468,8 +468,11 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 photo = stove_photo(frame, calib.layout, status.shift if status.stove_visible else last_shift)
                 live.update(out=out, frame=frame, photo=photo)
                 if auto_off is not None:
-                    for item in auto_off.feed(out, frame, calib.layout):
-                        print(f"ml: off picture {item['element']}", file=sys.stderr, flush=True)
+                    try:
+                        for item in auto_off.feed(out, frame, calib.layout):
+                            print(f"ml: off picture {item['element']}", file=sys.stderr, flush=True)
+                    except Exception as e:  # extra training pictures must never stop the watching
+                        print(f"ml: off picture not saved: {e}", file=sys.stderr, flush=True)
                 if photo and (report or (fast and time.monotonic() - last_photo >= args.photo_interval)):
                     plugins.photo(photo)
                     last_photo = time.monotonic()

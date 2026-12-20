@@ -1212,6 +1212,9 @@ def save_live_pictures(
     d = captures / mlmod.CORRECTIONS / stamp[:8]
     d.mkdir(parents=True, exist_ok=True)
     full = d / f"{stamp}.jpg"
+    if full.exists() and source == AUTO_OFF:
+        # someone confirmed or corrected in this very second: same file names, their labels stay
+        return [], [{"element": e, "label": lab, "why": "same_second"} for e, lab in save.items()]
     if not full.exists():
         cv2.imwrite(str(full), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
     panel = out.get("light")
@@ -1245,13 +1248,27 @@ AUTO_OFF_AFTER_S = 10 * 60  # everything off at least this long: every knob stan
 AUTO_OFF_EVERY_S = 30 * 60  # at most one picture per half hour: other light, other time of day
 AUTO_OFF_PER_LIGHT = 20  # per knob and light: then that light has enough off pictures
 AUTO_OFF_TRAIN_EVERY = 4  # training after every 4th picture (it slows the live check down while it runs)
+AUTO_OFF_GAP_S = 5 * 60  # no check this long (camera offline, restart): "off since" starts again
+AUTO_OFF_VETO_CONF = 0.5  # a model reading of another position from this confidence on: not certainly off
+
+
+def stove_parts(lay: Layout) -> list[str]:
+    """Parts this stove has: a knob, a lamp or the oven light for it (a hob without an oven, an oven alone)."""
+    parts = {k.kind for k in lay.knobs} | {p for lamp in lay.lamps.values() for p in lamp.parts}
+    if lay.oven_window is not None:
+        parts.add("oven")
+    return [p for p in ("hob", "oven") if p in parts]
 
 
 def auto_off_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> tuple[dict[str, str], str | None]:
-    """Knob pictures that need no person: when every lamp and the oven light are certainly off and hob and oven
-    count as off, every knob seen clearly stands at its off position, in whatever light the kitchen has. That is
-    how the model gets test pictures in dim light without anyone confirming them. ({knob element: off label}, None)
-    or ({}, why not). A stove setup without lamps never gets these pictures: nothing would prove it is off."""
+    """Knob pictures that need no person: when this check says every part of the stove is off (from lights that
+    show "off" when dark, or knobs read at 0), the tracker agrees without holding an older state, no lamp is lit or
+    unsure, and no reading of a knob points at another position, every switching knob seen clearly stands at its
+    off position, in whatever light the kitchen has. That is how the model gets pictures in dim light without anyone
+    confirming them. ({knob element: off label}, None) or ({}, why not).
+
+    Not labelled: the oven temperature (it may stay at 180 while the function knob switches the oven off). A setup
+    without lamps never gets these pictures: nothing but the knobs themselves would prove it is off."""
     th = th or Thresholds()
     if out.get("mode") != "color":
         return {}, "not_color"
@@ -1261,24 +1278,38 @@ def auto_off_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> tuple
         return {}, "person"
     if not lay.lamps:
         return {}, "no_lamps"
-    if (out.get("hob") or {}).get("on") is not False or (out.get("oven") or {}).get("on") is not False:
-        return {}, "on"
-    for name in lay.lamps:
+    for part in stove_parts(lay):
+        tracked = out.get(part) or {}
+        # this check itself says off (not only the tracker keeping its last state), and the tracker agrees
+        if out.get(f"{part}_on") is not False or tracked.get("on") is not False or tracked.get("held"):
+            return {}, "on"
+    for name, lamp in lay.lamps.items():
         info = (out.get("lamps") or {}).get(name)
-        if lamp_block(info, th) or (info or {}).get("on") is not False:
+        if (info or {}).get("on") is not False:
             return {}, "lamp"
+        if lamp.shows == "on" and lamp_block(info, th):
+            return (
+                {},
+                "lamp",
+            )  # near its threshold (a "heating" lamp is dark while the oven holds its heat anyway)
     if lay.oven_window is not None:
         info = out.get("oven_window") or None
         if window_block(info, th) or (info or {}).get("lit") is not False:
             return {}, "window"
     save: dict[str, str] = {}
     for k in lay.knobs:
-        info = (out.get("knobs") or {}).get(k.name)
+        info = (out.get("knobs") or {}).get(k.name) or {}
         off = off_label(k, lay)
-        level = (info or {}).get("level")
-        if level is not None and str(level) != off:
-            return {}, "knob_turned"  # a counted reading says turned: not certainly off
-        if off is not None and knob_block(info) is None:
+        if not knob_switches(k) or off is None:
+            continue  # oven temperature: its position says nothing about on or off
+        # any reading of another position, also one that does not count (line too dark, model not tested here)
+        model = info.get("ml") or {}
+        readings = [info.get("level"), info.get("line_level")]
+        if (model.get("confidence") or 0) >= AUTO_OFF_VETO_CONF:
+            readings.append(model.get("level", model.get("label")))
+        if any(r is not None and str(r) != off for r in readings):
+            return {}, "knob_turned"
+        if knob_block(info or None) is None:
             save[f"knob:{k.name}"] = off
     return (save, None) if save else ({}, "no_knob_clear")
 
@@ -1294,14 +1325,18 @@ class AutoOff:
         self.clock = clock
         self.off_since: float | None = None
         self.last: float | None = None
+        self.fed: float | None = None  # time of the last check fed
         self.since_training = 0
 
     def feed(self, out: dict, frame: np.ndarray, lay: Layout) -> list[dict]:
         """The pictures saved in this check (mostly none)."""
         now = self.clock()
         save, why = auto_off_plan(out, lay)
-        if why:
+        gap = self.fed is not None and now - self.fed > AUTO_OFF_GAP_S
+        self.fed = now
+        if why or gap:  # a gap: what happened in between is unknown, "off" has to be seen anew
             self.off_since = None
+        if why:
             return []
         if self.off_since is None:
             self.off_since = now

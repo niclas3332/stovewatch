@@ -787,7 +787,8 @@
       "changeShort": "Change",
       "restoreShort": "Restore",
       "removeShort": "Remove"
-    }
+    },
+    "onePosition": "does not count: one position tested"
   },
   "settings": {
     "account": "Account",
@@ -831,7 +832,8 @@
       "model_counts": "for comparison only, the model counts",
       "too_dark": "does not count: too dark",
       "no_line": "no line found",
-      "weak": "does not count: contrast too weak"
+      "weak": "does not count: contrast too weak",
+      "one_position": "does not count: only one position tested in this light (e.g. only off)"
     }
   }
 }

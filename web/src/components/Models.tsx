@@ -175,7 +175,7 @@ function ElementCard({ e, loaded, ready }: { e: MlElement; loaded: string[]; rea
                       <div className="text-sm font-semibold tabular-nums">{pct(b.accuracy)} % <span className="text-xs font-normal text-faint">({b.n})</span></div>
                       <div className={clsx("flex items-center gap-1", b.reliable ? "text-good" : "text-muted")}>
                         {b.reliable ? <Check className="size-3" /> : <X className="size-3" />}
-                        {b.reliable ? t("ml.reliable") : t("ml.notReliable")}
+                        {b.reliable ? t("ml.reliable") : b.kinds === 1 && b.n > 0 ? t("ml.onePosition") : t("ml.notReliable")}
                       </div>
                     </>
                   ) : (

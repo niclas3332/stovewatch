@@ -107,4 +107,8 @@ describe("explainKnob", () => {
     expect(explainKnob({ present: true, line_depth: 0.03 }, rules, 50, "color").line.why).toBe("weak");
     expect(explainKnob({ present: false }, rules, 50, "color").line.why).toBe("covered");
   });
+  it("a light with only off pictures tested does not count, and says so", () => {
+    const ml = { label: "0", level: "0", confidence: 0.99, reliable: false, light: "dark", tested: 20, tested_kinds: 1, light_ok: false, threshold: 0.5 };
+    expect(explainKnob({ present: true, too_dark: true, ml }, rules, 20, "color").model?.why).toBe("one_position");
+  });
 });

@@ -787,7 +787,8 @@
       "changeShort": "Ändern",
       "restoreShort": "Zurück",
       "removeShort": "Entfernen"
-    }
+    },
+    "onePosition": "zählt nicht: nur eine Stellung getestet"
   },
   "settings": {
     "account": "Konto",
@@ -831,7 +832,8 @@
       "model_counts": "nur zum Vergleich, das Modell zählt",
       "too_dark": "zählt nicht: zu dunkel",
       "no_line": "kein Strich gefunden",
-      "weak": "zählt nicht: Kontrast zu schwach"
+      "weak": "zählt nicht: Kontrast zu schwach",
+      "one_position": "zählt nicht: in diesem Licht nur eine Stellung getestet (z. B. nur „aus“)"
     }
   }
 }

@@ -4,7 +4,6 @@ in the watch loop only on change, decision logic, corrections, the confirming fr
 import json
 import sys
 import threading
-import time
 
 import cv2
 import numpy as np
@@ -216,13 +215,25 @@ def test_folds_by_run_when_there_are_enough():
 
 
 def test_reliability_needs_enough_pictures_and_accuracy():
-    rows = [{"label": "1", "pred": "1", "conf": 0.9, "light": "medium"}] * 12
+    rows = [{"label": "1", "pred": "1", "conf": 0.9, "light": "medium"}] * 6
+    rows += [{"label": "2", "pred": "2", "conf": 0.9, "light": "medium"}] * 6
     rows += [{"label": "1", "pred": "2", "conf": 0.4, "light": "medium"}]
     rows += [{"label": "1", "pred": "1", "conf": 0.9, "light": "dark"}] * 3
     m = ml.score(rows, ["0", "1", "2"], False)
     assert m["buckets"]["medium"]["reliable"] is True
     assert m["buckets"]["medium"]["threshold"] == 0.9  # the wrong one had lower confidence
     assert m["buckets"]["dark"]["reliable"] is False  # three pictures say nothing
+
+
+def test_a_light_with_only_one_position_tested_does_not_count():
+    """Only "off" pictures in the dark (taken while the stove was off): 100 % right, but a model that reads every
+    dim knob as off would pass that test too."""
+    rows = [{"label": "0", "pred": "0", "conf": 0.95, "light": "dark"}] * 20
+    m = ml.score(rows, ["0", "1", "2"], False)
+    assert m["buckets"]["dark"]["kinds"] == 1 and m["buckets"]["dark"]["accuracy"] == 1.0
+    assert m["buckets"]["dark"]["reliable"] is False
+    rows += [{"label": "2", "pred": "2", "conf": 0.9, "light": "dark"}]
+    assert ml.score(rows, ["0", "1", "2"], False)["buckets"]["dark"]["reliable"] is True
 
 
 def test_head_file_round_trip(trained):
@@ -856,8 +867,10 @@ def off_check(**kw) -> dict:
             light=28.0,
             camera="in_place",
             person=False,
-            hob={"on": False},
-            oven={"on": False},
+            hob_on=False,
+            oven_on=False,
+            hob={"on": False, "held": False},
+            oven={"on": False, "held": False},
         )
         | kw
     )
@@ -878,11 +891,23 @@ def test_auto_off_plan_only_when_the_stove_is_certainly_off():
     assert auto_off_plan(off_check(person=True), layout())[1] == "person"
     assert auto_off_plan(off_check(person=None), layout())[1] == "person"
     assert auto_off_plan(off_check(hob={"on": None}), layout())[1] == "on"
-    assert auto_off_plan(off_check(oven={"on": True}), layout())[1] == "on"
+    assert auto_off_plan(off_check(hob={"on": True, "held": False}), layout())[1] == "on"
+    # this check cannot tell (too dark to read, no lamp proves it): the tracker only keeps its last "off"
+    assert auto_off_plan(off_check(hob_on=None, hob={"on": False, "held": True}), layout())[1] == "on"
+    assert auto_off_plan(off_check(hob_on=None), layout())[1] == "on"
     assert auto_off_plan(off_check(mode="ir"), layout())[1] == "not_color"
     assert auto_off_plan(off_check(camera="moved"), layout())[1] == "hidden"
     turned = {"hob_1": {"state": "turned", "present": True, "level": POSITIONS[3], "level_by": "line"}}
     assert auto_off_plan(off_check(knobs=turned), layout())[1] == "knob_turned"
+    # readings that do not count still stop it: the line in too dim light, a fairly sure model
+    dim_line = {"hob_1": {"state": "unknown", "present": True, "too_dark": True, "line_level": POSITIONS[2]}}
+    assert auto_off_plan(off_check(knobs=dim_line), layout())[1] == "knob_turned"
+    model = {"hob_1": {"state": "unknown", "present": True, "ml": {"level": POSITIONS[2], "confidence": 0.7}}}
+    assert auto_off_plan(off_check(knobs=model), layout())[1] == "knob_turned"
+    unsure = {
+        "hob_1": {"state": "unknown", "present": True, "ml": {"level": POSITIONS[2], "confidence": 0.2}}
+    }
+    assert auto_off_plan(off_check(knobs=unsure), layout())[0] == {"knob:hob_1": off}
     covered = {"hob_1": {"state": "unknown", "present": False}}
     assert auto_off_plan(off_check(knobs=covered), layout()) == ({}, "no_knob_clear")
     assert auto_off_plan(off_check(), replace(layout(), lamps={}))[1] == "no_lamps"
@@ -893,36 +918,56 @@ def test_auto_off_plan_only_when_the_stove_is_certainly_off():
     }
 
 
-def test_auto_off_pictures_after_ten_minutes_off_then_every_half_hour(tmp_path):
+def fake_clock(monkeypatch) -> list[float]:
+    """Seconds of a fake clock for AutoOff; picture names (by the second) follow it too."""
+    from datetime import datetime, timedelta
+
+    from stovewatch import web
+
+    now = [0.0]
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 21, 1, 0, 0) + timedelta(seconds=now[0])
+
+    monkeypatch.setattr(web, "datetime", Now)
+    return now
+
+
+def feed_until(auto, now, until, out=None, step=60.0) -> list[dict]:
+    """One check a minute up to `until` (like the watch loop); every picture saved on the way."""
+    saved = []
+    while now[0] + step <= until:
+        now[0] += step
+        saved += auto.feed(out or off_check(), frame_at(180), layout())
+    return saved
+
+
+def test_auto_off_pictures_after_ten_minutes_off_then_every_half_hour(tmp_path, monkeypatch):
     from stovewatch import web
 
     store = Store(tmp_path / "state")
     trainer = ml.Trainer(["true"])
-    now = [0.0]
+    now = fake_clock(monkeypatch)
     auto = web.AutoOff(store, tmp_path / "captures", trainer, clock=lambda: now[0])
-    frame, lay = frame_at(180), layout()
-    assert auto.feed(off_check(), frame, lay) == []  # off from now on
-    now[0] = web.AUTO_OFF_AFTER_S - 1
-    assert auto.feed(off_check(), frame, lay) == []
-    now[0] = web.AUTO_OFF_AFTER_S
-    saved = auto.feed(off_check(), frame, lay)
+    assert auto.feed(off_check(), frame_at(180), layout()) == []  # off from now on
+    assert feed_until(auto, now, web.AUTO_OFF_AFTER_S - 60) == []
+    saved = feed_until(auto, now, web.AUTO_OFF_AFTER_S)
     assert [(s["element"], s["label"]) for s in saved] == [("knob:hob_1", POSITIONS[0])]
     sample = store.samples("knob:hob_1")[0]
     assert sample["source"] == web.AUTO_OFF and sample["light"]["text"] == "dark"
     assert (tmp_path / "captures" / sample["image"]).exists()
-    now[0] += web.AUTO_OFF_EVERY_S - 1
-    assert auto.feed(off_check(), frame, lay) == []  # not yet again
+    assert feed_until(auto, now, now[0] + web.AUTO_OFF_EVERY_S - 60) == []  # not yet again
     # the lamp lights up in between: off counts from the start again
-    auto.feed(off_check(lamps={"hob": {"on": True, "contrast": 180}}), frame, lay)
-    now[0] += 1
-    assert auto.feed(off_check(), frame, lay) == []
-    now[0] += web.AUTO_OFF_AFTER_S
-    assert len(auto.feed(off_check(), frame, lay)) == 1
+    feed_until(auto, now, now[0] + 60, off_check(lamps={"hob": {"on": True, "contrast": 180}}))
+    # off again from the next check (a minute later): ten minutes from there
+    assert feed_until(auto, now, now[0] + web.AUTO_OFF_AFTER_S) == []
+    assert len(feed_until(auto, now, now[0] + 60)) == 1
     assert trainer.state()["reasons"] == []  # training only after every few pictures
-    for _ in range(web.AUTO_OFF_TRAIN_EVERY - 2):
-        now[0] += web.AUTO_OFF_EVERY_S
-        assert len(auto.feed(off_check(), frame, lay)) == 1
-    assert trainer.state()["reasons"] == [web.AUTO_OFF]
+    more = feed_until(auto, now, now[0] + (web.AUTO_OFF_TRAIN_EVERY - 2) * web.AUTO_OFF_EVERY_S)
+    assert len(more) == web.AUTO_OFF_TRAIN_EVERY - 2 and trainer.state()["reasons"] == [web.AUTO_OFF]
+    assert len(store.samples("knob:hob_1")) == web.AUTO_OFF_TRAIN_EVERY
 
 
 def test_auto_off_stops_when_a_light_has_enough(tmp_path, monkeypatch):
@@ -930,15 +975,61 @@ def test_auto_off_stops_when_a_light_has_enough(tmp_path, monkeypatch):
 
     monkeypatch.setattr(web, "AUTO_OFF_PER_LIGHT", 2)
     store = Store(tmp_path / "state")
-    now = [0.0]
+    now = fake_clock(monkeypatch)
+    auto = web.AutoOff(store, tmp_path / "captures", ml.Trainer(["true"]), clock=lambda: now[0])
+    saved = feed_until(auto, now, web.AUTO_OFF_AFTER_S + 3 * web.AUTO_OFF_EVERY_S)
+    assert len(saved) == 2  # dark has its two pictures
+    assert (
+        len(feed_until(auto, now, now[0] + web.AUTO_OFF_EVERY_S, off_check(light=50.0))) == 1
+    )  # medium not yet
+
+
+def test_auto_off_leaves_out_the_oven_temperature_and_unsure_heating_lamps():
+    """The oven temperature knob may stay at 180 while the function knob switches the oven off: never labelled.
+    A dark "heating" lamp proves nothing, so only its being lit stops the pictures, not its being unsure."""
+    from dataclasses import replace
+
+    from stovewatch.web import auto_off_plan
+
+    temp = replace(KNOB, name="oven_temp", kind="oven", type="temperature", plate=None)
+    mode = replace(KNOB, name="oven_mode", kind="oven", type="mode", plate=None, cx=200)
+    lamps = {"hob": Lamp((200, 60), ["hob"]), "heat": Lamp((220, 60), ["oven"], shows="heating")}
+    lay = replace(layout(), knobs=[KNOB, temp, mode], lamps=lamps)
+    knobs = {n: {"state": "unknown", "present": True} for n in ("hob_1", "oven_temp", "oven_mode")}
+    out = off_check(
+        knobs=knobs, lamps={"hob": {"on": False, "contrast": 3}, "heat": {"on": False, "contrast": 70}}
+    )
+    save, why = auto_off_plan(out, lay)
+    assert why is None and set(save) == {"knob:hob_1", "knob:oven_mode"}
+    lit = off_check(
+        knobs=knobs, lamps={"hob": {"on": False, "contrast": 3}, "heat": {"on": True, "contrast": 90}}
+    )
+    assert auto_off_plan(lit, lay)[1] == "lamp"
+
+
+def test_auto_off_on_a_stove_without_an_oven():
+    """A hob alone: no oven state is ever read, which must not block the pictures."""
+    from stovewatch.web import auto_off_plan
+
+    out = off_check(oven_on=None, oven={"on": None, "held": False})
+    assert auto_off_plan(out, layout()) == ({"knob:hob_1": POSITIONS[0]}, None)
+
+
+def test_auto_off_starts_again_after_a_gap_and_keeps_pictures_of_the_same_second(tmp_path, monkeypatch):
+    from stovewatch import web
+
+    store = Store(tmp_path / "state")
+    now = fake_clock(monkeypatch)
     auto = web.AutoOff(store, tmp_path / "captures", ml.Trainer(["true"]), clock=lambda: now[0])
     frame, lay = frame_at(180), layout()
     auto.feed(off_check(), frame, lay)
-    counts = []
-    for _ in range(3):
-        now[0] += web.AUTO_OFF_AFTER_S + web.AUTO_OFF_EVERY_S
-        counts.append(len(auto.feed(off_check(), frame, lay)))
-        time.sleep(1.05)  # pictures are named by the second (really half an hour apart)
-    assert counts == [1, 1, 0]  # dark has its two pictures
-    now[0] += web.AUTO_OFF_EVERY_S
-    assert len(auto.feed(off_check(light=50.0), frame, lay)) == 1  # medium light still needs them
+    now[0] = web.AUTO_OFF_AFTER_S + 2 * web.AUTO_OFF_GAP_S  # camera away in between: no checks
+    assert auto.feed(off_check(), frame, lay) == []
+    now[0] += web.AUTO_OFF_AFTER_S
+    # a confirmation in this very second already saved this frame: its label stays
+    lab = POSITIONS[2]
+    web.save_live_pictures(
+        store, tmp_path / "captures", frame, lay, off_check(), {"knob:hob_1": lab}, "confirmed"
+    )
+    assert auto.feed(off_check(), frame, lay) == []
+    assert [(s["label"], s["source"]) for s in store.samples("knob:hob_1")] == [(lab, "confirmed")]

@@ -49,6 +49,7 @@ export type MlReading = {
   angle?: number | null;
   covered?: MlReading;
   tested?: number; // test pictures of the model in this light
+  tested_kinds?: number | null; // different true positions among them (one only: does not count)
   light_ok?: boolean; // tested often enough in this light and right often enough there
   threshold?: number | null; // confidence from which its readings count in this light
 };
@@ -374,7 +375,7 @@ export type SetupReport = {
 };
 
 /** Test result of a model in one light (or picture mode): reliable = readings there count. */
-export type MlBucket = { n: number; accuracy: number; threshold: number | null; coverage: number; reliable: boolean };
+export type MlBucket = { n: number; kinds?: number; accuracy: number; threshold: number | null; coverage: number; reliable: boolean };
 export type MlMetrics = {
   n: number;
   accuracy: number | null;
