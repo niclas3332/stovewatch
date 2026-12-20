@@ -509,5 +509,120 @@
     "positionsCount_one": "{{count}} position",
     "positionsCount_other": "{{count}} positions",
     "sameKnob": "same knob, nothing learned yet"
+  },
+  "ml": {
+    "tabLearn": "Learn positions",
+    "tabModels": "Models",
+    "intro": "Your learning pictures and corrections train a small model for every knob and lamp. It only counts in light it was tested in. Otherwise the painted line decides, in the dark only the lamps.",
+    "off": "ML is switched off. Everything runs with the classic detection.",
+    "backboneMissing": "The image model ({{name}}) is not downloaded yet. Until then everything runs without ML.",
+    "train": "Train now",
+    "trainHint": "Trains every part with new pictures. It runs in the background and can take a few minutes on the server.",
+    "trainingState": {
+      "running": "Training since {{time}}",
+      "due": "Training starts in {{s}} s",
+      "idle": "No training planned",
+      "last": "Last training {{time}}, {{duration}}",
+      "failed": "Last training {{time}} failed",
+      "never": "No training since the start"
+    },
+    "reason": {
+      "manual": "by hand",
+      "correction": "correction",
+      "start": "start",
+      "learning": "learning"
+    },
+    "use": {
+      "used": "in use",
+      "untested": "not reliable in any light",
+      "missing": "not used",
+      "waiting": "waiting for training",
+      "off": "off"
+    },
+    "missing": {
+      "fewPictures": "too few pictures ({{n}} of {{min}})",
+      "fewPerLabel": "too few pictures of “{{labels}}” (at least {{min}} each)",
+      "onlyOneLabel": "pictures of one value only",
+      "other": "{{text}}"
+    },
+    "pictures": "Pictures",
+    "noPictures": "no pictures yet",
+    "sourceKind": {
+      "learn": "learning",
+      "correction": "correction",
+      "import": "import",
+      "lamp_test": "lamp test"
+    },
+    "accuracy": "Right in the test: {{pct}} % of {{n}} pictures",
+    "pm1": "within ±1 position: {{pct}} %",
+    "optimistic": "Only one learning run per knob: the test pictures look almost like the training pictures. The real accuracy is likely lower.",
+    "lights": "Per light",
+    "reliable": "counts",
+    "notReliable": "does not count",
+    "notLearned": "not learned",
+    "bucketHint": "A light counts from {{n}} test pictures and {{pct}} % right. Pictures in other light come from corrections on the status page.",
+    "lastNotUsed": "Last training not used: {{reason}}",
+    "model": "Model of {{time}}, {{samples}} pictures",
+    "noModel": "no model yet",
+    "lampHint": "Pictures for lamps and the oven light come from the status page: “Something wrong?” → lamp on or off.",
+    "window": "Oven light",
+    "covered": "{{knob}} covered",
+    "readerTime": "Last reading: {{ms}} ms",
+    "source": {
+      "ml": "ML",
+      "line": "line",
+      "unknown": "?"
+    },
+    "sourceTitle": {
+      "ml": "read by the model",
+      "line": "read from the painted line",
+      "unknown": "not read"
+    },
+    "why": {
+      "missing": "no data",
+      "not_color": "no colour picture",
+      "person": "someone in front",
+      "covered": "covered",
+      "row_covered": "hand in the row",
+      "too_dark": "too dark",
+      "no_line": "line not found"
+    },
+    "light": "Light: {{text}}",
+    "lightTitle": "Brightness of the control panel",
+    "correct": {
+      "open": "Something wrong?",
+      "title": "What is wrong?",
+      "intro": "Tap the real value of the wrong part. The current camera picture is saved as a training picture, then the model learns again.",
+      "reads": "reads {{value}}",
+      "nothing": "reads nothing",
+      "wrong": "Wrong",
+      "pick": "Real value",
+      "saved": "Saved, training follows.",
+      "savedIn": "Saved, training starts in {{s}} s.",
+      "savedRunning": "Saved, training follows after the current one.",
+      "blocked": "Not possible right now: {{why}}",
+      "close": "Close",
+      "knobs": "Knobs",
+      "lamps": "Lamps",
+      "off": "ML is off, corrections are not saved.",
+      "notColor": "Only with a colour picture (not with IR or in the dark).",
+      "guess": "model: {{value}} ({{pct}} %, does not count)"
+    },
+    "fix": {
+      "added_one": "{{count}} correction picture saved, training follows",
+      "added_other": "{{count}} correction pictures saved, training follows",
+      "skipped": "{{knob}}: no picture ({{why}})",
+      "skippedWhy": {
+        "not_clear": "knob was covered",
+        "older_setup": "picture from before the last setup",
+        "no_colour_picture": "no colour picture",
+        "no_log": "no data for this picture",
+        "unknown": "unknown value"
+      }
+    },
+    "guard": {
+      "worse": "worse in the test ({{now}} % instead of {{before}} %), the old model stays",
+      "other": "{{text}}"
+    }
   }
 }

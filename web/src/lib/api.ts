@@ -31,11 +31,32 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** What a trained model read in this check (ml.py Reader). reliable: tested in this light and confident. */
+export type MlReading = {
+  label: string;
+  confidence: number;
+  reliable: boolean;
+  light: string | null;
+  fresh?: boolean;
+  level?: string;
+  angle?: number | null;
+  covered?: MlReading;
+};
+
 export type KnobInfo = {
   state?: string;
   level?: string | null;
   angle?: number | null;
   mark_depth?: number | null;
+  present?: boolean | null; // false: not seen as a round knob (covered)
+  skin?: number | null;
+  person?: boolean; // inside a person's box
+  row_covered?: boolean; // another knob of its row is covered: no level
+  level_by?: "ml" | "line"; // where the level comes from
+  line_level?: string | null; // painted-line reading that was not used (model won, or too dark)
+  too_dark?: boolean; // panel too dark for the painted line
+  covered_by?: "ml";
+  ml?: MlReading;
 };
 
 export type HobSummary = {
@@ -74,8 +95,9 @@ export type Status = {
   hob: HobSummary;
   oven: OvenSummary;
   knobs?: Record<string, KnobInfo>;
-  lamps?: Record<string, { on: boolean | null; peak?: number; contrast?: number }>; // indicator lamps by name
-  oven_window?: { lit: boolean | null; brightness?: number; ratio?: number }; // oven light through the glass
+  lamps?: Record<string, { on: boolean | null; peak?: number; contrast?: number; ml?: MlReading }>; // indicator lamps by name
+  oven_window?: { lit: boolean | null; brightness?: number; ratio?: number; ml?: MlReading }; // oven light through the glass
+  light?: number | null; // mean brightness of the panel (dark < 35 < medium < 65 < bright < 110 < very_bright)
 };
 
 export type HistoryEvent = {
@@ -329,3 +351,56 @@ export type SetupReport = {
   dropped: string[];
   reference?: string;
 };
+
+/** Test result of a model in one light (or picture mode): reliable = readings there count. */
+export type MlBucket = { n: number; accuracy: number; threshold: number | null; coverage: number; reliable: boolean };
+export type MlMetrics = {
+  n: number;
+  accuracy: number | null;
+  pm1: number | null; // right within one position
+  optimistic: boolean; // test pictures are near copies of training pictures (one learning run)
+  buckets: Record<string, MlBucket>; // dark / medium / bright / very_bright / ir / unknown
+  labels?: Record<string, number>;
+  classes?: string[];
+  reason?: string;
+  seconds?: number;
+};
+/** One element of GET /api/ml: "knob:<name>", "lamp:<name>", "window", "covered:<knob>". */
+export type MlElement = {
+  element: string;
+  in_setup: boolean;
+  labels: string[];
+  samples: Record<string, number>; // label -> pictures in use
+  sources: Record<string, number>; // learn / correction / import -> pictures
+  missing: string | null; // why there is not enough to train on (null: enough)
+  active: { id: number; created: string; samples: number; metrics: MlMetrics } | null;
+  last: { id: number; created: string; samples: number; active: boolean; reason: string | null } | null;
+};
+export type MlTrainingRun = {
+  started: string | null;
+  reasons: string[];
+  ok?: boolean;
+  seconds?: number;
+  error?: string;
+  reports?: { element: string; skipped?: string; active?: boolean; reason?: string }[];
+};
+export type MlTraining = {
+  due_in_s: number | null; // starts in this many seconds (null: nothing planned)
+  reasons: string[];
+  running: { started: string; reasons: string[] } | null;
+  last: MlTrainingRun | null;
+};
+export type MlState =
+  | { enabled: false }
+  | {
+      enabled: true;
+      backbone: { name: string; ready: boolean };
+      loaded: string[]; // elements whose model the watch loop uses
+      reader: { embedded: number; reused: number; last_ms: number | null; errors: number; error: string | null };
+      training: MlTraining;
+      elements: MlElement[];
+      limits: { target_accuracy: number; min_bucket_pictures: number; min_samples: number; min_per_class: number };
+    };
+
+/** Answer of PUT /api/history/label: training pictures cut from the moment's frame (null: ML off). */
+export type LearnedFromFix = { frame: string; added: string[]; skipped: Record<string, string> } | null;

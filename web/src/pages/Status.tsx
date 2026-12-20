@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Camera, Clock, Eye, EyeOff, LoaderCircle, Moon, User, Volume2, VolumeX, Zap } from "lucide-react";
+import { Camera, Clock, Eye, EyeOff, LoaderCircle, MessageSquareWarning, Moon, Sun, User, Volume2, VolumeX, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
+import { CorrectSheet } from "../components/Correct";
+import { SourceTag } from "../components/Ml";
 import { Ceran, KnobPanel, OvenWindow } from "../components/Stove";
 import { api, type HistoryEvent, type PlateName, type Status } from "../lib/api";
 import { clock, clockSeconds, duration } from "../lib/format";
+import { lightBucket, readingSource } from "../lib/ml";
 import { capitalize, plateOf, useStove } from "../lib/stove";
 
 /** Latest run of the stove (GET /api/run): from the first "on" until everything is off again. */
@@ -109,6 +112,12 @@ function CameraFacts({ s }: { s: Status }) {
       <Fact icon={<User />} title={t("status.person")}>
         {s.person == null ? t("common.unknown") : s.person ? t("status.personYes") : t("status.personNo")}
       </Fact>
+      {s.mode === "color" && lightBucket(s.light) && (
+        <Fact icon={<Sun />} title={t("ml.lightTitle")}>
+          {t("ml.light", { text: t(`learn.lightText.${lightBucket(s.light)}`) })}
+          <span className="tabular-nums text-faint">{Math.round(s.light ?? 0)}</span>
+        </Fact>
+      )}
       {s.fast && <Fact icon={<Zap />} title={t("status.fast")}>{t("status.fastShort")}</Fact>}
       {issues.map((i) => (
         // light seen while every knob is at 0: a detection error, shown like one
@@ -131,11 +140,22 @@ function StoveCard({ s }: { s: Status }) {
     since[plate] = hob?.level_since?.[knob];
   }
   const held = [hob, oven].find((p) => p?.held && p.last_seen);
+  const [correcting, setCorrecting] = useState(false);
+  // where the reading of this check comes from, per knob (model, painted line, none)
+  const tags = Object.fromEntries(Object.keys(s.knobs ?? {}).map((name) => {
+    const src = readingSource(s.knobs?.[name], s.mode);
+    return [name, <SourceTag key={name} source={src.source} why={src.why} />];
+  }));
   return (
     <section className="space-y-3 rounded-xl border border-line bg-panel p-3">
       <Ceran levels={levels} since={since} />
-      <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode}
+      <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} tags={tags}
         lamps={Object.entries(stove?.lamps ?? {}).map(([name, l]) => ({ name, ...l, on: s.lamps?.[name]?.on }))} />
+      <button onClick={() => setCorrecting(true)}
+        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm text-muted hover:text-ink">
+        <MessageSquareWarning className="size-4" />{t("ml.correct.open")}
+      </button>
+      {correcting && <CorrectSheet s={s} onClose={() => setCorrecting(false)} />}
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-3">
           {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}

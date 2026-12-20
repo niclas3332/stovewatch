@@ -134,18 +134,20 @@ function Knob({ dial, value, hot }: { dial: [number, string][]; value: string | 
   );
 }
 
-function KnobSlot({ icon, dial, value, text, hot }: {
+function KnobSlot({ icon, dial, value, text, hot, tag }: {
   icon: ReactNode;
   dial: [number, string][] | undefined;
   value: string | null | undefined;
   text: string;
   hot: boolean;
+  tag?: ReactNode; // e.g. where the reading of this check comes from
 }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
       <div className="flex h-3 items-center text-muted">{icon}</div>
       {dial ? <Knob dial={dial} value={value} hot={hot} /> : <div className="aspect-square w-full max-w-16" />}
       <div className={clsx("w-full truncate text-center text-xs font-medium", hot ? "text-heat" : "text-muted")}>{text}</div>
+      {tag}
     </div>
   );
 }
@@ -180,12 +182,13 @@ function LampRow({ lamps }: { lamps: PanelLamp[] }) {
 
 /** The panel below the hob: oven function and temperature (if the stove has them), then the hob knobs. The lamps
  * the stove has sit above their knob group; a lamp for both parts sits above the hob knobs. */
-export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
+export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps, tags }: {
   stove: Stove | undefined;
   levels: Record<string, string | null | undefined>;
   ovenTemp: string | null | undefined;
   ovenMode: string | null | undefined;
   lamps?: PanelLamp[];
+  tags?: Record<string, ReactNode>; // knob name -> small note under the knob (oven: oven_function, oven_temp)
 }) {
   const { t } = useTranslation();
   const dials = stove?.dials;
@@ -202,12 +205,12 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
           <LampRow lamps={ovenLamps} />
           {ovenKnobs.includes("mode") && (
             <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
-              text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
+              text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} tag={tags?.oven_function} />
           )}
           {ovenKnobs.includes("temp") && (
             <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
               text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
-              hot={!!ovenTemp && ovenTemp !== "0"} />
+              hot={!!ovenTemp && ovenTemp !== "0"} tag={tags?.oven_temp} />
           )}
         </div>
       )}
@@ -217,7 +220,7 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
           const level = levels[knob];
           return (
             <KnobSlot key={knob} icon={<PlateSymbol plate={plate} grid={grid} />} dial={dials?.hob} value={level}
-              text={level ?? "?"} hot={Number(level) > 0} />
+              text={level ?? "?"} hot={Number(level) > 0} tag={tags?.[knob]} />
           );
         })}
       </div>

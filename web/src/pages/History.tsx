@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Ban, ChevronLeft, ChevronRight, Gauge, ImageOff, Undo2, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Gauge, ImageOff, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HobMap } from "../components/HobMap";
+import { useElementName } from "../components/Ml";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import {
   api,
@@ -11,6 +12,7 @@ import {
   type History as HistoryData,
   type HistoryEvent,
   type HistoryMoment,
+  type LearnedFromFix,
   type MomentLabel,
   type MomentPicture,
   type PlateEntry,
@@ -189,10 +191,12 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
   const qc = useQueryClient();
   const [label, setLabel] = useState<MomentLabel>({ fix: m.label?.fix ?? {}, plates: m.label?.plates ?? {} });
   const [plate, setPlate] = useState<PlateName | null>(null);
+  const [learned, setLearned] = useState<LearnedFromFix>(null); // training pictures from the last save
   const save = useMutation({
     mutationFn: (next: MomentLabel) =>
-      api("/api/history/label", { method: "PUT", body: JSON.stringify({ start: m.start, ...next }) }),
-    onSuccess: () => {
+      api<{ learned?: LearnedFromFix }>("/api/history/label", { method: "PUT", body: JSON.stringify({ start: m.start, ...next }) }),
+    onSuccess: (data) => {
+      setLearned(data.learned ?? null);
       void qc.invalidateQueries({ queryKey: ["history", day] });
       void qc.invalidateQueries({ queryKey: ["cooking"] });
     },
@@ -347,6 +351,7 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
 
           <p className="text-xs leading-relaxed text-faint">{t("history.moment.hint")}</p>
           {save.isError && <ErrorText error={save.error} />}
+          <LearnedNote learned={learned} stove={stove} />
           {corrected && (
             <button onClick={() => store({ fix: {}, plates: {} })} disabled={save.isPending}
               className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:text-ink">
@@ -355,6 +360,27 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** After a correction: how many training pictures were cut from this moment's frame, and why knobs were left out. */
+function LearnedNote({ learned, stove }: { learned: LearnedFromFix; stove: Stove | undefined }) {
+  const { t } = useTranslation();
+  const name = useElementName(stove);
+  if (!learned) return null;
+  const skipped = Object.entries(learned.skipped);
+  if (!learned.added.length && !skipped.length) return null;
+  return (
+    <div role="status" className="space-y-1 rounded-lg bg-raised px-3 py-2 text-xs">
+      {learned.added.length > 0 && (
+        <p className="flex items-center gap-1.5 text-good"><Check className="size-3.5" />{t("ml.fix.added", { count: learned.added.length })}</p>
+      )}
+      {skipped.map(([knob, why]) => (
+        <p key={knob} className="text-muted">
+          {t("ml.fix.skipped", { knob: name(`knob:${knob}`), why: t(`ml.fix.skippedWhy.${why}`, { defaultValue: why }) })}
+        </p>
+      ))}
     </div>
   );
 }

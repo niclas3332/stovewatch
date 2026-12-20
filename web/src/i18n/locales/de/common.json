@@ -509,5 +509,120 @@
     "positionsCount_one": "{{count}} Stellung",
     "positionsCount_other": "{{count}} Stellungen",
     "sameKnob": "gleicher Knopf, noch nichts eingelernt"
+  },
+  "ml": {
+    "tabLearn": "Stellungen einlernen",
+    "tabModels": "Modelle",
+    "intro": "Aus deinen Einlernbildern und Korrekturen lernt für jeden Knopf und jede Leuchte ein kleines Modell. Es zählt nur in dem Licht, in dem es geprüft wurde. Sonst entscheidet die gemalte Linie, im Dunkeln nur die Leuchten.",
+    "off": "ML ist ausgeschaltet. Alles läuft mit der klassischen Erkennung.",
+    "backboneMissing": "Das Bildmodell ({{name}}) ist noch nicht heruntergeladen. Bis dahin läuft alles ohne ML.",
+    "train": "Jetzt trainieren",
+    "trainHint": "Trainiert alle Teile mit neuen Bildern. Das läuft im Hintergrund und kann auf dem Server einige Minuten dauern.",
+    "trainingState": {
+      "running": "Training läuft seit {{time}}",
+      "due": "Training startet in {{s}} s",
+      "idle": "Kein Training geplant",
+      "last": "Letztes Training {{time}}, {{duration}}",
+      "failed": "Letztes Training {{time}} fehlgeschlagen",
+      "never": "Noch kein Training seit dem Start"
+    },
+    "reason": {
+      "manual": "von Hand",
+      "correction": "Korrektur",
+      "start": "Start",
+      "learning": "Einlernen"
+    },
+    "use": {
+      "used": "wird genutzt",
+      "untested": "in keinem Licht sicher genug",
+      "missing": "nicht genutzt",
+      "waiting": "wartet auf Training",
+      "off": "aus"
+    },
+    "missing": {
+      "fewPictures": "zu wenige Bilder ({{n}} von {{min}})",
+      "fewPerLabel": "zu wenige Bilder von „{{labels}}“ (je mindestens {{min}})",
+      "onlyOneLabel": "nur Bilder von einem Wert",
+      "other": "{{text}}"
+    },
+    "pictures": "Bilder",
+    "noPictures": "noch keine Bilder",
+    "sourceKind": {
+      "learn": "Einlernen",
+      "correction": "Korrektur",
+      "import": "Import",
+      "lamp_test": "Lampentest"
+    },
+    "accuracy": "Treffer im Test: {{pct}} % von {{n}} Bildern",
+    "pm1": "auf ±1 Stellung genau: {{pct}} %",
+    "optimistic": "Nur ein Einlernlauf pro Knopf: Die Testbilder sehen fast gleich aus wie die Trainingsbilder. Die echten Trefferquoten sind eher niedriger.",
+    "lights": "Pro Licht",
+    "reliable": "zählt",
+    "notReliable": "zählt nicht",
+    "notLearned": "nicht eingelernt",
+    "bucketHint": "Ein Licht zählt erst ab {{n}} Testbildern und {{pct}} % Treffern. Bilder in anderem Licht bekommst du über Korrekturen auf der Statusseite.",
+    "lastNotUsed": "Letztes Training nicht übernommen: {{reason}}",
+    "model": "Modell von {{time}}, {{samples}} Bilder",
+    "noModel": "noch kein Modell",
+    "lampHint": "Bilder für Leuchten und Ofenlicht sammelst du auf der Statusseite: „Stimmt was nicht?“ → Leuchte an oder aus.",
+    "window": "Backofenlicht",
+    "covered": "{{knob}} verdeckt",
+    "readerTime": "Letzte Auswertung: {{ms}} ms",
+    "source": {
+      "ml": "ML",
+      "line": "Linie",
+      "unknown": "?"
+    },
+    "sourceTitle": {
+      "ml": "vom Modell gelesen",
+      "line": "von der gemalten Linie gelesen",
+      "unknown": "nicht gelesen"
+    },
+    "why": {
+      "missing": "keine Daten",
+      "not_color": "kein Farbbild",
+      "person": "jemand davor",
+      "covered": "verdeckt",
+      "row_covered": "Hand in der Reihe",
+      "too_dark": "zu dunkel",
+      "no_line": "Linie nicht gefunden"
+    },
+    "light": "Licht: {{text}}",
+    "lightTitle": "Helligkeit des Bedienfelds",
+    "correct": {
+      "open": "Stimmt was nicht?",
+      "title": "Was stimmt nicht?",
+      "intro": "Tippe beim falschen Teil auf den echten Wert. Das aktuelle Kamerabild wird als Trainingsbild gespeichert, danach lernt das Modell neu.",
+      "reads": "liest {{value}}",
+      "nothing": "liest nichts",
+      "wrong": "Stimmt nicht",
+      "pick": "Echter Wert",
+      "saved": "Gespeichert, wird neu trainiert.",
+      "savedIn": "Gespeichert, Training startet in {{s}} s.",
+      "savedRunning": "Gespeichert, wird nach dem laufenden Training neu trainiert.",
+      "blocked": "Gerade nicht möglich: {{why}}",
+      "close": "Schließen",
+      "knobs": "Knöpfe",
+      "lamps": "Leuchten",
+      "off": "ML ist aus, Korrekturen werden nicht gespeichert.",
+      "notColor": "Nur mit Farbbild möglich (nicht bei IR oder Dunkelheit).",
+      "guess": "Modell: {{value}} ({{pct}} %, zählt nicht)"
+    },
+    "fix": {
+      "added_one": "{{count}} Korrekturbild gespeichert, wird neu trainiert",
+      "added_other": "{{count}} Korrekturbilder gespeichert, wird neu trainiert",
+      "skipped": "{{knob}}: kein Bild ({{why}})",
+      "skippedWhy": {
+        "not_clear": "Knopf war verdeckt",
+        "older_setup": "Bild von vor der letzten Einrichtung",
+        "no_colour_picture": "kein Farbbild",
+        "no_log": "keine Daten zu diesem Bild",
+        "unknown": "unbekannter Wert"
+      }
+    },
+    "guard": {
+      "worse": "im Test schlechter ({{now}} % statt {{before}} %), das alte Modell bleibt",
+      "other": "{{text}}"
+    }
   }
 }
