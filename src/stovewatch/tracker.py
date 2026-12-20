@@ -38,10 +38,11 @@ def _empty_part() -> dict:
 
 
 class Tracker:
-    def __init__(self, state_dir: Path | None):
+    def __init__(self, state_dir: Path | None, hob_knobs: list[str] | tuple[str, ...] = HOB_KNOBS):
         self.state_dir = state_dir
+        self.hob_knobs = tuple(hob_knobs)  # the plate knobs of this stove
         self.state = {
-            "hob": _empty_part() | {"levels": dict.fromkeys(HOB_KNOBS), "level_since": {}},
+            "hob": _empty_part() | {"levels": dict.fromkeys(self.hob_knobs), "level_since": {}},
             "oven": _empty_part() | {"temp": None, "mode": None, "temp_since": None, "mode_since": None},
         }
         self.pending: dict[str, tuple[object, str, list]] = {}  # key -> (value, time, why) seen once, waits
@@ -73,7 +74,7 @@ class Tracker:
         self._onoff("oven", status.oven_on if status else None, now, events, why.get("oven", []))
 
         knobs = status.knobs if status else {}
-        for name in HOB_KNOBS:
+        for name in self.hob_knobs:
             level = knobs.get(name, {}).get("level")
             old = hob["levels"].get(name)
             change = self._change(f"level:{name}", old, level, now)

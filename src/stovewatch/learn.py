@@ -31,6 +31,7 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.layout import Calibration, Knob, knob_positions, knob_type
+from stovewatch.store import Store
 
 HOLD_READS = 3  # clear readings in a row that agree (fast mode: one every 1-2 s)
 HOLD_SPREAD_DEG = 5.0  # ... within this many degrees
@@ -204,6 +205,49 @@ def learned_image(captures: Path | None, run: str, step: str, file: str) -> Path
     return path if root in path.parents and path.is_file() else None
 
 
+def import_learn_runs(store: Store, captures: Path) -> int:
+    """Crops of every learning run on disk as training samples (once; known pictures are skipped). The label of a
+    learning crop is sure: the user turned the knob to exactly that position. A step taken again after "back" has
+    more than one set of crops in its folder: only the newest set counts. Returns the number of new samples."""
+    root = captures / "learn"
+    added = 0
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if not d.is_dir() or not RUN_RE.match(d.name):
+            continue
+        saved = {}
+        if (d / "run.json").is_file():
+            try:
+                saved = json.loads((d / "run.json").read_text())
+            except ValueError:
+                saved = {}
+        knob = saved.get("knob") or d.name.split("_", 1)[1]
+        for step in sorted(d.iterdir()):
+            m = STEP_RE.match(step.name)
+            if not (step.is_dir() and m):
+                continue
+            index, label = int(m.group(1)), m.group(2)
+            crops = sorted(f for f in step.iterdir() if CROP_RE.match(f.name))
+            newest = crops[-1].name.split("_")[0] if crops else None
+            lights = saved.get("light") or []
+            angles = saved.get("angles") or []
+            for f in crops:
+                if f.name.split("_")[0] != newest:
+                    continue
+                added += (
+                    store.add_sample(
+                        f"knob:{knob}",
+                        label,
+                        "learn",
+                        str(f.relative_to(captures)),
+                        light=lights[index] if index < len(lights) else None,
+                        run=d.name,
+                        angle=angles[index] if index < len(angles) else None,
+                    )
+                    is not None
+                )
+    return added
+
+
 def write_tables(state_dir: Path, tables: dict[str, dict]) -> None:
     state_dir.mkdir(parents=True, exist_ok=True)
     tmp = state_dir / (TABLES_FILE + ".tmp")
@@ -303,6 +347,7 @@ class Learning:
     reads: list = field(default_factory=list)  # [(angle, crop)] of the step being held
     defaults: dict = field(default_factory=dict)  # knob -> table name from layout.toml
     wake: Callable[[], None] | None = None  # makes the watch loop check at once
+    store: Store | None = None  # every saved crop becomes a training sample
 
     def __post_init__(self) -> None:
         self.defaults = {k.name: k.scale for k in self.calib.layout.knobs}
@@ -395,6 +440,9 @@ class Learning:
                 return
             r = self.run
             r["index"] = max(0, r["index"] - (0 if r["done"] else 1))
+            if self.store and r["angles"][r["index"]] is not None:
+                # the user takes this step back: its pictures are no training data
+                self.store.exclude_run_step(r["id"], f"knob:{r['knob']}", r["positions"][r["index"]])
             r["angles"][r["index"]] = None
             r["skipped"][r["index"]] = False
             r["light"][r["index"]] = None
@@ -512,9 +560,20 @@ class Learning:
             return
         d = self.captures / "learn" / self.run["id"] / f"{step:02d}_{label}"
         d.mkdir(parents=True, exist_ok=True)
-        for i, (_, crop) in enumerate(self.reads):
+        for i, (angle, crop) in enumerate(self.reads):
             if crop.size:
-                cv2.imwrite(str(d / f"{datetime.now().strftime('%H%M%S')}_{i}.png"), crop)
+                path = d / f"{datetime.now().strftime('%H%M%S')}_{i}.png"
+                cv2.imwrite(str(path), crop)
+                if self.store:
+                    self.store.add_sample(
+                        f"knob:{self.run['knob']}",
+                        label,
+                        "learn",
+                        str(path.relative_to(self.captures)),
+                        light=self.run["light"][step],
+                        run=self.run["id"],
+                        angle=angle,
+                    )
         self._write_run(applied=False)
 
     def _write_run(self, applied: bool) -> None:

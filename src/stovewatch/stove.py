@@ -1,0 +1,384 @@
+"""Description of one stove as seen by one camera (the "setup"), made in the web UI by marking the parts on a still.
+
+A setup is plain JSON. Positions are fractions of the picture (x of the width, y of the height, radius of the
+width), so it does not depend on the stream resolution:
+
+    {
+      "version": 1,
+      "panel": [x0, y0, x1, y1],                 # control panel incl. knobs and lamps (alignment, "stove in view")
+      "knobs": [{"name": "hob_1", "type": "plate", "positions": ["0", ..., "9"], "plate": "front_left",
+                 "center": [x, y], "r": r}, ...],
+      "lamps": [{"name": "hob", "pos": [x, y], "parts": ["hob"], "shows": "on"}, ...],
+      "oven_window": {"rect": [x0, y0, x1, y1], "shows": "on"} | null,
+    }
+
+Knob types: "plate" (a hob plate, positions "0".."n"), "temperature" and "mode" (oven). Lamp "shows":
+"on" (lit exactly while the part is on), "heating" (lit only while heating), "always" (power lamp, lit whenever the
+stove has power: no signal, kept only so the marking is not lost). The oven window may be missing.
+
+Knob names stay the same across setups: a knob marked where a knob of the previous setup was takes over its name,
+so its learned table, learning runs, training pictures and history carry on (`carry_names`).
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from stovewatch.layout import (
+    KNOB_TYPES,
+    PARTS,
+    Calibration,
+    Knob,
+    Lamp,
+    Layout,
+    Rect,
+    knob_positions,
+    knob_type,
+)
+
+VERSION = 1
+LAMP_SHOWS = ("on", "heating", "always")
+WINDOW_SHOWS = ("on", "heating")
+PLATE_PLACES = (
+    "front_left",
+    "back_left",
+    "back_right",
+    "front_right",
+    "middle",
+    "front",
+    "back",
+    "left",
+    "right",
+)
+# Old installations (before setups) had these plates, told by the user 2026-12-20.
+OLD_PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "hob_4": "front_right"}
+OVEN_NAMES = {"temperature": "oven_temp", "mode": "oven_function"}
+SCALE = 10000  # relative positions are stored with 4 decimals
+
+
+def _num(v, where: str) -> float:
+    if not isinstance(v, int | float) or isinstance(v, bool) or not 0 <= v <= 1:
+        raise ValueError(f"{where}: must be a number between 0 and 1")
+    return float(v)
+
+
+def _rect(v, where: str) -> list[float]:
+    if not isinstance(v, list | tuple) or len(v) != 4:
+        raise ValueError(f"{where}: must be [x0, y0, x1, y1]")
+    r = [_num(x, where) for x in v]
+    if r[2] <= r[0] or r[3] <= r[1]:
+        raise ValueError(f"{where}: x1/y1 must be right of/below x0/y0")
+    return r
+
+
+def _point(v, where: str) -> list[float]:
+    if not isinstance(v, list | tuple) or len(v) != 2:
+        raise ValueError(f"{where}: must be [x, y]")
+    return [_num(x, where) for x in v]
+
+
+def check_setup(data: dict) -> dict:
+    """The setup cleaned up; ValueError with a readable message if something is missing or wrong."""
+    if not isinstance(data, dict):
+        raise ValueError("setup must be an object")
+    out: dict = {"version": VERSION, "panel": _rect(data.get("panel"), "panel")}
+    knobs = data.get("knobs") or []
+    if not isinstance(knobs, list) or not knobs:
+        raise ValueError("mark at least one knob")
+    names: set[str] = set()
+    out["knobs"] = []
+    for i, k in enumerate(knobs):
+        where = f"knob {i + 1}"
+        if not isinstance(k, dict):
+            raise ValueError(f"{where}: must be an object")
+        kind = k.get("type")
+        if kind not in KNOB_TYPES:
+            raise ValueError(f"{where}: type must be one of {', '.join(KNOB_TYPES)}")
+        positions = k.get("positions")
+        if (
+            not isinstance(positions, list)
+            or len(positions) < 2
+            or len({str(p) for p in positions}) != len(positions)
+        ):
+            raise ValueError(f"{where}: needs at least two different positions, off first")
+        r = _num(k.get("r"), f"{where} radius")
+        if r <= 0:
+            raise ValueError(f"{where}: radius must be above 0")
+        name = k.get("name")
+        if name is not None and (not isinstance(name, str) or not name.replace("_", "").isalnum()):
+            raise ValueError(f"{where}: name may only contain letters, digits and _")
+        if name in names:
+            raise ValueError(f"{where}: name {name} used twice")
+        if name:
+            names.add(name)
+        plate = k.get("plate")
+        if kind == "plate" and plate is not None and plate not in PLATE_PLACES:
+            raise ValueError(f"{where}: plate must be one of {', '.join(PLATE_PLACES)}")
+        out["knobs"].append(
+            {
+                "name": name,
+                "type": kind,
+                "positions": [str(p) for p in positions],
+                "plate": plate if kind == "plate" else None,
+                "center": _point(k.get("center"), f"{where} centre"),
+                "r": r,
+            }
+        )
+    for kind in ("temperature", "mode"):
+        if sum(k["type"] == kind for k in out["knobs"]) > 1:
+            raise ValueError(f"only one {kind} knob is supported")
+    out["lamps"] = []
+    lamp_names: set[str] = set()
+    for i, lamp in enumerate(data.get("lamps") or []):
+        where = f"lamp {i + 1}"
+        parts = lamp.get("parts") if isinstance(lamp, dict) else None
+        if not isinstance(parts, list) or not parts or set(parts) - set(PARTS):
+            raise ValueError(f"{where}: parts must be a list of {', '.join(PARTS)}")
+        if lamp.get("shows") not in LAMP_SHOWS:
+            raise ValueError(f"{where}: shows must be one of {', '.join(LAMP_SHOWS)}")
+        name = lamp.get("name") or f"lamp_{i + 1}"
+        if not isinstance(name, str) or not name.replace("_", "").isalnum() or name in lamp_names:
+            raise ValueError(f"{where}: name must be unique and only letters, digits and _")
+        lamp_names.add(name)
+        out["lamps"].append(
+            {
+                "name": name,
+                "pos": _point(lamp.get("pos"), where),
+                "parts": list(parts),
+                "shows": lamp["shows"],
+            }
+        )
+    window = data.get("oven_window")
+    if window:
+        if window.get("shows", "on") not in WINDOW_SHOWS:
+            raise ValueError(f"oven window: shows must be one of {', '.join(WINDOW_SHOWS)}")
+        out["oven_window"] = {
+            "rect": _rect(window.get("rect"), "oven window"),
+            "shows": window.get("shows", "on"),
+        }
+    else:
+        out["oven_window"] = None
+    give_names(out)
+    return out
+
+
+def give_names(setup: dict) -> None:
+    """Knobs without a name: plates hob_1, hob_2, ... (the next free number), oven knobs oven_temp/oven_function."""
+    used = {k["name"] for k in setup["knobs"] if k["name"]}
+    n = 0
+    for k in setup["knobs"]:
+        if k["name"]:
+            continue
+        if k["type"] in OVEN_NAMES and OVEN_NAMES[k["type"]] not in used:
+            k["name"] = OVEN_NAMES[k["type"]]
+        else:
+            while True:
+                n += 1
+                candidate = f"hob_{n}" if k["type"] == "plate" else f"{OVEN_NAMES[k['type']]}_{n}"
+                if candidate not in used:
+                    break
+            k["name"] = candidate
+        used.add(k["name"])
+
+
+def _abs_rect(r: list[float], w: int, h: int) -> Rect:
+    return (round(r[0] * w), round(r[1] * h), round(r[2] * w), round(r[3] * h))
+
+
+def _rel(v: float, size: int) -> float:
+    return round(v / size * SCALE) / SCALE
+
+
+def to_layout(setup: dict, size: tuple[int, int], scales: dict | None = None) -> Layout:
+    """Layout in pixels of a picture of `size` (width, height). Lamps that are always lit are no signal and left out.
+
+    scales: position tables per knob name ([(angle, label), ...]) to keep, e.g. the ones of the previous layout;
+    knobs without one get an even spread over 270 degrees (replaced by learning the knob).
+    """
+    w, h = size
+    scales = scales or {}
+    knobs = []
+    out_scales = {}
+    for k in setup["knobs"]:
+        name = k["name"]
+        table = scales.get(name)
+        if not table or [label for _, label in table] != k["positions"]:
+            n = len(k["positions"])
+            table = [(round(270 * i / (n - 1), 1), p) for i, p in enumerate(k["positions"])]
+        out_scales[name] = list(table)
+        knobs.append(
+            Knob(
+                name=name,
+                kind="hob" if k["type"] == "plate" else "oven",
+                cx=round(k["center"][0] * w, 1),
+                cy=round(k["center"][1] * h, 1),
+                r=round(k["r"] * w, 1),
+                scale=name,
+                refine=False,  # the user marked centre and radius on this very picture
+                type=k["type"],
+                positions=list(k["positions"]),
+                plate=k.get("plate"),
+            )
+        )
+    lamps = {
+        lamp["name"]: Lamp(
+            pos=(round(lamp["pos"][0] * w), round(lamp["pos"][1] * h)),
+            parts=lamp["parts"],
+            shows=lamp["shows"],
+        )
+        for lamp in setup["lamps"]
+        if lamp["shows"] != "always"
+    }
+    window = setup.get("oven_window")
+    return Layout(
+        panel=_abs_rect(setup["panel"], w, h),
+        lamps=lamps,
+        oven_window=_abs_rect(window["rect"], w, h) if window else None,
+        window_shows=window["shows"] if window else "on",
+        knobs=knobs,
+        scales=out_scales,
+    )
+
+
+def from_calibration(calib: Calibration) -> dict:
+    """Setup of an installation made before setups existed (layout.toml + calibration), same names."""
+    lay = calib.layout
+    w, h = calib.frame_size
+    knobs = []
+    for k in lay.knobs:
+        kind = knob_type(k)
+        knobs.append(
+            {
+                "name": k.name,
+                "type": kind,
+                "positions": knob_positions(k, lay),
+                "plate": (k.plate or OLD_PLATES.get(k.name)) if kind == "plate" else None,
+                "center": [_rel(k.cx, w), _rel(k.cy, h)],
+                "r": _rel(k.r, w),
+            }
+        )
+    x0, y0, x1, y1 = lay.panel
+    win = lay.oven_window
+    return check_setup(
+        {
+            "panel": [_rel(x0, w), _rel(y0, h), _rel(x1, w), _rel(y1, h)],
+            "knobs": knobs,
+            "lamps": [
+                {
+                    "name": n,
+                    "pos": [_rel(lamp.pos[0], w), _rel(lamp.pos[1], h)],
+                    "parts": lamp.parts,
+                    "shows": lamp.shows,
+                }
+                for n, lamp in lay.lamps.items()
+            ],
+            "oven_window": {
+                "rect": [_rel(win[0], w), _rel(win[1], h), _rel(win[2], w), _rel(win[3], h)],
+                "shows": lay.window_shows,
+            }
+            if win
+            else None,
+        }
+    )
+
+
+def carry_names(setup: dict, old: dict | None) -> dict[str, str]:
+    """Give every newly marked knob the name of the knob of the previous setup at the same spot (same type and
+    positions; centres closer than the larger radius). Returns {new name: old name} for the carried ones.
+    Lamps at the same spot keep their name too. Run before check_setup names the rest."""
+    if not old:
+        return {}
+    carried: dict[str, str] = {}
+    taken: set[str] = set()
+    matched: list[dict] = []
+    for k in setup["knobs"]:
+        best, dist = None, math.inf
+        for o in old["knobs"]:
+            if (
+                o["name"] in taken
+                or o["type"] != k.get("type")
+                or o["positions"] != [str(p) for p in k["positions"]]
+            ):
+                continue
+            d = math.hypot(o["center"][0] - k["center"][0], o["center"][1] - k["center"][1])
+            if d <= max(o["r"], k["r"]) and d < dist:
+                best, dist = o, d
+        if best:
+            carried[best["name"]] = best["name"]
+            taken.add(best["name"])
+            matched.append(k)
+            k["name"] = best["name"]
+            if k.get("type") == "plate" and not k.get("plate"):
+                k["plate"] = best.get("plate")
+    lamp_taken: set[str] = set()
+    for lamp in setup.get("lamps") or []:
+        for o in old.get("lamps") or []:
+            near = math.hypot(o["pos"][0] - lamp["pos"][0], o["pos"][1] - lamp["pos"][1]) <= 0.01
+            if near and o["name"] not in lamp_taken:
+                lamp["name"] = o["name"]
+                lamp_taken.add(o["name"])
+                break
+    # a new knob must not take a name that a carried knob now uses
+    for k in setup["knobs"]:
+        if k.get("name") in taken and not any(k is m for m in matched):
+            k["name"] = None
+    return carried
+
+
+def pick_background(gray: np.ndarray, avoid: Rect, n: int = 4) -> dict[str, Rect]:
+    """Areas away from the stove with much structure (cupboard edges, tiles), to tell a moved camera from a person
+    in front. Spread over the picture: at most one per cell of a 3x3 grid."""
+    h, w = gray.shape[:2]
+    size = max(64, round(min(w, h) * 0.12))
+    small = cv2.resize(gray, (w // 4, h // 4), interpolation=cv2.INTER_AREA).astype(np.float32)
+    edges = cv2.magnitude(cv2.Sobel(small, cv2.CV_32F, 1, 0), cv2.Sobel(small, cv2.CV_32F, 0, 1))
+    ax0, ay0, ax1, ay1 = avoid
+    pad = size // 2
+    candidates = []
+    step = size // 2
+    for y in range(0, h - size, step):
+        for x in range(0, w - size, step):
+            if x < ax1 + pad and x + size > ax0 - pad and y < ay1 + pad and y + size > ay0 - pad:
+                continue
+            e = edges[y // 4 : (y + size) // 4, x // 4 : (x + size) // 4]
+            candidates.append((float(e.mean()), x, y))
+    candidates.sort(reverse=True)
+    out: dict[str, Rect] = {}
+    cells: set[tuple[int, int]] = set()
+    for score, x, y in candidates:
+        cell = (3 * (x + size // 2) // w, 3 * (y + size // 2) // h)
+        if cell in cells or score <= 0:
+            continue
+        cells.add(cell)
+        out[f"area_{len(out) + 1}"] = (x, y, x + size, y + size)
+        if len(out) == n:
+            break
+    return out
+
+
+def stove_area(layout: Layout) -> Rect:
+    """Everything that belongs to the stove (panel, lamps, knobs, oven window), to keep background areas away."""
+    xs = [layout.panel[0], layout.panel[2]]
+    ys = [layout.panel[1], layout.panel[3]]
+    if layout.oven_window:
+        xs += [layout.oven_window[0], layout.oven_window[2]]
+        ys += [layout.oven_window[1], layout.oven_window[3]]
+    for k in layout.knobs:
+        xs += [k.cx - k.r, k.cx + k.r]
+        ys += [k.cy - k.r, k.cy + k.r]
+    w = max(xs) - min(xs)
+    # the hob (pots, steam, the cook) is above the panel
+    return (
+        round(min(xs) - 0.2 * w),
+        round(min(ys) - 1.5 * w),
+        round(max(xs) + 0.2 * w),
+        round(max(ys) + 0.3 * w),
+    )
+
+
+def reference_path(calib_dir: Path) -> Path:
+    return calib_dir / "reference.jpg"

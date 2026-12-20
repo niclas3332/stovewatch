@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from stovewatch import vision
+from stovewatch import stove, vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import (
@@ -27,10 +27,11 @@ from stovewatch.camera import (
     load_onvif_config,
     load_settings,
 )
-from stovewatch.layout import Calibration, load_layout
-from stovewatch.learn import Learning
+from stovewatch.layout import Calibration, load_layout, plates
+from stovewatch.learn import Learning, import_learn_runs
 from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
+from stovewatch.store import Store
 from stovewatch.tracker import Tracker
 from stovewatch.web import LiveState, create_app
 from stovewatch.web import start as start_web
@@ -259,14 +260,22 @@ def cmd_watch(args: argparse.Namespace) -> None:
     onvif = load_onvif_config(args.env)  # optional: IR mode of the camera (read, and kept with IR_MODE)
     ir = IrKeeper(Onvif(onvif)) if onvif else None
     detector = _detector(args)
-    tracker = Tracker(args.state)
+    store = Store(args.state)
+    if store.active_setup() is None:
+        # installation from before setups (layout.toml): its description becomes the first setup, same names
+        store.add_setup(stove.from_calibration(calib), None)
+    if args.save and args.captures.exists():
+        added = import_learn_runs(store, args.captures)
+        if added:
+            print(f"{added} learning pictures added as training samples", file=sys.stderr, flush=True)
+    tracker = Tracker(args.state, list(plates(calib.layout)))
     mq = None if args.no_mqtt else mqtt_config(settings)
     publisher = Publisher(mq) if mq else None
     if publisher:
         publisher.start()
     live = LiveState()
     # learned knob tables (data/state/knob_tables.json) replace the ones from layout.toml from here on
-    learning = Learning(calib, args.state, args.captures if args.save else None)
+    learning = Learning(calib, args.state, args.captures if args.save else None, store=store)
     if publisher:
         learning.wake = publisher.motion.set  # starting a learning phase: check at once, in fast mode
     if args.web_port:

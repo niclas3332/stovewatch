@@ -17,6 +17,15 @@ PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "h
 SWITCH_KNOB = {"oven": "oven_function"}
 
 
+def plates(lay: Layout) -> dict[str, str]:
+    """Plate knob name -> cooking zone it switches (older layouts: the zones told by the user, PLATES)."""
+    return {
+        k.name: k.plate or PLATES.get(k.name, k.name)
+        for k in lay.knobs
+        if knob_type(k) == "plate" and (k.plate or k.name in PLATES or k.type == "plate")
+    }
+
+
 def switches(name: str, kind: str) -> bool:
     """Does turning this knob switch its part on? (older layouts without knob types)"""
     return SWITCH_KNOB.get(kind, name) == name
@@ -52,6 +61,9 @@ class Knob:
     refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
     type: str | None = None  # see KNOB_TYPES; None (older files): from kind and name
     positions: list[str] | None = None  # every position from off to the last one; None: from the table
+    plate: str | None = (
+        None  # plate knobs: which cooking zone it switches (front_left, ...); None: older files
+    )
 
 
 def knob_type(k: Knob) -> str:
