@@ -138,3 +138,19 @@ def test_diagnostics(setup):
     d = client.get("/api/diagnostics").json()
     assert d["check"]["mode"] == "color" and "captures_bytes" in d["storage"]
     assert client.get("/api/diagnostics/overlay").headers["content-type"] == "image/jpeg"
+
+
+def test_static_files_without_login(tmp_path):
+    web = tmp_path / "dist"
+    web.mkdir()
+    (web / "index.html").write_text("<html>app</html>")
+    (web / "favicon.svg").write_text("<svg/>")
+    layout = Layout(panel=(10, 10, 50, 30), lamps={}, oven_window=(10, 40, 50, 60), knobs=[])
+    app = create_app(
+        LiveState(), Calibration(layout=layout), USER, PASSWORD, tmp_path / "s", tmp_path / "c", web
+    )
+    client = TestClient(app)
+    r = client.get("/favicon.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert client.get("/history").text == "<html>app</html>"  # SPA route
+    assert client.get("/../../etc/passwd").text == "<html>app</html>"

@@ -20,6 +20,8 @@ data/
 *.jpg
 *.jpeg
 *.png
+# app icons are part of the UI (camera images stay ignored)
+!web/public/*.png
 
 # person detection model (download, see README)
 models/
