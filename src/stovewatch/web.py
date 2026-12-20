@@ -19,7 +19,7 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import cv2
@@ -112,6 +112,27 @@ def read_events(state_dir: Path) -> list[dict]:
         except ValueError:
             continue
     return events
+
+
+def event_key(e: dict) -> str:
+    """Stable id of an event (time, kind and knob) for marking it as wrong."""
+    return f"{e['time']}|{e['event']}|{e.get('knob') or ''}"
+
+
+def read_wrong(state_dir: Path) -> set[str]:
+    """Events the user marked as wrong (state/wrong_events.json, list of event keys)."""
+    path = state_dir / "wrong_events.json"
+    return set(json.loads(path.read_text())) if path.exists() else set()
+
+
+def set_wrong(state_dir: Path, keys: list[str], wrong: bool) -> set[str]:
+    marked = read_wrong(state_dir)
+    marked = marked | set(keys) if wrong else marked - set(keys)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    tmp = state_dir / "wrong_events.json.tmp"
+    tmp.write_text(json.dumps(sorted(marked), indent=1))
+    tmp.replace(state_dir / "wrong_events.json")
+    return marked
 
 
 def sessions(events: list[dict], now: str | None = None) -> list[dict]:
@@ -485,14 +506,19 @@ def cooking_days(captures: Path) -> list[dict]:
 
 
 def cooking_day(captures: Path, day: str) -> list[dict]:
+    """Photos of a day with their labels; values labelled for the whole run fill in (from_run: True)."""
     d = captures / "cooking" / day
     labels = _labels(d)
+    run_labels = read_run_labels(captures)
     rows = [r for r in _read_jsonl(d / "log.jsonl") if (d / r.get("file", "")).exists()]
     for r in rows:
         entry = labels.get(r["file"], {})
         r["label"] = entry.get("label")
         r["plates"] = entry.get("plates", {})
         r["fix"] = entry.get("fix", {})  # corrected settings (detected values stay in the row)
+        run = run_label_at(run_labels, _photo_time(r))
+        if run:
+            apply_run_label(r, run)
     return rows
 
 
@@ -557,6 +583,31 @@ def photo_sessions(photos: list[dict], all_runs: list[dict]) -> list[dict]:
     return sorted(groups, key=lambda g: _t(g["start"]), reverse=True)
 
 
+def day_runs(sess: list[dict], run_labels: list[dict], photos: list[dict]) -> list[dict]:
+    """Runs for the history page: time, parts, the stored label (if one overlaps) and how many cooking photos
+    it covers."""
+    out = []
+    for r in runs(sess):
+        start, end = r["start"], r["end"]
+        label = next((e for e in run_labels if _overlaps(e, start, end)), None)
+        count = sum(
+            1
+            for p in photos
+            if (start - _photo_time(p)).total_seconds() <= 5
+            and (end is None or (_photo_time(p) - end).total_seconds() <= 30)
+        )
+        out.append(
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat() if end else None,
+                "parts": sorted({s["part"] for s in r["sessions"]}),
+                "label": label,
+                "photos": count,
+            }
+        )
+    return out
+
+
 def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
     d = captures / "cooking" / day
     labels = _labels(d)
@@ -578,6 +629,59 @@ def set_plates(captures: Path, day: str, files: list[str], plates: dict[str, dic
     for f in files:
         labels.setdefault(f, {})["plates"] = plates
     _save_labels(d, labels)
+
+
+# A whole run labelled at once from the history page ("front left stood on 5 the whole time, pot with lid").
+# captures/cooking/runs.json: [{"start", "end" (None = open), "fix": {...}, "plates": {...}}]. Applies to every
+# cooking photo in that time; an entry on the photo itself wins (per plate / per setting).
+
+
+def read_run_labels(captures: Path) -> list[dict]:
+    path = captures / "cooking" / "runs.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def _overlaps(entry: dict, start: datetime, end: datetime | None) -> bool:
+    e_start, e_end = _t(entry["start"]), _t(entry["end"]) if entry.get("end") else None
+    return (end is None or e_start <= end) and (e_end is None or e_end >= start)
+
+
+def set_run_label(captures: Path, start: str, end: str | None, fix: dict, plates: dict) -> list[dict]:
+    """Replace the labels of every stored run that overlaps start..end; empty fix and plates remove it."""
+    a, b = _t(start), _t(end) if end else None
+    entries = [e for e in read_run_labels(captures) if not _overlaps(e, a, b)]
+    if fix or plates:
+        entries.append({"start": start, "end": end, "fix": fix, "plates": plates})
+    entries.sort(key=lambda e: _t(e["start"]))
+    d = captures / "cooking"
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / "runs.json.tmp"
+    tmp.write_text(json.dumps(entries, indent=1))
+    tmp.replace(d / "runs.json")
+    return entries
+
+
+def run_label_at(entries: list[dict], t: datetime) -> dict | None:
+    for e in entries:
+        if _t(e["start"]) - timedelta(seconds=5) <= t and (
+            not e.get("end") or t <= _t(e["end"]) + timedelta(seconds=30)
+        ):
+            return e
+    return None
+
+
+def apply_run_label(row: dict, entry: dict) -> None:
+    """Run values under the photo's own entries: per plate and per setting the photo wins."""
+    row["from_run"] = True
+    row["plates"] = entry.get("plates", {}) | row["plates"]
+    run_fix, own = entry.get("fix", {}), row["fix"]
+    fix = {k: v for k, v in run_fix.items() if k != "levels"} | {
+        k: v for k, v in own.items() if k != "levels"
+    }
+    levels = run_fix.get("levels", {}) | own.get("levels", {})
+    if levels:
+        fix["levels"] = levels
+    row["fix"] = fix
 
 
 # -- diagnostics ---------------------------------------------------------------------------------------------
@@ -742,19 +846,29 @@ def create_app(
     @app.get("/api/history")
     def history(day: str | None = None):
         events = read_events(state_dir)
+        wrong = read_wrong(state_dir)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         days = sorted({e["time"][:10] for e in events}, reverse=True)
         if day:
             if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
                 raise HTTPException(400, "day must be YYYY-MM-DD")
-            all_sessions = sessions(events, now)
+            # events marked wrong do not make sessions; they are still listed (flag "wrong")
+            all_sessions = sessions([e for e in events if event_key(e) not in wrong], now)
             day_sessions = mark_doubtful(
                 [s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day],
                 captures,
                 doubt,
             )
             frames = frame_times(captures, day)
-            day_events = mark_doubtful_events([e for e in events if e["time"][:10] == day], day_sessions)
+            day_events = [
+                e | {"wrong": event_key(e) in wrong}
+                for e in mark_doubtful_events([e for e in events if e["time"][:10] == day], day_sessions)
+            ]
+            photos = (
+                cooking_day(captures, day.replace("-", ""))
+                if (captures / "cooking" / day.replace("-", "")).is_dir()
+                else []
+            )
             return {
                 "day": day,
                 "days": days,
@@ -768,14 +882,53 @@ def create_app(
                     for s in day_sessions
                 ],
                 "events": attach_photos(day_events, frames),
+                "runs": day_runs(
+                    [s for s in day_sessions if not s["doubtful"]], read_run_labels(captures), photos
+                ),
             }
         return {"days": days}
+
+    @app.put("/api/events/wrong")
+    async def events_wrong(request: Request):
+        """Mark events as wrong (or not): {"events": [{"time", "event", "knob"?}], "wrong": true/false}."""
+        body = await request.json()
+        items, wrong = body.get("events"), body.get("wrong")
+        if not isinstance(items, list) or not items or not isinstance(wrong, bool):
+            raise HTTPException(400, "events must be a non-empty list and wrong true or false")
+        known = {event_key(e) for e in read_events(state_dir)}
+        try:
+            keys = [event_key(e) for e in items]
+        except (KeyError, TypeError):
+            raise HTTPException(400, "each event needs time and event") from None
+        missing = [k for k in keys if k not in known]
+        if missing:
+            raise HTTPException(404, f"no such event: {missing[0]}")
+        set_wrong(state_dir, keys, wrong)
+        return {"events": keys, "wrong": wrong}
+
+    @app.put("/api/runs/label")
+    async def run_label(request: Request):
+        """Label a whole run: {"start", "end", "fix": {levels, oven_temp, oven_mode}, "plates": {...}}."""
+        body = await request.json()
+        start, end = body.get("start"), body.get("end")
+        try:
+            _t(start)
+            if end is not None:
+                _t(end)
+            fix = check_fix(body.get("fix") or {}, settings_choices(calib))
+            plates = check_plates(body.get("plates") or {})
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e)) from None
+        set_run_label(captures, start, end, fix, plates)
+        return {"start": start, "end": end, "fix": fix, "plates": plates}
 
     @app.get("/api/run")
     def run():
         """Current (or last) run of the stove with every change, for the log on the status page."""
         now = datetime.now().astimezone().isoformat(timespec="seconds")
-        return current_run(read_events(state_dir), now, captures, doubt)
+        wrong = read_wrong(state_dir)
+        events = [e for e in read_events(state_dir) if event_key(e) not in wrong]
+        return current_run(events, now, captures, doubt)
 
     @app.get("/api/stove")
     def stove():
@@ -805,7 +958,9 @@ def create_app(
         _day_dir(day)
         photos = cooking_day(captures, day)
         now = datetime.now().astimezone().isoformat(timespec="seconds")
-        all_runs = runs(mark_doubtful(sessions(read_events(state_dir), now), captures, doubt))
+        wrong = read_wrong(state_dir)
+        events = [e for e in read_events(state_dir) if event_key(e) not in wrong]
+        all_runs = runs(mark_doubtful(sessions(events, now), captures, doubt))
         return {"day": day, "photos": photos, "sessions": photo_sessions(photos, all_runs), "labels": LABELS}
 
     @app.get("/api/cooking/{day}/{file}")

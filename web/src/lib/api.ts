@@ -85,6 +85,7 @@ export type HistoryEvent = {
   minutes?: number;
   photo?: string | null; // full frame saved by this check (captures/<day>/<file>)
   doubtful?: boolean; // part of a false detection (light seen, every knob at 0)
+  wrong?: boolean; // marked as wrong by the user
 };
 
 export type Session = {
@@ -98,7 +99,24 @@ export type Session = {
   doubtful?: boolean; // false detection: the knobs were read at 0 during the whole session
 };
 
-export type History = { day?: string; days: string[]; sessions?: Session[]; events?: HistoryEvent[] };
+/** Labels for a whole run (history page); fill in every cooking photo of the run. */
+export type RunLabel = { start: string; end: string | null; fix: Fix; plates: Plates };
+
+export type HistoryRun = {
+  start: string;
+  end: string | null;
+  parts: ("hob" | "oven")[];
+  label: RunLabel | null;
+  photos: number; // cooking photos in this run
+};
+
+export type History = {
+  day?: string;
+  days: string[];
+  sessions?: Session[];
+  events?: HistoryEvent[];
+  runs?: HistoryRun[];
+};
 
 export type CookingDay = { day: string; count: number; labeled: number };
 
@@ -126,6 +144,7 @@ export type CookingPhoto = {
   label: string | null;
   plates: Plates;
   fix: Fix;
+  from_run?: boolean; // values labelled for the whole run fill in
 };
 
 /** Corrected settings of one photo; missing keys = the detected value is right. */

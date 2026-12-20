@@ -9,6 +9,11 @@ last state that was actually seen and only changes it on a new clear observation
 
 so "hob on 5 -> someone stands in front -> walks away -> still on 5" stays one session with one start time.
 Every change is returned as an event and appended to events.jsonl. The state survives a restart.
+
+A change seen only on a shaky check (someone in front, knobs partly covered, stove hidden, panel position unsure)
+counts once the next check that can tell shows the same value; it then gets the time of the first sighting.
+Changes on clear checks count at once. (2026-12-20: single frames with a person in front read hob 5 as 6 and 7
+and the oven temperature as max.)
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from pathlib import Path
 from stovewatch.analyze import Status
 
 HOB_KNOBS = ("hob_1", "hob_2", "hob_3", "hob_4")
+SHAKY = {"person_in_front", "knobs_covered", "camera_moved", "stove_not_visible", "stove_covered"}
 
 
 def _empty_part() -> dict:
@@ -36,6 +42,7 @@ class Tracker:
             "hob": _empty_part() | {"levels": dict.fromkeys(HOB_KNOBS), "level_since": {}},
             "oven": _empty_part() | {"temp": None, "mode": None, "temp_since": None, "mode_since": None},
         }
+        self.pending: dict[str, tuple[object, str]] = {}  # key -> (value, time) seen once on a shaky check
         self._saved: str | None = None  # last written state without last_seen
         self._saved_at = 0.0
         path = state_dir / "tracker.json" if state_dir else None
@@ -58,48 +65,75 @@ class Tracker:
         now = now or (status.time if status else datetime.now().astimezone().isoformat(timespec="seconds"))
         events: list[dict] = []
         hob, oven = self.state["hob"], self.state["oven"]
+        shaky = status is not None and (not status.stove_visible or bool(SHAKY & set(status.issues)))
 
-        self._onoff("hob", status.hob_on if status else None, now, events)
-        self._onoff("oven", status.oven_on if status else None, now, events)
+        self._onoff("hob", status.hob_on if status else None, now, events, shaky)
+        self._onoff("oven", status.oven_on if status else None, now, events, shaky)
 
         knobs = status.knobs if status else {}
         for name in HOB_KNOBS:
             level = knobs.get(name, {}).get("level")
             old = hob["levels"].get(name)
-            if level is not None and level != old:
+            at = self._change(f"level:{name}", old, level, now, shaky)
+            if at:
                 hob["levels"][name] = level
-                hob["level_since"][name] = now
+                hob["level_since"][name] = at
                 if old is not None:
-                    events.append({"time": now, "event": "level", "knob": name, "from": old, "to": level})
+                    events.append({"time": at, "event": "level", "knob": name, "from": old, "to": level})
         for key, knob in (("temp", "oven_temp"), ("mode", "oven_function")):
             value = knobs.get(knob, {}).get("level")
             old = oven[key]
-            if value is not None and value != old:
+            at = self._change(f"oven:{key}", old, value, now, shaky)
+            if at:
                 oven[key] = value
-                oven[f"{key}_since"] = now
+                oven[f"{key}_since"] = at
                 if old is not None:
-                    events.append({"time": now, "event": f"oven_{key}", "from": old, "to": value})
+                    events.append({"time": at, "event": f"oven_{key}", "from": old, "to": value})
 
         self._save(events)
         return self.summary(now), events
 
-    def _onoff(self, part: str, seen: bool | None, now: str, events: list[dict]) -> None:
+    def _change(self, key: str, old, value, now: str, shaky: bool) -> str | None:
+        """Time of the change if `value` (a new reading) counts now, else None.
+
+        Not readable (None): nothing changes, a pending reading waits. Same as before: a pending reading was wrong.
+        """
+        if value is None:
+            return None
+        if value == old:
+            self.pending.pop(key, None)
+            return None
+        first = self.pending.pop(key, None)
+        if first and first[0] == value:
+            return first[1]
+        if shaky:
+            self.pending[key] = (value, now)
+            return None
+        return now
+
+    def _onoff(self, part: str, seen: bool | None, now: str, events: list[dict], shaky: bool = False) -> None:
         s = self.state[part]
         if seen is None:
             s["held"] = True
             return
+        at = self._change(part, s["on"], seen, now, shaky)
+        if seen != s["on"] and not at:
+            s["held"] = True  # seen once on a shaky check: wait for the next one
+            return
         s["held"] = False
         s["last_seen"] = now
+        if not at:
+            return
         if seen and s["on"] is not True:
-            s["since"] = now
-            events.append({"time": now, "event": f"{part}_on"})
+            s["since"] = at
+            events.append({"time": at, "event": f"{part}_on"})
         elif not seen and s["on"] is True:
             events.append(
                 {
-                    "time": now,
+                    "time": at,
                     "event": f"{part}_off",
                     "since": s["since"],
-                    "minutes": _minutes(s["since"], now),
+                    "minutes": _minutes(s["since"], at),
                 }
             )
             s["since"] = None

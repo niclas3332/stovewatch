@@ -113,7 +113,28 @@
     "previousDay": "Vorheriger Tag",
     "nextDay": "Nächster Tag",
     "showDoubtful": "Fehlerkennungen zeigen ({{count}})",
-    "doubtful": "Fehlerkennung"
+    "doubtful": "Fehlerkennung",
+    "markWrong": "Als falsch markieren",
+    "unmarkWrong": "Doch richtig",
+    "wrong": "als falsch markiert",
+    "run": {
+      "label": "Beschriften",
+      "edit": "Beschriftung ändern",
+      "done": "beschriftet",
+      "photos": "{{count}} Kochbilder",
+      "asDetected": "wie erkannt",
+      "plate": "Platte",
+      "level": "Stufe",
+      "vessel": "Gefäß",
+      "state": "Zustand",
+      "oven": "Backofen",
+      "temp": "Temperatur",
+      "mode": "Modus",
+      "save": "Speichern",
+      "remove": "Beschriftung entfernen",
+      "cancel": "Abbrechen",
+      "hint": "Gilt für alle Kochbilder dieses Laufs. Einträge an einzelnen Bildern gehen vor."
+    }
   },
   "cooking": {
     "intro": "Bilder vom Herd, solange Kochfeld oder Backofen an sind. Markiere sie als Trainingsdaten.",
@@ -155,7 +176,8 @@
     "doubtful": "Fehlerkennung",
     "doubtfulHint": "als an erkannt, aber nichts war eingeschaltet (Knöpfe auf aus)",
     "onlyDoubtful": "An diesem Tag gibt es nur Fehlerkennungen.",
-    "noSession": "ohne Lauf"
+    "noSession": "ohne Lauf",
+    "runLabeled": "Lauf beschriftet"
   },
   "diag": {
     "overlay": "Erkennung",

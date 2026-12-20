@@ -113,7 +113,28 @@
     "previousDay": "Previous day",
     "nextDay": "Next day",
     "showDoubtful": "Show false detections ({{count}})",
-    "doubtful": "false detection"
+    "doubtful": "false detection",
+    "markWrong": "Mark as wrong",
+    "unmarkWrong": "Was right",
+    "wrong": "marked as wrong",
+    "run": {
+      "label": "Label",
+      "edit": "Change label",
+      "done": "labelled",
+      "photos": "{{count}} cooking photos",
+      "asDetected": "as detected",
+      "plate": "Plate",
+      "level": "Level",
+      "vessel": "Vessel",
+      "state": "State",
+      "oven": "Oven",
+      "temp": "Temperature",
+      "mode": "Mode",
+      "save": "Save",
+      "remove": "Remove label",
+      "cancel": "Cancel",
+      "hint": "Applies to every cooking photo of this run. Entries on single photos win."
+    }
   },
   "cooking": {
     "intro": "Pictures of the stove while hob or oven are on. Label them as training data.",
@@ -155,7 +176,8 @@
     "doubtful": "false detection",
     "doubtfulHint": "seen as on, but nothing was switched on (knobs off)",
     "onlyDoubtful": "This day has only false detections.",
-    "noSession": "no run"
+    "noSession": "no run",
+    "runLabeled": "run labelled"
   },
   "diag": {
     "overlay": "Detection",

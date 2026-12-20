@@ -1,12 +1,23 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, ImageOff, X } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight, ImageOff, Tags, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ErrorText, Loading } from "../components/ui";
-import { api, type History as HistoryData, type HistoryEvent, type Session } from "../lib/api";
+import { Badge, ErrorText, Loading } from "../components/ui";
+import {
+  api,
+  type Fix,
+  type History as HistoryData,
+  type HistoryEvent,
+  type HistoryRun,
+  type PlateEntry,
+  type PlateName,
+  type Plates,
+  type Session,
+  type Stove,
+} from "../lib/api";
 import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
-import { plateOf, useStove } from "../lib/stove";
+import { capitalize, plateOf, useStove } from "../lib/stove";
 
 export function useEventText() {
   const { t } = useTranslation();
@@ -124,6 +135,148 @@ function DayStrip({ day, sessions }: { day: string; sessions: Session[] }) {
   );
 }
 
+/** The other half of an on/off pair: marking one of them wrong marks both. */
+function pairOf(e: HistoryEvent, all: HistoryEvent[]): HistoryEvent[] {
+  const [part, kind] = e.event.split("_");
+  if (kind === "on") return [e, ...all.filter((o) => o.event === `${part}_off` && o.since === e.time)];
+  if (kind === "off") return [e, ...all.filter((o) => o.event === `${part}_on` && o.time === e.since)];
+  return [e];
+}
+
+const SELECT = "w-full min-w-0 rounded-md border border-line bg-raised px-2 py-1 text-sm";
+
+/** One label for a whole run: real level per plate, what stood on it and how it went, the oven. */
+function RunLabelForm({ run, stove, day, onDone }: { run: HistoryRun; stove: Stove | undefined; day: string; onDone: () => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [fix, setFix] = useState<Fix>(run.label?.fix ?? {});
+  const [plates, setPlates] = useState<Plates>(run.label?.plates ?? {});
+  const save = useMutation({
+    mutationFn: (body: { fix: Fix; plates: Plates }) =>
+      api("/api/runs/label", {
+        method: "PUT",
+        // a run still going is labelled up to now
+        body: JSON.stringify({ start: run.start, end: run.end ?? new Date().toISOString(), ...body }),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["history", day] });
+      void qc.invalidateQueries({ queryKey: ["cooking"] });
+      onDone();
+    },
+  });
+
+  const setLevel = (p: PlateName, v: string) =>
+    setFix((f) => {
+      const levels = { ...f.levels };
+      if (v) levels[p] = v;
+      else delete levels[p];
+      const next: Fix = { ...f, levels };
+      if (!Object.keys(levels).length) delete next.levels;
+      return next;
+    });
+  const setOven = (key: "oven_temp" | "oven_mode", v: string) =>
+    setFix((f) => {
+      const next: Fix = { ...f };
+      if (v) next[key] = v;
+      else delete next[key];
+      return next;
+    });
+  const setPlate = (p: PlateName, key: keyof PlateEntry, v: string) =>
+    setPlates((ps) => {
+      const entry: PlateEntry = { ...ps[p], [key]: v || undefined };
+      if (!v) delete entry[key];
+      const next: Plates = { ...ps };
+      if (Object.keys(entry).length) next[p] = entry;
+      else delete next[p];
+      return next;
+    });
+
+  const plateList = Object.values(stove?.plates ?? {}) as PlateName[];
+  const asDetected = <option value="">{t("history.run.asDetected")}</option>;
+  return (
+    <div className="space-y-3 border-t border-line px-4 py-3">
+      <div className="grid grid-cols-[auto_repeat(3,minmax(0,1fr))] items-center gap-x-3 gap-y-1.5">
+        <span />
+        <span className="text-xs text-muted">{t("history.run.level")}</span>
+        <span className="text-xs text-muted">{t("history.run.vessel")}</span>
+        <span className="text-xs text-muted">{t("history.run.state")}</span>
+        {plateList.map((p) => (
+          <div key={p} className="contents">
+            <span className="text-sm">{capitalize(t(`plate.${p}`))}</span>
+            <select className={SELECT} value={fix.levels?.[p] ?? ""} onChange={(e) => setLevel(p, e.target.value)}>
+              {asDetected}
+              {(stove?.settings.hob ?? []).map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+            <select className={SELECT} value={plates[p]?.vessel ?? ""} onChange={(e) => setPlate(p, "vessel", e.target.value)}>
+              <option value="">–</option>
+              {(stove?.vessels ?? []).map((v) => <option key={v} value={v}>{t(`vessel.${v}`)}</option>)}
+            </select>
+            <select className={SELECT} value={plates[p]?.state ?? ""} onChange={(e) => setPlate(p, "state", e.target.value)}>
+              <option value="">–</option>
+              {(stove?.labels ?? []).map((v) => <option key={v} value={v}>{t(`cooking.label.${v}`)}</option>)}
+            </select>
+          </div>
+        ))}
+        <span className="text-sm">{t("history.run.oven")}</span>
+        <select className={SELECT} value={fix.oven_temp ?? ""} onChange={(e) => setOven("oven_temp", e.target.value)}
+          aria-label={t("history.run.temp")}>
+          {asDetected}
+          {(stove?.settings.oven_temp ?? []).map((v) => (
+            <option key={v} value={v}>{v === "0" ? "0" : v === "max" ? "max" : `${v} °C`}</option>
+          ))}
+        </select>
+        <select className={SELECT} value={fix.oven_mode ?? ""} onChange={(e) => setOven("oven_mode", e.target.value)}
+          aria-label={t("history.run.mode")}>
+          {asDetected}
+          {(stove?.settings.oven_mode ?? []).map((v) => <option key={v} value={v}>{t(`ovenMode.${v}`)}</option>)}
+        </select>
+        <span />
+      </div>
+      <p className="text-xs text-faint">{t("history.run.hint")}</p>
+      {save.isError && <ErrorText error={save.error} />}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={() => save.mutate({ fix, plates })} disabled={save.isPending}
+          className="rounded-lg bg-signal px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+          {t("history.run.save")}
+        </button>
+        {run.label && (
+          <button onClick={() => save.mutate({ fix: {}, plates: {} })} disabled={save.isPending}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:text-ink">
+            {t("history.run.remove")}
+          </button>
+        )}
+        <button onClick={onDone} className="px-3 py-1.5 text-sm text-muted hover:text-ink">{t("history.run.cancel")}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Runs of the day (newest first), each with its coarse label. */
+function RunList({ runs, stove, day }: { runs: HistoryRun[]; stove: Stove | undefined; day: string }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState<string | null>(null);
+  if (!runs.length) return null;
+  return (
+    <section className="space-y-2">
+      {[...runs].reverse().map((r) => ( // newest first, like the timeline below
+        <div key={r.start} className="rounded-xl border border-line bg-panel">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+            <span className="font-semibold">{r.parts.map((p) => t(p === "hob" ? "status.hob" : "status.oven")).join(" + ")}</span>
+            <span className="tabular-nums">{clock(r.start)}–{r.end ? clock(r.end) : "…"}</span>
+            <span className="text-sm text-faint">{t("history.run.photos", { count: r.photos })}</span>
+            {r.label && <Badge tone="good">{t("history.run.done")}</Badge>}
+            <button onClick={() => setOpen(open === r.start ? null : r.start)}
+              className="ml-auto flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-sm text-muted hover:border-muted hover:text-ink">
+              <Tags className="size-4" />{r.label ? t("history.run.edit") : t("history.run.label")}
+            </button>
+          </div>
+          {open === r.start && <RunLabelForm run={r} stove={stove} day={day} onDone={() => setOpen(null)} />}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function PhotoViewer({ file, onClose }: { file: string; onClose: () => void }) {
   const { t } = useTranslation();
   useEffect(() => {
@@ -161,16 +314,31 @@ export default function History() {
     refetchInterval: 30_000,
   });
   const text = useEventText();
+  const stove = useStove().data;
+  const qc = useQueryClient();
+  const markWrong = useMutation({
+    mutationFn: ({ events, wrong }: { events: HistoryEvent[]; wrong: boolean }) =>
+      api("/api/events/wrong", {
+        method: "PUT",
+        body: JSON.stringify({ events: events.map(({ time, event, knob }) => ({ time, event, knob })), wrong }),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["history", day] });
+      void qc.invalidateQueries({ queryKey: ["run"] });
+    },
+  });
   const [open, setOpen] = useState<string | null>(null);
   // false detections (light seen while every knob stood at 0) are hidden unless asked for
   const [showDoubtful, setShowDoubtful] = useState(false);
-  const doubtfulCount = (detail.data?.sessions ?? []).filter((s) => s.doubtful).length;
+  const doubtfulCount =
+    (detail.data?.sessions ?? []).filter((s) => s.doubtful).length +
+    (detail.data?.events ?? []).filter((e) => e.wrong).length;
   const shownSessions = useMemo(
     () => (detail.data?.sessions ?? []).filter((s) => showDoubtful || !s.doubtful),
     [detail.data, showDoubtful],
   );
   const list = useMemo(
-    () => moments((detail.data?.events ?? []).filter((e) => showDoubtful || !e.doubtful)),
+    () => moments((detail.data?.events ?? []).filter((e) => showDoubtful || (!e.doubtful && !e.wrong))),
     [detail.data, showDoubtful],
   );
 
@@ -206,6 +374,7 @@ export default function History() {
       {detail.data && day && (
         <>
           <DayStrip day={day} sessions={shownSessions} />
+          <RunList runs={detail.data.runs ?? []} stove={stove} day={day} />
           {!list.length && <p className="text-sm text-muted">{t("history.noSessions")}</p>}
           <ol className="relative space-y-4 before:absolute before:bottom-2 before:left-[4.6rem] before:top-2 before:w-px before:bg-line max-sm:before:hidden">
             {list.map((m) => (
@@ -230,10 +399,22 @@ export default function History() {
                     </div>
                   )}
                   <ul className="flex flex-wrap content-center gap-2">
-                    {m.events.map((e, i) => (
-                      <li key={i} className={clsx("rounded-full px-3 py-1 text-sm ring-1", e.doubtful ? "text-faint ring-line line-through" : tone(e.event))}
-                        title={e.doubtful ? t("history.doubtful") : undefined}>{text(e)}</li>
-                    ))}
+                    {m.events.map((e, i) => {
+                      const off = e.doubtful || e.wrong;
+                      return (
+                        <li key={i} className={clsx("flex items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-sm ring-1", off ? "text-faint ring-line" : tone(e.event))}
+                          title={e.wrong ? t("history.wrong") : e.doubtful ? t("history.doubtful") : undefined}>
+                          <span className={clsx(off && "line-through")}>{text(e)}</span>
+                          <button disabled={markWrong.isPending}
+                            onClick={() => markWrong.mutate({ events: pairOf(e, detail.data?.events ?? []), wrong: !e.wrong })}
+                            title={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
+                            aria-label={e.wrong ? t("history.unmarkWrong") : t("history.markWrong")}
+                            className="rounded-full p-0.5 opacity-50 hover:bg-raised hover:opacity-100">
+                            {e.wrong ? <Undo2 className="size-3.5" /> : <Ban className="size-3.5" />}
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               </li>

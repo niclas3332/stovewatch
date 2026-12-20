@@ -594,3 +594,107 @@ def test_only_temperature_turned_is_a_false_oven_session(tmp_path):
     assert marked[0]["doubtful"] is True
     flags = [(e["event"], e["doubtful"]) for e in mark_doubtful_events(events, marked)]
     assert flags == [("oven_on", True), ("oven_temp", False), ("oven_temp", False), ("oven_off", True)]
+
+
+COOKING = [
+    ev("15:32:03", "hob_on"),
+    ev("15:32:04", "level", knob="hob_4", **{"from": "0", "to": "5"}),
+    ev("15:34:30", "level", knob="hob_4", **{"from": "5", "to": "6"}),  # misread, person in front
+    ev("15:34:38", "level", knob="hob_4", **{"from": "6", "to": "5"}),
+    ev("15:35:18", "oven_on"),  # misread
+    ev("15:35:45", "oven_off", since="2026-12-20T15:35:18+01:00", minutes=0),
+    ev("15:50:00", "hob_off", since="2026-12-20T15:32:03+01:00", minutes=17),
+]
+
+
+def _write_events(state, events):
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+
+
+def test_events_marked_wrong(setup):
+    client, _, state, _ = setup
+    _write_events(state, COOKING)
+    login(client)
+    r = client.put("/api/events/wrong", json={"events": [COOKING[2], COOKING[3]], "wrong": True})
+    assert r.status_code == 200
+    h = client.get("/api/history?day=2026-12-20").json()
+    assert [e["wrong"] for e in h["events"]] == [False, False, True, True, False, False, False]
+    assert [c["to"] for c in h["sessions"][0]["changes"]] == ["5"]  # the 5 -> 6 -> 5 pair is gone
+
+    # "oven on" and its "off" wrong: no oven session any more, also not in the run log
+    client.put("/api/events/wrong", json={"events": [COOKING[4], COOKING[5]], "wrong": True})
+    h = client.get("/api/history?day=2026-12-20").json()
+    assert [s["part"] for s in h["sessions"]] == ["hob"]
+    assert [r["parts"] for r in h["runs"]] == [["hob"]]
+    run = client.get("/api/run").json()
+    assert [e["event"] for e in run["events"]] == ["hob_on", "level", "hob_off"]
+
+    # undo
+    client.put("/api/events/wrong", json={"events": [COOKING[4], COOKING[5]], "wrong": False})
+    assert [s["part"] for s in client.get("/api/history?day=2026-12-20").json()["sessions"]] == [
+        "hob",
+        "oven",
+    ]
+
+
+def test_events_wrong_is_checked(setup):
+    client, _, state, _ = setup
+    _write_events(state, COOKING)
+    login(client)
+    assert client.put("/api/events/wrong", json={"events": [], "wrong": True}).status_code == 400
+    assert client.put("/api/events/wrong", json={"events": [COOKING[0]], "wrong": "yes"}).status_code == 400
+    other = ev("09:00:00", "hob_on")
+    assert client.put("/api/events/wrong", json={"events": [other], "wrong": True}).status_code == 404
+
+
+def test_label_a_whole_run(scaled):
+    """One label for the run fills in every cooking photo of it; the photo's own entries win."""
+    client, captures = scaled
+    _write_events(captures.parent / "s", COOKING)  # state dir of the scaled app
+    d = captures / "cooking" / "20261220"
+    d.mkdir(parents=True, exist_ok=True)
+    rows = [
+        photo("15:33:00", hob_levels={"hob_4": "5"}),
+        photo("15:37:41", hob_levels={"hob_4": "7"}),  # misread level in the photo row
+        photo("16:30:00"),  # after the run
+    ]
+    for r in rows:
+        (d / r["file"]).write_bytes(b"\xff\xd8jpeg")
+    (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    login(client)
+    client.put(
+        "/api/cooking/20261220/plates",
+        json={"files": ["20261220-153741.jpg"], "plates": {"front_right": {"state": "smoke"}}},
+    )
+    body = {
+        "start": "2026-12-20T15:32:03+01:00",
+        "end": "2026-12-20T15:50:00+01:00",
+        "fix": {"levels": {"front_right": "5"}, "oven_temp": "0", "oven_mode": "off"},
+        "plates": {"front_right": {"vessel": "pot_lid", "state": "ok"}},
+    }
+    assert client.put("/api/runs/label", json=body).status_code == 200
+
+    photos = {p["file"]: p for p in client.get("/api/cooking/20261220").json()["photos"]}
+    first, second, after = (
+        photos["20261220-153300.jpg"],
+        photos["20261220-153741.jpg"],
+        photos["20261220-163000.jpg"],
+    )
+    assert first["from_run"] is True
+    assert first["fix"] == {"levels": {"front_right": "5"}, "oven_temp": "0", "oven_mode": "off"}
+    assert first["plates"] == {"front_right": {"vessel": "pot_lid", "state": "ok"}}
+    assert second["plates"] == {"front_right": {"state": "smoke"}}  # own entry wins
+    assert second["fix"]["levels"] == {"front_right": "5"}
+    assert "from_run" not in after and after["fix"] == {}
+
+    h = client.get("/api/history?day=2026-12-20").json()
+    assert h["runs"][0]["label"]["plates"] == body["plates"]
+    assert h["runs"][0]["photos"] == 2
+
+    # empty label removes it; bad values are refused
+    client.put("/api/runs/label", json={"start": body["start"], "end": body["end"], "fix": {}, "plates": {}})
+    assert client.get("/api/history?day=2026-12-20").json()["runs"][0]["label"] is None
+    bad = body | {"fix": {"levels": {"front_right": "12"}}}
+    assert client.put("/api/runs/label", json=bad).status_code == 400
+    assert client.put("/api/runs/label", json=body | {"start": "gestern"}).status_code == 400

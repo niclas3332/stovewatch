@@ -232,6 +232,7 @@ function GroupHeader({ group: g }: { group: Group }) {
       {g.doubtful && (
         <span title={t("cooking.doubtfulHint")}><Badge tone="warm">{t("cooking.doubtful")}</Badge></span>
       )}
+      {g.photos.some((p) => p.from_run) && <Badge tone="good">{t("cooking.runLabeled")}</Badge>}
     </div>
   );
 }

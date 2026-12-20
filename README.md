@@ -94,6 +94,9 @@ night is therefore normal; whether it is dark or the lens is covered has to be d
 
 ### Sessions and events (`watch`)
 
+A change seen only on a shaky check (someone in front of the panel, knobs partly covered, stove hidden, panel
+position unsure) counts once the next readable check shows the same value, with the time of the first sighting.
+
 A single check often cannot tell (person in front, broken frame, camera offline). `watch` therefore keeps the
 last state that was actually seen and adds it as `hob` / `oven` to every result: `on`, `since` (start of the
 session), `minutes`, `held` (`true` = not seen in this check, value kept), `last_seen`, the levels per knob with the
@@ -144,6 +147,10 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
   and the knob positions read at that moment
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
+- **Coarse labels in the history**: every event can be marked wrong (on/off together with its partner; stored in
+  `data/state/wrong_events.json`, such events make no sessions). Every run can be labelled at once: real level,
+  vessel and state per plate, oven temperature and mode (`captures/cooking/runs.json`). The run label fills in every
+  cooking photo of the run (`from_run`); entries on a single photo win per plate and per setting.
 - **False detections** are hidden in history, cooking photos and the run log (a switch shows them): a finished
   session counts as false if the knobs of its part were read during it (`captures/<day>/log.jsonl`, colour mode)
   and stood at 0 every time. Sessions without a readable knob (dark, IR, covered) and running ones stay.

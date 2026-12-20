@@ -95,3 +95,54 @@ def test_empty_state_file_after_power_loss_starts_fresh(tmp_path):
     summary, _ = Tracker(tmp_path).update(status(t(0), True, "3"))
     assert summary["hob"]["on"] is True
     assert list(tmp_path.glob("tracker.json.broken-*"))
+
+
+def shaky(time: str, hob_on, hob_4=None, oven_on=False) -> Status:
+    """A check with someone in front of the panel: its readings need a second look."""
+    s = status(time, hob_on, hob_4, oven_on)
+    s.issues = ["person_in_front"]
+    return s
+
+
+def sec(second: int) -> str:
+    return f"2026-12-20T15:34:{second:02d}+01:00"
+
+
+def test_single_shaky_reading_is_no_change(tmp_path):
+    """2026-12-20 15:34: hob stays on 5, one frame with a person in front reads 6."""
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), True, "5"))
+    _, events = tr.update(shaky(sec(30), True, "6"))
+    assert events == []
+    tr.update(status(sec(32), None))  # hidden: the reading waits
+    summary, events = tr.update(status(sec(38), True, "5"))
+    assert events == []
+    assert summary["hob"]["level"] == "5"
+
+
+def test_shaky_reading_counts_when_seen_again_with_its_first_time(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), True, "5"))
+    tr.update(shaky(sec(30), True, "6"))
+    summary, events = tr.update(shaky(sec(31), True, "6"))
+    assert events == [{"time": sec(30), "event": "level", "knob": "hob_4", "from": "5", "to": "6"}]
+    assert summary["hob"]["level_since"]["hob_4"] == sec(30)
+
+
+def test_single_shaky_oven_on_is_no_session(tmp_path):
+    """15:35:18: stove hidden, one frame shows something bright at the oven lamp."""
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), True, "5", oven_on=False))
+    hidden = status(sec(18), None)
+    hidden.oven_on, hidden.stove_visible = True, False
+    _, events = tr.update(hidden)
+    assert events == []
+    summary, events = tr.update(status(sec(45), True, "5", oven_on=False))
+    assert events == [] and summary["oven"]["on"] is False
+
+
+def test_clear_reading_counts_at_once(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), True, "5"))
+    _, events = tr.update(status(sec(10), True, "7"))
+    assert [e["to"] for e in events] == ["7"]
