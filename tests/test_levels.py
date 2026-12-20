@@ -68,3 +68,38 @@ def test_oven_positions(calibrated, name, temp, mode):
     s = run(calibrated, name)
     assert s.oven_temp == temp
     assert s.oven_mode == mode
+
+
+def test_daylight_on_the_oven_glass_is_not_oven_on(calibrated):
+    """2026-12-20 09:46: nobody in the kitchen, daylight brightens the oven glass (window/panel 0.84).
+    With the old limit 0.8 this gave dozens of false "oven on" events during the morning."""
+    s = run(calibrated, "f5_off_daylight.jpg")
+    assert s.oven_window["lit"] is False
+    assert s.oven_on is False
+    assert s.hob_on is False
+    assert "oven_light_knobs_off" not in s.issues
+
+
+@pytest.mark.parametrize("name", ["f4_oven_top_bottom.jpg", "f4_oven_grill.jpg"])
+def test_oven_light_with_knob_turned(calibrated, name):
+    s = run(calibrated, name)
+    assert s.oven_window["lit"] is True
+    assert s.oven_on is True
+    assert "oven_light_knobs_off" not in s.issues
+
+
+def test_light_with_all_knobs_off_is_reported(calibrated):
+    """Oven window lit while both oven knobs are clearly at 0: one reading is wrong. It must show up as an
+    issue and must not start an oven session (unknown: the tracker keeps the last state)."""
+    calib, refs = calibrated
+    frame = cv2.imread(str(SAMPLES / "f4_off_color_marked.jpg"))
+    lit = cv2.imread(str(SAMPLES / "f4_oven_top_bottom.jpg"))  # same camera position, oven light on
+    x0, y0, x1, y1 = calib.layout.oven_window
+    frame[y0 - 30 : y1 + 30, x0 - 30 : x1 + 30] = lit[y0 - 30 : y1 + 30, x0 - 30 : x1 + 30]
+    s = analyze(frame, calib, refs)
+    assert s.knobs["oven_function"]["state"] == "zero"
+    assert s.knobs["oven_temp"]["state"] == "zero"
+    assert s.oven_window["lit"] is True
+    assert s.oven_on is None
+    assert "oven_light_knobs_off" in s.issues
+    assert s.hob_on is False

@@ -88,7 +88,9 @@
     "person_in_front": "Person vor dem Herd",
     "unusual_lighting": "ungewöhnliches Licht",
     "too_dark_for_knobs": "zu dunkel für die Knöpfe",
-    "camera_offline": "Kamera offline"
+    "camera_offline": "Kamera offline",
+    "oven_light_knobs_off": "Backofen-Licht an, aber Knöpfe auf aus (Erkennungsfehler)",
+    "hob_light_knobs_off": "Kochfeld-Lampe an, aber Knöpfe auf 0 (Erkennungsfehler)"
   },
   "history": {
     "day": "Tag",

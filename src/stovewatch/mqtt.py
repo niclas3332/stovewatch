@@ -155,6 +155,19 @@ ENTITIES: dict[str, tuple[str, str, str, dict]] = {
         "Kein Bild (schwarz oder verdeckt)",
         {"dev_cla": "problem", "val_tpl": "{{ 'ON' if value_json.camera == 'no_picture' else 'OFF' }}"},
     ),
+    "light_knobs_off": (
+        "binary_sensor",
+        "Light on but all knobs off (detection error)",
+        "Licht an, aber alle Knöpfe aus (Erkennungsfehler)",
+        {
+            "dev_cla": "problem",
+            "val_tpl": "{{ 'ON' if 'oven_light_knobs_off' in value_json.issues"
+            " or 'hob_light_knobs_off' in value_json.issues else 'OFF' }}",
+            "json_attr_t": STATE_TOPIC,
+            "json_attr_tpl": "{{ {'parts': value_json.issues | select('search', '_light_knobs_off')"
+            " | map('replace', '_light_knobs_off', '') | list} | tojson }}",
+        },
+    ),
     "camera_online": (
         "binary_sensor",
         "Camera",

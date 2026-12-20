@@ -88,7 +88,9 @@
     "person_in_front": "person in front of the stove",
     "unusual_lighting": "unusual lighting",
     "too_dark_for_knobs": "too dark for the knobs",
-    "camera_offline": "camera offline"
+    "camera_offline": "camera offline",
+    "oven_light_knobs_off": "oven light on but knobs off (detection error)",
+    "hob_light_knobs_off": "hob lamp on but knobs at 0 (detection error)"
   },
   "history": {
     "day": "Day",

@@ -19,6 +19,11 @@ Classical image processing with OpenCV. One small ML model (YOLOX-S, CPU) only f
 
 The oven indicator lamp is a heating lamp: it goes off when the oven reaches its temperature. It is not a reliable "oven on" signal on its own.
 
+Light and knobs are cross-checked: if a lamp or the oven window looks lit while every knob of that part is clearly
+at 0, one reading is wrong. That part is then reported as unknown (the session tracker keeps its last state) and
+the issue `oven_light_knobs_off` / `hob_light_knobs_off` is set. The oven window counts as lit from 1.4 × the panel
+brightness (lit ~2.2, daylight on the glass up to ~0.85).
+
 ## Setup
 
 ```bash
@@ -77,7 +82,7 @@ e.g. for smoke or burning food; no pictures while the stove is off.
 Output fields: `hob_on`, `oven_on` (`null` = cannot tell), `stove_visible`, `mode` (`color` / `ir` / `dark`),
 `hob_level` (highest hob level), `oven_temp`, `oven_mode`, per-lamp and per-knob details (`angle`, `level`), `camera` (`in_place` / `moved` / `no_picture`),
 `person` (`true` / `false` / `null` = not run) with `people` boxes,
-`issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `person_in_front`, `unusual_lighting`, `too_dark_for_knobs`).
+`issues` (`stove_not_visible`, `stove_covered`, `camera_moved`, `no_picture`, `knobs_covered`, `person_in_front`, `unusual_lighting`, `too_dark_for_knobs`, `oven_light_knobs_off`, `hob_light_knobs_off`).
 
 IR night mode is kept off on purpose: on a black frame the red lamps are the clearest signal. A black frame at
 night is therefore normal; whether it is dark or the lens is covered has to be decided with outside context
@@ -111,7 +116,7 @@ Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/event` (
 Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per plate (named by
 position, see `PLATES` in `layout.py`), oven on,
 oven on since, oven temperature knob, oven mode, state only held, person in view, stove visible, camera moved,
-no picture, camera connectivity, picture mode, issues, last check. Hob and oven entities come from the session
+no picture, light on but all knobs off (problem), camera connectivity, picture mode, issues, last check. Hob and oven entities come from the session
 tracker, so they keep their value while the stove is hidden. `null` values show as "unknown". The service works the same without the motion sensor; it then
 only checks every `--interval` seconds.
 

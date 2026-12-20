@@ -71,7 +71,10 @@ function CameraFacts({ s }: { s: Status }) {
         {s.person == null ? t("common.unknown") : s.person ? t("status.personYes") : t("status.personNo")}
       </Fact>
       {s.fast && <Fact icon={<Zap />} title={t("status.fast")}>{t("status.fastShort")}</Fact>}
-      {issues.map((i) => <Badge key={i} tone="warm">{t(`issue.${i}`, { defaultValue: i })}</Badge>)}
+      {issues.map((i) => (
+        // light seen while every knob is at 0: a detection error, shown like one
+        <Badge key={i} tone={i.endsWith("_light_knobs_off") ? "heat" : "warm"}>{t(`issue.${i}`, { defaultValue: i })}</Badge>
+      ))}
     </div>
   );
 }

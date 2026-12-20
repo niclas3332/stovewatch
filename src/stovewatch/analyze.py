@@ -25,7 +25,9 @@ class Thresholds:
     hidden_lamp_search: int = 14  # stove hidden: search radius (px) around the last known lamp position
     lamp_peak_dark: float = 80.0  # dark mode: absolute peak brightness of a lit lamp
     knob_turned: float = 0.65  # notch ratio above this: knob is not at 0
-    window_lit_ratio: float = 0.8  # colour mode: oven window brightness / panel brightness
+    # colour mode: oven window brightness / panel brightness. Oven light on: ~2.2; unlit at night ~0.4,
+    # daylight up to 0.84 (2026-12-20: 0.8 gave dozens of false "oven on" while nobody was there).
+    window_lit_ratio: float = 1.4
     window_lit_ratio_ir: float = 1.6  # IR mode: the glass reflects the IR light, unlit is already ~1.1
     window_lit_dark: float = 30.0  # dark mode: absolute window brightness
     no_picture_structure: float = 4.0  # mean edge strength below this: black or covered (scenes: >= 10)
@@ -231,11 +233,23 @@ def analyze(
 
     def on(signals: list[bool | None], kind: str) -> bool | None:
         """On if any signal or knob says so. Off if every light signal was seen off, or every knob
-        of this kind is seen at 0. Otherwise (something hidden behind a person): unknown."""
+        of this kind is seen at 0. Otherwise (something hidden behind a person): unknown.
+
+        Light seen but every knob of this kind clearly at 0: one of the two readings is wrong. That is
+        reported as an issue and the state stays unknown, so the tracker keeps what it saw before.
+        """
         states = [knobs[k.name]["state"] for k in lay.knobs if k.kind == kind]
         # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
         # then "turned" of this row does not count, the lamps decide.
         knobs_trusted = "unknown" not in states
+        knobs_off = all(
+            knobs[k.name]["state"] == "zero" and knobs[k.name].get("level") in (None, "0", "off")
+            for k in lay.knobs
+            if k.kind == kind
+        )
+        if any(signals) and knobs_off:
+            issues.append(f"{kind}_light_knobs_off")
+            return None
         if any(signals) or ("turned" in states and knobs_trusted):
             return True
         if all(sig is False for sig in signals) or all(st == "zero" for st in states):
