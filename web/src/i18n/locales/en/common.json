@@ -8,7 +8,8 @@
     "status": "Status",
     "history": "History",
     "cooking": "Cooking photos",
-    "diagnostics": "Diagnostics"
+    "diagnostics": "Diagnostics",
+    "frames": "Recordings"
   },
   "login": {
     "title": "Log in",
@@ -199,5 +200,20 @@
     "pan": "Pan",
     "other": "Cookware",
     "object": "Object"
+  },
+  "frames": {
+    "noData": "No recordings saved yet.",
+    "none": "No recordings for this filter.",
+    "filter": {
+      "all": "All",
+      "on": "Stove on",
+      "person": "Person",
+      "issues": "Notes"
+    },
+    "panel": "Control panel",
+    "whole": "Whole picture",
+    "earlier": "earlier recording",
+    "later": "later recording",
+    "keys": "Keys: ← → browse · B control panel/whole picture · Esc close"
   }
 }

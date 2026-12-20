@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, Camera, Flame, History as HistoryIcon, LogOut, Stethoscope } from "lucide-react";
+import { Activity, Camera, Flame, History as HistoryIcon, Images, LogOut, Stethoscope } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, Navigate, Route, Routes } from "react-router";
@@ -8,6 +8,7 @@ import { setLanguage, type Language } from "./i18n";
 import { api, UNAUTHORIZED_EVENT } from "./lib/api";
 import Cooking from "./pages/Cooking";
 import Diagnostics from "./pages/Diagnostics";
+import Frames from "./pages/Frames";
 import History from "./pages/History";
 import Login from "./pages/Login";
 import StatusPage from "./pages/Status";
@@ -42,6 +43,7 @@ export default function App() {
   const links = [
     { to: "/", label: t("nav.status"), icon: Activity },
     { to: "/history", label: t("nav.history"), icon: HistoryIcon },
+    { to: "/frames", label: t("nav.frames"), icon: Images },
     { to: "/cooking", label: t("nav.cooking"), icon: Camera },
     { to: "/diagnostics", label: t("nav.diagnostics"), icon: Stethoscope },
   ];
@@ -81,6 +83,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<StatusPage />} />
         <Route path="/history" element={<History />} />
+        <Route path="/frames" element={<Frames />} />
         <Route path="/cooking" element={<Cooking />} />
         <Route path="/cooking/:day" element={<Cooking />} />
         <Route path="/diagnostics" element={<Diagnostics />} />

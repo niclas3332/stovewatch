@@ -305,6 +305,43 @@ def jpeg_response(path: Path, w: int | None) -> Response:
     return Response(jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
+def frame_days(captures: Path) -> list[dict]:
+    """Days with saved full frames (captures/<YYYYMMDD>/), newest first."""
+    if not captures.exists():
+        return []
+    days = []
+    for d in sorted((p for p in captures.iterdir() if p.is_dir() and DAY_RE.match(p.name)), reverse=True):
+        count = sum(1 for f in d.iterdir() if FILE_RE.match(f.name))
+        if count:
+            days.append({"day": d.name, "count": count})
+    return days
+
+
+def frame_day(captures: Path, day: str) -> list[dict]:
+    """Every full frame of a day, oldest first, with what the check saw (from <day>/log.jsonl)."""
+    d = captures / day
+    seen = {r["stamp"]: r for r in _read_jsonl(d / "log.jsonl") if r.get("full_frame") and r.get("stamp")}
+    rows = []
+    for t, name in frame_times(captures, day):
+        r = seen.get(name[:15], {})
+        rows.append(
+            {
+                "file": name,
+                "time": r.get("time") or t.isoformat(),
+                "mode": r.get("mode"),
+                "camera": r.get("camera"),
+                "hob_on": r.get("hob_on"),
+                "oven_on": r.get("oven_on"),
+                "levels": {k: v.get("level") for k, v in (r.get("knobs") or {}).items()},
+                "oven_temp": r.get("oven_temp"),
+                "oven_mode": r.get("oven_mode"),
+                "person": r.get("person"),
+                "issues": r.get("issues") or [],
+            }
+        )
+    return rows
+
+
 def cooking_days(captures: Path) -> list[dict]:
     root = captures / "cooking"
     if not root.exists():
@@ -577,6 +614,17 @@ def create_app(
         if not FILE_RE.match(file) or not (d / file).exists():
             raise HTTPException(404, "no such picture")
         return jpeg_response(d / file, w)
+
+    @app.get("/api/frames")
+    def frames_days():
+        return frame_days(captures)
+
+    @app.get("/api/frames/{day}")
+    def frames_list(day: str):
+        """All full frames of one day: the pictures saved whenever the state changed."""
+        if not DAY_RE.match(day):
+            raise HTTPException(400, "day must be YYYYMMDD")
+        return frame_day(captures, day)
 
     @app.get("/api/frames/{day}/{file}")
     def frame_photo(day: str, file: str, w: int | None = None, panel: bool = False):

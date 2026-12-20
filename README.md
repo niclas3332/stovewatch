@@ -131,6 +131,9 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
   plates, glowing with the level, "since" time per plate) and control panel (all six knobs at their read position,
   angles from `layout.toml`); below a log of the current run (`/api/run`: from the first "on" until everything is
   off) with the exact time of every change
+- **Recordings**: every saved full frame of a day (`/api/frames`, `/api/frames/<YYYYMMDD>`), grouped by hour,
+  filter stove on / person / notes; viewer with the whole picture or the control panel with the detection drawn in,
+  and the knob positions read at that moment
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
 - **Cooking photos**: photos from `captures/cooking/`, labelled for training in `captures/cooking/<day>/labels.json`:

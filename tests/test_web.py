@@ -390,3 +390,39 @@ def test_run_endpoint(setup):
     login(client)
     run = client.get("/api/run").json()
     assert run["active"] is True and run["events"][0]["event"] == "hob_on"
+
+
+def test_all_saved_frames_per_day(setup):
+    """Every full frame of a day with what the check saw; frames without a log line still show up."""
+    client, _, _, captures = setup
+    d = captures / "20261220"
+    d.mkdir(parents=True)
+    for f in ("20261220-180000.jpg", "20261220-180000_panel.jpg", "20261220-190000.jpg"):
+        (d / f).write_bytes(b"\xff\xd8jpeg")
+    lines = [
+        {"stamp": "20261220-175900", "full_frame": False, "time": "x"},  # knob crops only, no frame
+        {
+            "stamp": "20261220-180000",
+            "full_frame": True,
+            "time": "2026-12-20T18:00:00+01:00",
+            "mode": "color",
+            "hob_on": True,
+            "oven_on": False,
+            "knobs": {"hob_4": {"state": "turned", "level": "7"}, "oven_temp": {"state": "unknown"}},
+            "oven_temp": "0",
+            "oven_mode": "off",
+            "person": True,
+            "issues": ["person_in_front"],
+            "camera": "in_place",
+        },
+    ]
+    (d / "log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    login(client)
+    assert client.get("/api/frames").json() == [{"day": "20261220", "count": 2}]
+    rows = client.get("/api/frames/20261220").json()
+    assert [r["file"] for r in rows] == ["20261220-180000.jpg", "20261220-190000.jpg"]
+    first, second = rows
+    assert first["levels"] == {"hob_4": "7", "oven_temp": None}
+    assert (first["hob_on"], first["person"], first["issues"]) == (True, True, ["person_in_front"])
+    assert second["time"] == "2026-12-20T19:00:00" and second["mode"] is None
+    assert client.get("/api/frames/2026-12").status_code == 400

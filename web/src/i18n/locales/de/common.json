@@ -8,7 +8,8 @@
     "status": "Status",
     "history": "Verlauf",
     "cooking": "Kochbilder",
-    "diagnostics": "Diagnose"
+    "diagnostics": "Diagnose",
+    "frames": "Aufnahmen"
   },
   "login": {
     "title": "Anmelden",
@@ -199,5 +200,20 @@
     "pan": "Pfanne",
     "other": "Geschirr",
     "object": "Gegenstand"
+  },
+  "frames": {
+    "noData": "Noch keine Aufnahmen gespeichert.",
+    "none": "Keine Aufnahmen für diesen Filter.",
+    "filter": {
+      "all": "Alle",
+      "on": "Herd an",
+      "person": "Person",
+      "issues": "Hinweise"
+    },
+    "panel": "Bedienfeld",
+    "whole": "Ganzes Bild",
+    "earlier": "frühere Aufnahme",
+    "later": "spätere Aufnahme",
+    "keys": "Tasten: ← → blättern · B Bedienfeld/ganzes Bild · Esc schließen"
   }
 }
