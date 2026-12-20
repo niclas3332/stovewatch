@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type PlateName, type Stove } from "./api";
+import { api, type KnobType, type PlateName, type Stove } from "./api";
 
 /** Where each plate place sits on the hob, seen from above while standing in front: [row, column], back row first. */
 const PLACE_CELL: Record<PlateName, [number, number]> = {
@@ -43,3 +43,14 @@ export function knobOf(stove: Stove | undefined, plate: PlateName): string | und
 }
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What a knob sets, from the setup (never from its name); unknown knobs count as plates. */
+export function knobType(stove: Stove | undefined, knob: string): KnobType {
+  return stove?.knobs?.[knob]?.type ?? "plate";
+}
+
+/** Off position of the oven knob for a setting (from the setup; undefined while loading or without such a knob). */
+export function ovenOff(stove: Stove | undefined, setting: "oven_temp" | "oven_mode"): string | null | undefined {
+  const knob = stove?.oven_knobs?.[setting];
+  return knob ? stove?.knobs?.[knob]?.off : undefined;
+}

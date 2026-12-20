@@ -45,12 +45,13 @@ function useLightText() {
   };
 }
 
-/** A position as the user knows it from the knob: "level 3" / "off" / "150 °C" / "fan". */
+/** A position as the user knows it from the knob: "level 3" / "off" / "150 °C" / "fan". off: it is the first
+ * position (positions go from off to the last one). */
 function usePositionText() {
   const { t } = useTranslation();
-  return (type: LearnKnob["type"] | undefined, label: string) => {
+  return (type: LearnKnob["type"] | undefined, label: string, off: boolean) => {
     if (type === "mode") return t(`ovenMode.${label}`, { defaultValue: label });
-    if (label === "0" || label === "off") return t("learn.off");
+    if (off) return t("learn.off");
     if (type === "temperature") return label === "max" ? "max" : `${label} °C`;
     return label;
   };
@@ -193,7 +194,7 @@ function Steps({ run, type }: { run: LearnRun; type: LearnKnob["type"] | undefin
           <li key={p} className={clsx("flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-xs font-medium",
             taken ? "bg-good/20 text-good" : run.skipped[i] ? "bg-raised text-faint line-through"
               : current ? "bg-signal/20 text-ink ring-2 ring-signal" : "bg-raised text-muted")}>
-            {taken ? <Check className="size-3.5" /> : type === "plate" ? p : text(type, p)}
+            {taken ? <Check className="size-3.5" /> : type === "plate" ? p : text(type, p, i === 0)}
           </li>
         );
       })}
@@ -222,7 +223,7 @@ function Running({ run, knob, state, name, busy, onAction }: {
   const reason = state.live.time ? (state.live.reason ?? "ok") : "waiting";
   const good = reason === "ok";
   const old = run.old[run.index];
-  const big = text(knob?.type, target);
+  const big = text(knob?.type, target, run.index === 0);
 
   return (
     <section className="space-y-4">
@@ -235,9 +236,9 @@ function Running({ run, knob, state, name, busy, onAction }: {
       <div className="rounded-2xl border border-line bg-panel p-5 text-center">
         <div className="text-sm text-muted">{run.index === 0 ? t("learn.startAt") : t("learn.turnTo")}</div>
         <div className="font-display text-6xl font-semibold leading-tight text-ink">
-          {knob?.type === "plate" && target !== "0" ? target : big}
+          {knob?.type === "plate" && run.index !== 0 ? target : big}
         </div>
-        {knob?.type === "plate" && target !== "0" && <div className="text-sm text-muted">{t("learn.level", { n: target })}</div>}
+        {knob?.type === "plate" && run.index !== 0 && <div className="text-sm text-muted">{t("learn.level", { n: target })}</div>}
         <p className="mt-3 text-sm leading-relaxed text-muted">{t("learn.how")}</p>
       </div>
 
@@ -261,7 +262,7 @@ function Running({ run, knob, state, name, busy, onAction }: {
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
             {state.live.angle != null && <span className="tabular-nums">{t("learn.angle", { angle: state.live.angle })}</span>}
-            {state.live.level != null && <span>{t("learn.reads", { label: text(knob?.type, state.live.level) })}</span>}
+            {state.live.level != null && <span>{t("learn.reads", { label: text(knob?.type, state.live.level, state.live.level === knob?.positions[0]) })}</span>}
             {old != null && <span className="tabular-nums text-faint">{t("learn.oldAngle", { angle: Math.round(old) })}</span>}
           </div>
           {state.live.light && <div className="flex items-center gap-1.5 text-sm text-muted"><Sun className="size-3.5" />{lightText(state.live.light)}</div>}
@@ -330,7 +331,7 @@ function Finished({ run, knob, name, busy, onAction }: {
             const diff = old != null && now != null ? ((now - old + 540) % 360) - 180 : null;
             return (
               <tr key={p} className="border-b border-line last:border-0">
-                <td className="px-2 py-2">{text(knob?.type, p)}</td>
+                <td className="px-2 py-2">{text(knob?.type, p, i === 0)}</td>
                 <td className="px-2 py-2 text-right text-muted">{deg(old)}</td>
                 <td className="px-2 py-2 text-right text-muted">
                   {run.skipped[i] ? <span className="text-faint" title={t("learn.skipped")}>–*</span> : deg(res?.this[i])}
@@ -442,7 +443,7 @@ function LearnedRunCard({ run, data, type, onPicture }: {
           return (
             <li key={s.index} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-0">
               <div className="w-20 shrink-0">
-                <div className={clsx("text-base font-semibold", s.skipped && "text-faint line-through")}>{text(type, s.label)}</div>
+                <div className={clsx("text-base font-semibold", s.skipped && "text-faint line-through")}>{text(type, s.label, s.index === 0)}</div>
                 <div className="text-xs tabular-nums text-muted">
                   {s.skipped ? t("learn.skippedShort") : `${t("learn.saved")} ${deg(s.angle)}`}
                 </div>
@@ -455,7 +456,7 @@ function LearnedRunCard({ run, data, type, onPicture }: {
                       const url = `/api/learn/image/${run.run}/${s.step}/${f}`;
                       return (
                         <button key={f} onClick={() => onPicture(url)} className="overflow-hidden rounded-lg bg-raised">
-                          <img src={url} alt={text(type, s.label)} loading="lazy" className="block size-16 object-cover" />
+                          <img src={url} alt={text(type, s.label, s.index === 0)} loading="lazy" className="block size-16 object-cover" />
                         </button>
                       );
                     })}

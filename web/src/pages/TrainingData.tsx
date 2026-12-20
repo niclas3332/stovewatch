@@ -4,11 +4,11 @@ import clsx from "clsx";
 import { Check, CircleAlert, Expand, ListChecks, LoaderCircle, Pencil, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { knobType, useValueText } from "../components/Ml";
+import { useValueText } from "../components/Ml";
 import { ErrorText, Loading } from "../components/ui";
 import { api, type MlSample, type MlSamples, type MlTraining, type SetupState } from "../lib/api";
 import { LIGHTS } from "../lib/ml";
-import { capitalize, useStove } from "../lib/stove";
+import { capitalize, knobType, useStove } from "../lib/stove";
 import {
   NO_FILTERS,
   type SampleFilters,
@@ -42,7 +42,7 @@ function useSampleName() {
   return useCallback((element: string) => {
     const [kind, name = ""] = element.split(":");
     const knob = (n: string) => {
-      const type = knobType(n);
+      const type = knobType(stove, n);
       if (type === "temperature") return t("ml.samples.temperature");
       if (type === "mode") return t("ml.samples.mode");
       const plate = stove?.plates[n];

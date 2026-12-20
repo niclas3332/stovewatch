@@ -97,7 +97,8 @@
           "7",
           "8",
           "9"
-        ]
+        ],
+        "plate": "front_left"
       },
       {
         "name": "hob_2",
@@ -121,7 +122,8 @@
           "7",
           "8",
           "9"
-        ]
+        ],
+        "plate": "back_left"
       },
       {
         "name": "hob_3",
@@ -145,7 +147,8 @@
           "7",
           "8",
           "9"
-        ]
+        ],
+        "plate": "back_right"
       },
       {
         "name": "hob_4",
@@ -169,7 +172,8 @@
           "7",
           "8",
           "9"
-        ]
+        ],
+        "plate": "front_right"
       }
     ],
     "background": {

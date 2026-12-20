@@ -5,6 +5,8 @@ import json
 from stovewatch.analyze import Status
 from stovewatch.tracker import Tracker
 
+PLATE_KNOBS = ["hob_1", "hob_2", "hob_3", "hob_4"]  # the plate knobs of the stove (layout.plates)
+
 
 def status(time: str, hob_on, hob_4=None, oven_on=False) -> Status:
     knobs = {"hob_4": {"level": hob_4}} if hob_4 is not None else {}
@@ -31,7 +33,7 @@ def twice(tr: Tracker, s: Status):
 
 
 def test_person_in_front_keeps_the_session(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(t(0), False, "0"))
     summary, events = twice(tr, status(t(1), True, "5"))
     assert [e["event"] for e in events] == ["hob_on", "level"]
@@ -55,7 +57,7 @@ def test_person_in_front_keeps_the_session(tmp_path):
 
 
 def test_camera_offline_keeps_the_session(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(t(0), True, "9"))
     summary, events = tr.update(None, now=t(30))
     assert events == []
@@ -65,7 +67,7 @@ def test_camera_offline_keeps_the_session(tmp_path):
 
 
 def test_level_changed_while_hidden_is_reported_when_seen(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(t(0), True, "5"))
     tr.update(status(t(1), None))
     summary, events = twice(tr, status(t(2), True, "2"))
@@ -75,7 +77,7 @@ def test_level_changed_while_hidden_is_reported_when_seen(tmp_path):
 
 
 def test_off_only_when_seen_off_and_logged(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(t(0), True, "5"))
     tr.update(status(t(10), None))
     summary, events = twice(tr, status(t(25), False, "0"))
@@ -89,8 +91,8 @@ def test_off_only_when_seen_off_and_logged(tmp_path):
 
 
 def test_state_survives_restart(tmp_path):
-    Tracker(tmp_path).update(status(t(0), True, "7"))
-    summary, _ = Tracker(tmp_path).update(status(t(3), None))
+    Tracker(tmp_path, PLATE_KNOBS).update(status(t(0), True, "7"))
+    summary, _ = Tracker(tmp_path, PLATE_KNOBS).update(status(t(3), None))
     assert summary["hob"]["on"] is True
     assert summary["hob"]["since"] == t(0)
     assert summary["hob"]["level"] == "7"
@@ -98,7 +100,7 @@ def test_state_survives_restart(tmp_path):
 
 def test_empty_state_file_after_power_loss_starts_fresh(tmp_path):
     (tmp_path / "tracker.json").write_text("")
-    summary, _ = Tracker(tmp_path).update(status(t(0), True, "3"))
+    summary, _ = Tracker(tmp_path, PLATE_KNOBS).update(status(t(0), True, "3"))
     assert summary["hob"]["on"] is True
     assert list(tmp_path.glob("tracker.json.broken-*"))
 
@@ -116,7 +118,7 @@ def sec(second: int) -> str:
 
 def test_single_shaky_reading_is_no_change(tmp_path):
     """2026-12-20 15:34: hob stays on 5, one frame with a person in front reads 6."""
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), True, "5"))
     _, events = tr.update(shaky(sec(30), True, "6"))
     assert events == []
@@ -127,7 +129,7 @@ def test_single_shaky_reading_is_no_change(tmp_path):
 
 
 def test_shaky_reading_counts_when_seen_again_with_its_first_time(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), True, "5"))
     tr.update(shaky(sec(30), True, "6"))
     summary, events = tr.update(shaky(sec(31), True, "6"))
@@ -137,7 +139,7 @@ def test_shaky_reading_counts_when_seen_again_with_its_first_time(tmp_path):
 
 def test_single_shaky_oven_on_is_no_session(tmp_path):
     """15:35:18: stove hidden, one frame shows something bright at the oven lamp."""
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), True, "5", oven_on=False))
     hidden = status(sec(18), None)
     hidden.oven_on, hidden.stove_visible = True, False
@@ -148,7 +150,7 @@ def test_single_shaky_oven_on_is_no_session(tmp_path):
 
 
 def test_clear_reading_needs_a_second_check(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), True, "5"))
     _, events = tr.update(status(sec(10), True, "7"))
     assert events == []
@@ -160,7 +162,7 @@ def test_clear_reading_needs_a_second_check(tmp_path):
 def test_single_overexposed_frame_is_no_session(tmp_path):
     """2026-12-20 16:54:21: kitchen light switched on, one overexposed frame made the notches look turned
     (hob and oven "on"), the next check two seconds later saw everything off."""
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), False, "0"))
     bright = status(sec(21), True, "0", oven_on=True)
     bright.why = {"hob": ["notch:hob_1", "notch:hob_3"], "oven": ["notch:oven_function"]}
@@ -172,7 +174,7 @@ def test_single_overexposed_frame_is_no_session(tmp_path):
 
 
 def test_on_event_carries_the_signals_of_the_first_sighting(tmp_path):
-    tr = Tracker(tmp_path)
+    tr = Tracker(tmp_path, PLATE_KNOBS)
     tr.update(status(sec(0), False, "0"))
     first = status(sec(10), True, "3")
     first.why = {"hob": ["lamp", "knob:hob_4:3"], "oven": []}

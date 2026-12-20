@@ -8,7 +8,7 @@ import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import { api, type CookingDay, type CookingPhoto, type CookingSession, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
 import { clock, clockSeconds, dateLabel, dayToIso, duration } from "../lib/format";
-import { capitalize, knobOf, plateKeys, useStove } from "../lib/stove";
+import { capitalize, knobOf, ovenOff, plateKeys, useStove } from "../lib/stove";
 
 type DayData = { day: string; photos: CookingPhoto[]; sessions: CookingSession[]; labels: string[] };
 type Group = CookingSession & { photos: CookingPhoto[] };
@@ -345,7 +345,7 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, fixOpen
                 {(photo.oven_on || ovenFixed) && (
                   <Badge tone="warm">
                     {t("cooking.oven")} {tempText(ovenTemp)}
-                    {ovenMode && ovenMode !== "off" ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
+                    {ovenMode && ovenMode !== ovenOff(stove, "oven_mode") ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
                   </Badge>
                 )}
                 {photo.person && <Badge>{t("status.person")}</Badge>}

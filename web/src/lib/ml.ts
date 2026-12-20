@@ -91,6 +91,3 @@ export function shownElements(elements: MlElement[]): MlElement[] {
     .filter((e) => !e.element.startsWith("covered:") || Object.keys(e.samples).length > 0 || e.active)
     .sort((a, b) => order(a) - order(b) || a.element.localeCompare(b.element));
 }
-
-/** Knob name of the oven knobs in KnobPanel slots (the backend reads oven temperature and function from these). */
-export const OVEN_KNOBS = { temp: "oven_temp", mode: "oven_function" } as const;

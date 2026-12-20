@@ -23,7 +23,7 @@ import {
   type Stove,
 } from "../lib/api";
 import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
-import { capitalize, plateKeys, plateOf, useStove } from "../lib/stove";
+import { capitalize, ovenOff, plateKeys, plateOf, useStove } from "../lib/stove";
 import { Choices } from "./Cooking";
 
 export function useEventText() {
@@ -549,7 +549,7 @@ export default function History() {
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         {ovenOn && (
                           <Badge tone="warm">
-                            {t("cooking.oven")} {tempText(ovenTemp)}{ovenMode && ovenMode !== "off" ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
+                            {t("cooking.oven")} {tempText(ovenTemp)}{ovenMode && ovenMode !== ovenOff(stove, "oven_mode") ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
                           </Badge>
                         )}
                         {m.label && <Badge tone="good">{t("history.moment.corrected")}</Badge>}

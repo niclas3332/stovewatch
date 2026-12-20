@@ -8,7 +8,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from stovewatch.layout import Knob, Rect
+from stovewatch.layout import Knob, Rect, scaled
 
 _CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
@@ -45,15 +45,22 @@ def panel_template(frame: np.ndarray, panel: Rect) -> np.ndarray:
     return _CLAHE.apply(to_gray(frame)[y0:y1, x0:x1])
 
 
+PANEL_SEARCH = 120  # px at REF_WIDTH: how far the panel is searched around its calibrated place
+KNOB_SLACK = 10  # px at REF_WIDTH: how far a knob may be off its place and still count as found
+BACKGROUND_SEARCH = 150  # px at REF_WIDTH: how far a background area is searched around its place
+
+
 def align_panel(
-    frame: np.ndarray, panel: Rect, templates: list[np.ndarray], margin: int = 120
+    frame: np.ndarray, panel: Rect, templates: list[np.ndarray], margin: int | None = None
 ) -> tuple[int, int, float]:
     """Find the panel in `frame`. Returns (dx, dy, score) of the best matching template.
 
     score is the normalised cross-correlation (1.0 = identical). Low score = panel not in view.
+    margin: search distance in px (default PANEL_SEARCH, scaled to the picture width).
     """
     x0, y0, x1, y1 = panel
     h, w = frame.shape[:2]
+    margin = scaled(PANEL_SEARCH, w) if margin is None else margin
     sx0, sy0 = max(0, x0 - margin), max(0, y0 - margin)
     sx1, sy1 = min(w, x1 + margin), min(h, y1 + margin)
     search = _CLAHE.apply(to_gray(frame)[sy0:sy1, sx0:sx1])
@@ -216,7 +223,7 @@ def knobs_present(
     references: dict[str, np.ndarray],
     dx: int = 0,
     dy: int = 0,
-    slack: int = 10,
+    slack: int | None = None,
     min_edge_score: float = 0.3,
 ) -> list[tuple[bool, float, float]]:
     """Is each knob actually visible (not covered by a person)? Returns (present, edge score, skin share).
@@ -226,8 +233,10 @@ def knobs_present(
     - the edge pattern matches the knob in the reference frame (fabric folds can look round),
     - no hand on it: skin share below SKIN_MAX_SHARE (circle and edge pattern still pass with a hand on one side).
     Unreliable in IR mode (low contrast); there the panel template match is used instead.
+    slack: px (default KNOB_SLACK, scaled to the picture width).
     """
     gray = to_gray(frame)
+    slack = scaled(KNOB_SLACK, frame.shape[1]) if slack is None else slack
     result = []
     for k in knobs:
         patch = knob_patch(gray, k, dx, dy, extra=slack)
@@ -257,11 +266,12 @@ def knobs_present(
 
 def knob_overlay(frame: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0, color=(0, 255, 0)) -> None:
     cx, cy = knob.cx + dx, knob.cy + dy
-    cv2.circle(frame, (round(cx), round(cy)), round(knob.r), color, 1)
+    thin, thick = scaled(1, frame.shape[1]), scaled(2, frame.shape[1])
+    cv2.circle(frame, (round(cx), round(cy)), round(knob.r), color, thin)
     if knob.mark_deg is not None:
         t = math.radians(knob.mark_deg)
         tip = (round(cx + knob.r * math.sin(t)), round(cy - knob.r * math.cos(t)))
-        cv2.line(frame, (round(cx), round(cy)), tip, color, 2)
+        cv2.line(frame, (round(cx), round(cy)), tip, color, thick)
 
 
 def stove_rect(layout, shift: tuple[int, int], width: int, height: int) -> Rect:
@@ -277,9 +287,13 @@ def stove_rect(layout, shift: tuple[int, int], width: int, height: int) -> Rect:
             min(height, max(0, sy1 + dy)),
         )
     x0, y0, x1, y1 = layout.panel
-    _, _, wx1, wy1 = layout.oven_window or (x0, y0, x1, y1 + 400)  # no window: a bit below the panel
-    left, right = max(0, x0 - 250 + dx), min(width, max(x1, wx1) + 150 + dx)
-    top, bottom = max(0, y0 - 700 + dy), min(height, wy1 + 100 + dy)
+
+    def px(v: float) -> int:  # margins given for REF_WIDTH
+        return scaled(v, width)
+
+    _, _, wx1, wy1 = layout.oven_window or (x0, y0, x1, y1 + px(400))  # no window: a bit below the panel
+    left, right = max(0, x0 - px(250) + dx), min(width, max(x1, wx1) + px(150) + dx)
+    top, bottom = max(0, y0 - px(700) + dy), min(height, wy1 + px(100) + dy)
     return left, top, right, bottom
 
 
@@ -294,11 +308,13 @@ def background_template(frame: np.ndarray, rect: Rect) -> np.ndarray:
 
 
 def match_background(
-    frame: np.ndarray, rect: Rect, templates: list[np.ndarray], margin: int = 150
+    frame: np.ndarray, rect: Rect, templates: list[np.ndarray], margin: int | None = None
 ) -> tuple[float, int, int]:
-    """Find a background area near its calibrated place. Returns (score, dx, dy) of the best template."""
+    """Find a background area near its calibrated place. Returns (score, dx, dy) of the best template.
+    margin: search distance in px (default BACKGROUND_SEARCH, scaled to the picture width)."""
     x0, y0, x1, y1 = rect
     h, w = frame.shape[:2]
+    margin = scaled(BACKGROUND_SEARCH, w) if margin is None else margin
     sx0, sy0, sx1, sy1 = max(0, x0 - margin), max(0, y0 - margin), min(w, x1 + margin), min(h, y1 + margin)
     search = edge_map(
         cv2.resize(

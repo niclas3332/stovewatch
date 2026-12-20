@@ -188,12 +188,14 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps, tags }: {
   ovenTemp: string | null | undefined;
   ovenMode: string | null | undefined;
   lamps?: PanelLamp[];
-  tags?: Record<string, ReactNode>; // knob name -> small note under the knob (oven: oven_function, oven_temp)
+  tags?: Record<string, ReactNode>; // knob name -> small note under the knob
 }) {
   const { t } = useTranslation();
   const dials = stove?.dials;
   const grid = plateGrid(stove);
-  const ovenHot = !!ovenMode && ovenMode !== "off";
+  const ovenKnob = stove?.oven_knobs ?? {};
+  const isOff = (knob: string, value: string) => value === (stove?.knobs?.[knob]?.off ?? "0");
+  const ovenHot = !!ovenMode && !isOff(ovenKnob.oven_mode ?? "", ovenMode);
   const hobKnobs = Object.entries(stove?.plates ?? {});
   const ovenLamps = (lamps ?? []).filter((l) => !l.parts.includes("hob"));
   // still loading: keep the place of the oven knobs; afterwards only the knobs the stove has
@@ -205,12 +207,13 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps, tags }: {
           <LampRow lamps={ovenLamps} />
           {ovenKnobs.includes("mode") && (
             <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
-              text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} tag={tags?.oven_function} />
+              text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} tag={ovenKnob.oven_mode ? tags?.[ovenKnob.oven_mode] : undefined} />
           )}
           {ovenKnobs.includes("temp") && (
             <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
               text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
-              hot={!!ovenTemp && ovenTemp !== "0"} tag={tags?.oven_temp} />
+              hot={!!ovenTemp && !isOff(ovenKnob.oven_temp ?? "", ovenTemp)}
+              tag={ovenKnob.oven_temp ? tags?.[ovenKnob.oven_temp] : undefined} />
           )}
         </div>
       )}
@@ -220,7 +223,7 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps, tags }: {
           const level = levels[knob];
           return (
             <KnobSlot key={knob} icon={<PlateSymbol plate={plate} grid={grid} />} dial={dials?.hob} value={level}
-              text={level ?? "?"} hot={Number(level) > 0} tag={tags?.[knob]} />
+              text={level ?? "?"} hot={level != null && !isOff(knob, level)} tag={tags?.[knob]} />
           );
         })}
       </div>

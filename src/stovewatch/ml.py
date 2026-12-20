@@ -79,7 +79,9 @@ NEIGHBOUR_MAX_DEG = 60.0
 JITTER_DEG = (-6.0, 6.0)
 REG_TURNS = (-16.0, -12.0, -8.0, -4.0, 4.0, 8.0, 12.0, 16.0)
 VOTE_SIGMA_DEG = 12.0
-LAMP_HALF = 24  # px: lamp crop = square of 2 * LAMP_HALF around the lamp
+LAMP_CROP = (
+    3.0  # lamp crop: square of 2 * LAMP_CROP lamp radii around the lamp (24 px for the default 8 px lamp)
+)
 
 REFRESH_S = 300.0  # embed a knob again after this long even if its crop looks the same
 CHANGE_DIFF = 4.0  # mean grey difference of the 24 px thumbnails that counts as a changed crop
@@ -173,7 +175,8 @@ def element_crop(frame: np.ndarray, lay: Layout, element: str, shift: tuple[int,
         if lamp is None:
             return None
         x, y = lamp.pos[0] + dx, lamp.pos[1] + dy
-        return frame[max(0, y - LAMP_HALF) : y + LAMP_HALF, max(0, x - LAMP_HALF) : x + LAMP_HALF]
+        half = max(4, round(LAMP_CROP * lamp.r))
+        return frame[max(0, y - half) : y + half, max(0, x - half) : x + half]
     if kind == "window" and lay.oven_window:
         x0, y0, x1, y1 = lay.oven_window
         return frame[max(0, y0 + dy) : min(h, y1 + dy), max(0, x0 + dx) : min(w, x1 + dx)]

@@ -40,6 +40,7 @@ from stovewatch.layout import (
     KNOB_TYPES,
     LAMP_R,
     PARTS,
+    REF_WIDTH,
     Calibration,
     Knob,
     Lamp,
@@ -63,8 +64,7 @@ PLATE_PLACES = (
     "left",
     "right",
 )
-# Old installations (before setups) had these plates, told by the user 2026-12-20.
-OLD_PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "hob_4": "front_right"}
+# Names given to oven knobs marked without a name (ids only: what a knob does comes from its type, never its name).
 OVEN_NAMES = {"temperature": "oven_temp", "mode": "oven_function"}
 SCALE = 10000  # relative positions are stored with 4 decimals
 
@@ -200,8 +200,8 @@ def check_setup(
                 "pos": _point(lamp.get("pos"), where, "lamp"),
                 "parts": list(parts),
                 "shows": lamp["shows"],
-                # radius (fraction of the picture width); setups from before it: the old fixed 8 px at 3840
-                "r": _num(lamp.get("r", LAMP_R / 3840), f"{where} size", "lamp"),
+                # radius (fraction of the picture width); setups from before lamps had a size: LAMP_R
+                "r": _num(lamp.get("r", LAMP_R / REF_WIDTH), f"{where} size", "lamp"),
             }
         )
     window = data.get("oven_window")
@@ -293,7 +293,7 @@ def to_layout(setup: dict, size: tuple[int, int], scales: dict | None = None) ->
             pos=(round(lamp["pos"][0] * w), round(lamp["pos"][1] * h)),
             parts=lamp["parts"],
             shows=lamp["shows"],
-            r=max(2, round(lamp.get("r", LAMP_R / 3840) * w)),
+            r=max(2, round(lamp.get("r", LAMP_R / REF_WIDTH) * w)),
         )
         for lamp in setup["lamps"]
         if lamp["shows"] != "always"
@@ -322,7 +322,7 @@ def from_calibration(calib: Calibration) -> dict:
                 "name": k.name,
                 "type": kind,
                 "positions": knob_positions(k, lay),
-                "plate": (k.plate or OLD_PLATES.get(k.name)) if kind == "plate" else None,
+                "plate": k.plate if kind == "plate" else None,
                 "center": [_rel(k.cx, w), _rel(k.cy, h)],
                 "r": _rel(k.r, w),
             }
