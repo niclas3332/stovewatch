@@ -127,8 +127,10 @@ every change at once and otherwise once per `--interval`; events always at once.
 Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 wrong tries the IP is locked for
 60 s. The session cookie is signed with a key in `data/state/web_secret` and lasts 30 days. Pages:
 
-- **Status**: current stove photo; the stove drawn as hob (four round plates, glowing with the level) and control
-  panel (all six knobs at their read position, angles from `layout.toml`); since when; camera state
+- **Status**: current stove photo with the camera state in one line below; the stove drawn as hob (four round
+  plates, glowing with the level, "since" time per plate) and control panel (all six knobs at their read position,
+  angles from `layout.toml`); below a log of the current run (`/api/run`: from the first "on" until everything is
+  off) with the exact time of every change
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
 - **Cooking photos**: photos from `captures/cooking/`, labelled for training in `captures/cooking/<day>/labels.json`:

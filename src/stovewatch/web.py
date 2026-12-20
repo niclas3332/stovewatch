@@ -143,6 +143,35 @@ def sessions(events: list[dict], now: str | None = None) -> list[dict]:
     return out
 
 
+def current_run(events: list[dict], now: str) -> dict | None:
+    """The latest run: hob and oven sessions that overlap, from the first on until everything is off.
+
+    active = something is still on (end None). events = every change inside the run, oldest first.
+    """
+    found: dict | None = None
+    for s in sorted((s for s in sessions(events) if s["start"]), key=lambda s: _t(s["start"])):
+        end = _t(s["end"]) if s["end"] else None
+        if found and (found["end"] is None or _t(s["start"]) <= found["end"]):
+            found["end"] = None if end is None or found["end"] is None else max(found["end"], end)
+        else:
+            found = {"start": _t(s["start"]), "end": end}
+    if found is None:
+        return None
+    start, end = found["start"], found["end"]
+    stop = end or _t(now)
+    return {
+        "active": end is None,
+        "start": start.isoformat(),
+        "end": end.isoformat() if end else None,
+        "minutes": int((stop - start).total_seconds() // 60),
+        "events": [e for e in events if start <= _t(e["time"]) and (end is None or _t(e["time"]) <= end)],
+    }
+
+
+def _t(iso: str) -> datetime:
+    return datetime.fromisoformat(iso)
+
+
 # -- cooking photos ------------------------------------------------------------------------------------------
 
 
@@ -508,6 +537,11 @@ def create_app(
                 "events": attach_photos([e for e in events if e["time"][:10] == day], frames),
             }
         return {"days": days}
+
+    @app.get("/api/run")
+    def run():
+        """Current (or last) run of the stove with every change, for the log on the status page."""
+        return current_run(read_events(state_dir), datetime.now().astimezone().isoformat(timespec="seconds"))
 
     @app.get("/api/stove")
     def stove():

@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stovewatch.layout import Calibration, Knob, Layout
-from stovewatch.web import LiveState, check_token, create_app, make_token, sessions
+from stovewatch.web import LiveState, check_token, create_app, current_run, make_token, sessions
 
 USER, PASSWORD = "cam", "s3cret$pw"
 
@@ -352,3 +352,41 @@ def test_stove_lists_knob_dials(scaled):
     assert dials["hob"][:3] == [[0, "0"], [46, "1"], [74, "2"]]
     assert dials["oven_temp"][-1] == [304, "max"]
     assert dials["oven_mode"][2] == [140, "fan"]
+
+
+def ev(time, event, **kw):
+    return {"time": f"2026-12-20T{time}+01:00", "event": event, **kw}
+
+
+RUN = [
+    ev("12:00:00", "hob_on"),
+    ev("12:20:00", "hob_off", since="2026-12-20T12:00:00+01:00", minutes=20),  # earlier run
+    ev("18:05:10", "hob_on"),
+    ev("18:05:10", "level", knob="hob_3", **{"from": "0", "to": "7"}),
+    ev("18:10:02", "oven_on"),
+    ev("18:10:02", "oven_temp", **{"from": "0", "to": "200"}),
+    ev("18:20:00", "hob_off", since="2026-12-20T18:05:10+01:00", minutes=15),  # oven still on
+]
+
+
+def test_current_run_covers_overlapping_parts():
+    run = current_run(RUN, now="2026-12-20T18:30:10+01:00")
+    assert run["active"] is True
+    assert (run["start"], run["end"], run["minutes"]) == ("2026-12-20T18:05:10+01:00", None, 25)
+    assert [e["event"] for e in run["events"]] == ["hob_on", "level", "oven_on", "oven_temp", "hob_off"]
+
+
+def test_finished_run_and_no_run():
+    run = current_run([*RUN, ev("18:40:00", "oven_off", minutes=30)], now="2026-12-20T19:00:00+01:00")
+    assert run["active"] is False
+    assert (run["end"], run["minutes"], len(run["events"])) == ("2026-12-20T18:40:00+01:00", 34, 6)
+    assert current_run([], now="2026-12-20T19:00:00+01:00") is None
+
+
+def test_run_endpoint(setup):
+    client, _, state, _ = setup
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in RUN))
+    login(client)
+    run = client.get("/api/run").json()
+    assert run["active"] is True and run["events"][0]["event"] == "hob_on"

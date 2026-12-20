@@ -32,12 +32,9 @@
     "none": "–"
   },
   "status": {
-    "photo": "Stove",
-    "photoTaken": "Photo from {{time}}",
     "noCheck": "No check since the start yet.",
     "hob": "Hob",
     "oven": "Oven",
-    "camera": "Camera",
     "held": "not visible right now, last seen at {{time}}",
     "lastCheck": "Last check",
     "pictureMode": "Picture mode",
@@ -46,7 +43,22 @@
     "issues": "Issues",
     "cameraState": "Camera state",
     "offline": "Camera not reachable",
-    "stove": "Hob and oven"
+    "personYes": "someone at the stove",
+    "personNo": "nobody there",
+    "fastShort": "fast mode",
+    "lastRun": "All off. Last on from {{from}} to {{to}} ({{duration}}).",
+    "allOff": "All off.",
+    "runSince": "on since {{time}}",
+    "plateSince": "since {{time}}",
+    "log": {
+      "hob_on": "Hob on",
+      "hob_off": "Hob off",
+      "oven_on": "Oven on",
+      "oven_off": "Oven off",
+      "level": "{{plate}}: {{from}} → {{to}}",
+      "oven_temp": "Oven: {{from}} → {{to}}",
+      "oven_mode": "Oven: {{from}} → {{to}}"
+    }
   },
   "camera": {
     "in_place": "in place",

@@ -3,6 +3,7 @@ import { Fan, Thermometer } from "lucide-react";
 import { type CSSProperties, type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { PlateName, Stove } from "../lib/api";
+import { clock } from "../lib/format";
 import { capitalize, PLATE_GRID } from "../lib/stove";
 
 /** Black glass of the hob, with a faint diagonal reflection. Shared with the plate editor (HobMap). */
@@ -22,7 +23,10 @@ export function plateGlow(level: string | null | undefined): CSSProperties | und
 }
 
 /** The hob from above: four round plates with the decor rings of a ceramic hob. */
-export function Ceran({ levels }: { levels: Partial<Record<PlateName, string | null>> }) {
+export function Ceran({ levels, since }: {
+  levels: Partial<Record<PlateName, string | null>>;
+  since?: Partial<Record<PlateName, string | undefined>>; // switched to this level at (ISO), shown while on
+}) {
   const { t } = useTranslation();
   return (
     <div className={clsx(CERAN, "grid grid-cols-2 gap-x-8 gap-y-5 px-8 py-6")}>
@@ -30,7 +34,8 @@ export function Ceran({ levels }: { levels: Partial<Record<PlateName, string | n
         const level = levels[plate];
         const n = Number(level);
         return (
-          <div key={plate} className="relative mx-auto flex aspect-square w-full max-w-36 items-center justify-center rounded-full border border-white/12"
+          <div key={plate} title={capitalize(t(`plate.${plate}`))}
+            className="relative mx-auto flex aspect-square w-full max-w-36 items-center justify-center rounded-full border border-white/12"
             style={plateGlow(level)}>
             <div className={clsx("absolute inset-[16%] rounded-full border", n ? "border-orange-200/25" : "border-white/7")} />
             <div className={clsx("absolute inset-[34%] rounded-full border", n ? "border-orange-200/15" : "border-white/4")} />
@@ -38,7 +43,9 @@ export function Ceran({ levels }: { levels: Partial<Record<PlateName, string | n
               <div className={clsx("font-display font-semibold leading-none", n ? "text-3xl text-orange-50" : "text-xl text-faint")}>
                 {level ?? "?"}
               </div>
-              <div className={clsx("mt-1 text-[11px]", n ? "text-orange-100/70" : "text-faint")}>{capitalize(t(`plate.${plate}`))}</div>
+              {n > 0 && since?.[plate] && (
+                <div className="mt-1.5 text-xs tabular-nums text-orange-100/80">{t("status.plateSince", { time: clock(since[plate]) })}</div>
+              )}
             </div>
           </div>
         );

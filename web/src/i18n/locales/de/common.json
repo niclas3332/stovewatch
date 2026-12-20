@@ -32,12 +32,9 @@
     "none": "–"
   },
   "status": {
-    "photo": "Herd",
-    "photoTaken": "Foto von {{time}}",
     "noCheck": "Noch keine Prüfung seit dem Start.",
     "hob": "Kochfeld",
     "oven": "Backofen",
-    "camera": "Kamera",
     "held": "gerade nicht sichtbar, letzter Stand von {{time}}",
     "lastCheck": "Letzte Prüfung",
     "pictureMode": "Bildmodus",
@@ -46,7 +43,22 @@
     "issues": "Hinweise",
     "cameraState": "Kamera-Zustand",
     "offline": "Kamera nicht erreichbar",
-    "stove": "Kochfeld und Backofen"
+    "personYes": "jemand vor dem Herd",
+    "personNo": "niemand da",
+    "fastShort": "schneller Modus",
+    "lastRun": "Alles aus. Zuletzt an von {{from}} bis {{to}} ({{duration}}).",
+    "allOff": "Alles aus.",
+    "runSince": "an seit {{time}}",
+    "plateSince": "seit {{time}}",
+    "log": {
+      "hob_on": "Kochfeld an",
+      "hob_off": "Kochfeld aus",
+      "oven_on": "Backofen an",
+      "oven_off": "Backofen aus",
+      "level": "{{plate}}: {{from}} → {{to}}",
+      "oven_temp": "Backofen: {{from}} → {{to}}",
+      "oven_mode": "Backofen: {{from}} → {{to}}"
+    }
   },
   "camera": {
     "in_place": "an ihrem Platz",

@@ -1,11 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import clsx from "clsx";
+import { Camera, Clock, Eye, EyeOff, User, Zap } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Card, ErrorText, Loading, OnOff, Row } from "../components/ui";
-import { api, type PlateName, type Status } from "../lib/api";
-import { clock, clockSeconds, duration } from "../lib/format";
-import { useStove } from "../lib/stove";
+import { Badge, ErrorText, Loading } from "../components/ui";
 import { Ceran, KnobPanel } from "../components/Stove";
+import { api, type HistoryEvent, type PlateName, type Status } from "../lib/api";
+import { clock, clockSeconds, duration } from "../lib/format";
+import { capitalize, plateOf, useStove } from "../lib/stove";
+
+/** Latest run of the stove (GET /api/run): from the first "on" until everything is off again. */
+type Run = { active: boolean; start: string; end: string | null; minutes: number; events: HistoryEvent[] } | null;
 
 function useTick(ms: number) {
   const [n, setN] = useState(0);
@@ -17,72 +22,124 @@ function useTick(ms: number) {
 }
 
 export default function StatusPage() {
-  const { t } = useTranslation();
   const q = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status"), refetchInterval: 3000 });
   const tick = useTick(5000); // new photo every 5 s
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <Card title={t("status.photo")} right={q.data && <span className="text-xs text-muted">{t("status.photoTaken", { time: clockSeconds(q.data.time) })}</span>}>
-        <img src={`/api/photo?t=${tick}`} alt={t("status.photo")} className="w-full rounded-lg bg-raised" />
-      </Card>
-      <div className="space-y-4">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <section className="rounded-xl border border-line bg-panel p-2">
+        <img src={`/api/photo?t=${tick}`} alt="" className="w-full rounded-lg bg-raised" />
+        {q.data && <CameraFacts s={q.data} />}
+      </section>
+      <div>
         {q.isPending && <Loading />}
         {q.isError && <ErrorText error={q.error} />}
-        {q.data && <Details s={q.data} />}
+        {q.data && <StoveCard s={q.data} />}
       </div>
     </div>
   );
 }
 
-function Details({ s }: { s: Status }) {
+function Fact({ icon, title, children, warn }: { icon: ReactNode; title: string; children: ReactNode; warn?: boolean }) {
+  return (
+    <span title={title} className={clsx("flex items-center gap-1.5", warn ? "text-heat" : "text-muted")}>
+      <span className="[&>svg]:size-3.5">{icon}</span>
+      {children}
+    </span>
+  );
+}
+
+/** Camera state in one line under the photo; the icons carry the meaning, the tooltip names it. */
+function CameraFacts({ s }: { s: Status }) {
+  const { t } = useTranslation();
+  const issues = (s.issues ?? []).filter((i) => i !== "person_in_front");
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-2 pb-1 pt-2.5 text-sm">
+      <Fact icon={<Clock />} title={t("status.lastCheck")}>{clockSeconds(s.time)}</Fact>
+      <Fact icon={<Camera />} title={t("status.cameraState")} warn={s.camera_offline || s.camera !== "in_place"}>
+        {s.camera_offline ? t("status.offline") : t(`camera.${s.camera ?? "unknown"}`)}
+      </Fact>
+      <Fact icon={s.mode === "color" ? <Eye /> : <EyeOff />} title={t("status.pictureMode")}>
+        {s.mode ? t(`picture.${s.mode}`) : t("common.none")}
+      </Fact>
+      <Fact icon={<User />} title={t("status.person")}>
+        {s.person == null ? t("common.unknown") : s.person ? t("status.personYes") : t("status.personNo")}
+      </Fact>
+      {s.fast && <Fact icon={<Zap />} title={t("status.fast")}>{t("status.fastShort")}</Fact>}
+      {issues.map((i) => <Badge key={i} tone="warm">{t(`issue.${i}`, { defaultValue: i })}</Badge>)}
+    </div>
+  );
+}
+
+function StoveCard({ s }: { s: Status }) {
   const { t } = useTranslation();
   const stove = useStove().data;
+  const run = useQuery({ queryKey: ["run"], queryFn: () => api<Run>("/api/run"), refetchInterval: 5000 }).data;
   const hob = s.hob;
   const oven = s.oven;
   const levels: Partial<Record<PlateName, string | null>> = {};
-  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) levels[plate] = hob?.levels?.[knob] ?? null;
-  const tempLabel = (v: string | null) => (v == null ? t("common.none") : v === "max" || v === "0" ? v : `${v} °C`);
-  const line = (part: "hob" | "oven", p: Status["hob"] | Status["oven"]) => (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 text-sm">
-      <span className="flex items-center gap-2">
-        <span className="font-medium">{t(`status.${part}`)}</span>
-        <OnOff value={p?.on} />
-      </span>
-      <span className="text-right">
-        {p?.on && p.since && (
-          <span className="text-warm">{t("common.since", { time: clock(p.since) })} · {t("common.running", { duration: duration(p.minutes) })}</span>
-        )}
-        {part === "oven" && p?.on && oven?.temp && <span className="ml-2 text-muted">{tempLabel(oven.temp)}</span>}
-        {p?.held && p.last_seen && <span className="block text-xs text-muted">{t("status.held", { time: clock(p.last_seen) })}</span>}
-      </span>
-    </div>
-  );
+  const since: Partial<Record<PlateName, string | undefined>> = {};
+  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) {
+    levels[plate] = hob?.levels?.[knob] ?? null;
+    since[plate] = hob?.level_since?.[knob];
+  }
+  const held = [hob, oven].find((p) => p?.held && p.last_seen);
   return (
-    <>
-      <Card title={t("status.stove")}>
-        <div className="space-y-2">
-          <Ceran levels={levels} />
-          <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} />
-        </div>
-        <div className="mt-3 divide-y divide-line">
-          {line("hob", hob)}
-          {line("oven", oven)}
-        </div>
-      </Card>
-      <Card title={t("status.camera")}>
-        {s.camera_offline && <p className="mb-2 text-sm text-heat">{t("status.offline")}</p>}
-        <Row label={t("status.lastCheck")}>{clockSeconds(s.time)}</Row>
-        <Row label={t("status.cameraState")}>{t(`camera.${s.camera ?? "unknown"}`)}</Row>
-        <Row label={t("status.pictureMode")}>{s.mode ? t(`picture.${s.mode}`) : t("common.none")}</Row>
-        <Row label={t("status.person")}>{s.person == null ? t("common.unknown") : s.person ? t("common.yes") : t("common.no")}</Row>
-        <Row label={t("status.fast")}>{s.fast ? t("common.on") : t("common.off")}</Row>
-        {s.issues?.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {s.issues.map((i) => <Badge key={i} tone="warm">{t(`issue.${i}`, { defaultValue: i })}</Badge>)}
-          </div>
-        )}
-      </Card>
-    </>
+    <section className="space-y-3 rounded-xl border border-line bg-panel p-3">
+      <Ceran levels={levels} since={since} />
+      <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} />
+      {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}
+      <RunLog run={run} />
+    </section>
+  );
+}
+
+const EVENT_TONE: Record<string, string> = {
+  hob_on: "bg-heat",
+  oven_on: "bg-heat",
+  hob_off: "bg-signal",
+  oven_off: "bg-signal",
+};
+
+/** Every change of the current run, newest first, with the exact time. */
+function RunLog({ run }: { run: Run | undefined }) {
+  const { t } = useTranslation();
+  const stove = useStove().data;
+  const value = (e: HistoryEvent, v?: string) =>
+    e.event === "oven_mode" ? t(`ovenMode.${v}`, { defaultValue: v ?? "–" })
+      : e.event === "oven_temp" && v && v !== "0" && v !== "max" ? `${v} °C` : (v ?? "–");
+  const text = (e: HistoryEvent) => {
+    const plate = plateOf(stove, e.knob);
+    return t(`status.log.${e.event}`, {
+      defaultValue: e.event,
+      plate: plate ? capitalize(t(`plate.${plate}`)) : e.knob,
+      from: value(e, e.from),
+      to: value(e, e.to),
+    });
+  };
+  if (run === undefined) return null;
+  if (run === null || !run.active) {
+    return (
+      <p className="px-1 text-sm text-muted">
+        {run ? t("status.lastRun", { from: clock(run.start), to: clock(run.end), duration: duration(run.minutes) }) : t("status.allOff")}
+      </p>
+    );
+  }
+  return (
+    <div className="rounded-lg bg-raised">
+      <div className="flex items-baseline justify-between gap-3 px-3 pt-2.5">
+        <span className="font-display text-lg font-semibold text-warm">{duration(run.minutes)}</span>
+        <span className="text-sm text-muted">{t("status.runSince", { time: clock(run.start) })}</span>
+      </div>
+      <ol className="max-h-56 overflow-y-auto px-3 pb-2.5 pt-1.5 text-sm">
+        {[...run.events].reverse().map((e, i) => (
+          <li key={`${e.time}-${i}`} className="flex items-baseline gap-3 py-0.5">
+            <span className="tabular-nums text-faint">{clockSeconds(e.time)}</span>
+            <span className={clsx("size-1.5 shrink-0 self-center rounded-full", EVENT_TONE[e.event] ?? "bg-warm")} />
+            <span>{text(e)}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
