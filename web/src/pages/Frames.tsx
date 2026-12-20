@@ -210,7 +210,7 @@ function Viewer({ frames, file, onMove, onClose }: {
           </div>
 
           <KnobPanel stove={stove} levels={f.levels} ovenTemp={f.oven_temp} ovenMode={f.oven_mode}
-            lamps={{ hob: f.lamps?.hob, oven: f.lamps?.oven }} />
+            lamps={Object.entries(stove?.lamps ?? {}).map(([name, l]) => ({ name, ...l, on: f.lamps?.[name] }))} />
 
           <div className="flex items-start gap-3">
             <dl className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
@@ -227,7 +227,7 @@ function Viewer({ frames, file, onMove, onClose }: {
                 {f.camera ? t(`camera.${f.camera}`, { defaultValue: f.camera }) : t("common.none")}
               </dd>
             </dl>
-            <OvenWindow lit={f.oven_window?.lit} ratio={f.oven_window?.ratio} />
+            {stove?.oven_window && <OvenWindow lit={f.oven_window?.lit} ratio={f.oven_window?.ratio} />}
           </div>
           {issues.length > 0 && (
             <div className="flex flex-wrap gap-1">
