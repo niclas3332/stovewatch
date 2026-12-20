@@ -4,7 +4,7 @@ import { Camera, Clock, Eye, EyeOff, User, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
-import { Ceran, KnobPanel } from "../components/Stove";
+import { Ceran, KnobPanel, OvenWindow } from "../components/Stove";
 import { api, type HistoryEvent, type PlateName, type Status } from "../lib/api";
 import { clock, clockSeconds, duration } from "../lib/format";
 import { capitalize, plateOf, useStove } from "../lib/stove";
@@ -95,9 +95,15 @@ function StoveCard({ s }: { s: Status }) {
   return (
     <section className="space-y-3 rounded-xl border border-line bg-panel p-3">
       <Ceran levels={levels} since={since} />
-      <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} />
-      {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}
-      <RunLog run={run} />
+      <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode}
+        lamps={{ hob: s.lamps?.hob?.on, oven: s.lamps?.oven?.on }} />
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1 space-y-3">
+          {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}
+          <RunLog run={run} />
+        </div>
+        <OvenWindow lit={s.oven_window?.lit} ratio={s.oven_window?.ratio} />
+      </div>
     </section>
   );
 }

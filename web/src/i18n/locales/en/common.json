@@ -59,6 +59,19 @@
       "level": "{{plate}}: {{from}} → {{to}}",
       "oven_temp": "Oven: {{from}} → {{to}}",
       "oven_mode": "Oven: {{from}} → {{to}}"
+    },
+    "lamp": {
+      "hob": "Hob indicator lamp",
+      "oven": "Oven indicator lamp",
+      "on": "lit",
+      "off": "off",
+      "unknown": "not detected"
+    },
+    "ovenLight": {
+      "title": "Oven light (brightness of the glass)",
+      "on": "Oven light on",
+      "off": "Oven light off",
+      "unknown": "Oven light ?"
     }
   },
   "camera": {

@@ -54,6 +54,28 @@ export function Ceran({ levels, since }: {
   );
 }
 
+const lampState = (on: boolean | null | undefined) => (on ? "on" : on === false ? "off" : "unknown");
+
+/** Small oven window: warm light when the camera sees the oven lamp through the glass. */
+export function OvenWindow({ lit, ratio }: { lit: boolean | null | undefined; ratio?: number }) {
+  const { t } = useTranslation();
+  const state = lampState(lit);
+  return (
+    <div className="flex w-28 shrink-0 flex-col items-center gap-1" title={`${t("status.ovenLight.title")}${ratio != null ? `: ${ratio}` : ""}`}>
+      <div className="w-full rounded-lg border border-white/10 bg-[linear-gradient(180deg,#2f333a_0%,#24272d_100%)] p-1.5">
+        <div className={clsx("relative h-12 overflow-hidden rounded-md border",
+          lit ? "border-amber-200/30 bg-[radial-gradient(ellipse_at_50%_30%,#ffd98a_0%,#f0a040_45%,#7a3a10_100%)] shadow-[0_0_18px_rgba(255,180,80,0.45)]"
+            : "border-black/50 bg-[linear-gradient(160deg,#15171a_0%,#0b0c0e_60%,#15171a_100%)]",
+          lit == null && "opacity-50")}>
+          <div className="absolute inset-0 bg-[linear-gradient(120deg,transparent_35%,rgba(255,255,255,0.07)_45%,transparent_55%)]" />
+          <div className="absolute inset-x-2 top-1/2 h-px bg-black/25" />
+        </div>
+      </div>
+      <span className={clsx("text-xs", lit ? "text-warm" : "text-muted")}>{t(`status.ovenLight.${state}`)}</span>
+    </div>
+  );
+}
+
 /** Small 2×2 symbol like the one printed above each hob knob: the plate this knob switches is filled. */
 function PlateSymbol({ plate }: { plate: PlateName }) {
   return (
@@ -124,26 +146,41 @@ function KnobSlot({ icon, dial, value, text, hot }: {
   );
 }
 
-/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. */
-export function KnobPanel({ stove, levels, ovenTemp, ovenMode }: {
+/** Red indicator lamp of the panel as the camera saw it (null = not detected). */
+function Lamp({ on, title }: { on: boolean | null | undefined; title: string }) {
+  return (
+    <span title={title} aria-label={title} role="img"
+      className={clsx("absolute left-1/2 top-0 size-2.5 -translate-x-1/2 rounded-full",
+        on ? "bg-[#ff3b2f] shadow-[0_0_10px_3px_rgba(255,59,47,0.65)] ring-1 ring-[#ffb4a8]/60"
+          : on === false ? "bg-[#4a1d1b] ring-1 ring-black/40"
+            : "bg-white/10 ring-1 ring-white/25")} />
+  );
+}
+
+/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. The two red
+ * lamps sit where they are on the panel: between the oven knobs and between hob knobs 2 and 3. */
+export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
   stove: Stove | undefined;
   levels: Record<string, string | null | undefined>;
   ovenTemp: string | null | undefined;
   ovenMode: string | null | undefined;
+  lamps?: { hob?: boolean | null; oven?: boolean | null };
 }) {
   const { t } = useTranslation();
   const dials = stove?.dials;
   const ovenHot = !!ovenMode && ovenMode !== "off";
   return (
     <div className="flex items-start gap-3 rounded-xl border-t border-white/15 bg-[linear-gradient(180deg,#3a3f47_0%,#2b2f36_55%,#24272d_100%)] px-3 py-3 shadow-inner">
-      <div className="flex flex-[2] gap-1">
+      <div className="relative flex flex-[2] gap-1">
+        {lamps && <Lamp on={lamps.oven} title={`${t("status.lamp.oven")}: ${t(`status.lamp.${lampState(lamps.oven)}`)}`} />}
         <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
           text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
         <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
           text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
           hot={!!ovenTemp && ovenTemp !== "0"} />
       </div>
-      <div className="flex flex-[4] gap-1">
+      <div className="relative flex flex-[4] gap-1">
+        {lamps && <Lamp on={lamps.hob} title={`${t("status.lamp.hob")}: ${t(`status.lamp.${lampState(lamps.hob)}`)}`} />}
         {Object.entries(stove?.plates ?? {}).map(([knob, plate]) => {
           const level = levels[knob];
           return (

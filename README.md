@@ -140,8 +140,9 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
 
 - **Status**: current stove photo with the camera state in one line below; the stove drawn as hob (four round
   plates, glowing with the level, "since" time per plate) and control panel (all six knobs at their read position,
-  angles from `layout.toml`); below a log of the current run (`/api/run`: from the first "on" until everything is
-  off) with the exact time of every change
+  angles from `layout.toml`, the two red indicator lamps where they sit on the panel, lit as detected); below a
+  log of the current run (`/api/run`: from the first "on" until everything is off) with the exact time of every
+  change, and a small oven window that glows when the oven light is seen through the glass
 - **Recordings**: every saved full frame of a day (`/api/frames`, `/api/frames/<YYYYMMDD>`), grouped by hour,
   filter stove on / person / notes; viewer with the whole picture or the control panel with the detection drawn in,
   and the knob positions read at that moment

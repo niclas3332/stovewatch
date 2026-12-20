@@ -73,6 +73,8 @@ export type Status = {
   hob: HobSummary;
   oven: OvenSummary;
   knobs?: Record<string, KnobInfo>;
+  lamps?: Partial<Record<"hob" | "oven", { on: boolean | null; peak?: number; contrast?: number }>>; // red indicator lamps
+  oven_window?: { lit: boolean | null; brightness?: number; ratio?: number }; // oven light through the glass
 };
 
 export type HistoryEvent = {

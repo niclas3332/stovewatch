@@ -59,6 +59,19 @@
       "level": "{{plate}}: {{from}} → {{to}}",
       "oven_temp": "Backofen: {{from}} → {{to}}",
       "oven_mode": "Backofen: {{from}} → {{to}}"
+    },
+    "lamp": {
+      "hob": "Kontrolllampe Kochfeld",
+      "oven": "Kontrolllampe Backofen",
+      "on": "leuchtet",
+      "off": "aus",
+      "unknown": "nicht erkannt"
+    },
+    "ovenLight": {
+      "title": "Backofenlicht (Helligkeit der Scheibe)",
+      "on": "Ofenlicht an",
+      "off": "Ofenlicht aus",
+      "unknown": "Ofenlicht ?"
     }
   },
   "camera": {
