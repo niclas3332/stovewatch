@@ -52,7 +52,12 @@ function Fact({ icon, title, children, warn }: { icon: ReactNode; title: string;
 /** Camera state in one line under the photo; the icons carry the meaning, the tooltip names it. */
 function CameraFacts({ s }: { s: Status }) {
   const { t } = useTranslation();
-  const issues = (s.issues ?? []).filter((i) => i !== "person_in_front");
+  // issues the camera fact already shows are not repeated as a badge
+  const shown = new Set(["person_in_front"]);
+  if (s.camera_offline) shown.add("camera_offline");
+  if (s.camera === "no_picture") shown.add("no_picture");
+  if (s.camera === "moved") shown.add("camera_moved");
+  const issues = (s.issues ?? []).filter((i) => !shown.has(i));
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 px-2 pb-1 pt-2.5 text-sm">
       <Fact icon={<Clock />} title={t("status.lastCheck")}>{clockSeconds(s.time)}</Fact>
