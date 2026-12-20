@@ -181,7 +181,7 @@ def test_learn_api(tmp_path):
     c = calib()
     learning = Learning(c, tmp_path / "state", None)
     client = TestClient(
-        create_app(LiveState(), c, "u", "p", tmp_path / "state", tmp_path / "cap", None, learning)
+        create_app(LiveState(), c, "u", "p", tmp_path / "state", tmp_path / "cap", None, learning=learning)
     )
     assert client.post("/api/login", json={"username": "u", "password": "p"}).status_code == 200
     r = client.get("/api/learn").json()

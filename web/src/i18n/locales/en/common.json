@@ -75,6 +75,14 @@
       "on": "Oven light on",
       "off": "Oven light off",
       "unknown": "Oven light ?"
+    },
+    "sound": {
+      "listen": "Listen in",
+      "stop": "Sound off",
+      "connecting": "Connecting to the microphone …",
+      "live": "Live sound from the kitchen",
+      "error": "No sound from the camera. Try again?",
+      "hint": "Quiet sounds are made louder automatically."
     }
   },
   "camera": {

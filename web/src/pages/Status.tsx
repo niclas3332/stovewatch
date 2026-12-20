@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Camera, Clock, Eye, EyeOff, User, Zap } from "lucide-react";
+import { Camera, Clock, Eye, EyeOff, LoaderCircle, User, Volume2, VolumeX, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
@@ -30,12 +30,46 @@ export default function StatusPage() {
       <section className="rounded-xl border border-line bg-panel p-2">
         <img src={`/api/photo?t=${tick}`} alt="" className="w-full rounded-lg bg-raised" />
         {q.data && <CameraFacts s={q.data} />}
+        <KitchenSound />
       </section>
       <div>
         {q.isPending && <Loading />}
         {q.isError && <ErrorText error={q.error} />}
         {q.data && <StoveCard s={q.data} />}
       </div>
+    </div>
+  );
+}
+
+/** Live sound of the camera microphone (GET /api/audio, MP3). Only connected while switched on. */
+function KitchenSound() {
+  const { t } = useTranslation();
+  const [on, setOn] = useState(false);
+  const [state, setState] = useState<"connecting" | "live" | "error">("connecting");
+  const [session, setSession] = useState(0); // new URL per start: no cached, stale stream
+  const start = () => { setState("connecting"); setSession((n) => n + 1); setOn(true); };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 pt-2">
+      <button onClick={() => (on ? setOn(false) : start())}
+        className={clsx("flex h-9 items-center gap-2 rounded-lg px-3 text-sm ring-1",
+          on ? "bg-signal/15 text-ink ring-signal/40" : "text-muted ring-line hover:text-ink")}>
+        {on ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+        {on ? t("status.sound.stop") : t("status.sound.listen")}
+      </button>
+      {on && (
+        <span className={clsx("flex items-center gap-1.5 text-sm", state === "error" ? "text-warm" : "text-muted")}>
+          {state === "connecting" && <LoaderCircle className="size-3.5 animate-spin" />}
+          {state === "live" && <span className="size-2 animate-pulse rounded-full bg-heat" />}
+          {state === "error" ? (
+            <button onClick={start} className="underline-offset-2 hover:underline">{t("status.sound.error")}</button>
+          ) : t(`status.sound.${state}`)}
+        </span>
+      )}
+      {on && state === "live" && <span className="text-xs text-faint">{t("status.sound.hint")}</span>}
+      {on && state !== "error" && (
+        <audio key={session} src={`/api/audio?s=${session}`} autoPlay
+          onPlaying={() => setState("live")} onWaiting={() => setState("connecting")} onError={() => setState("error")} onEnded={() => setState("error")} />
+      )}
     </div>
   );
 }

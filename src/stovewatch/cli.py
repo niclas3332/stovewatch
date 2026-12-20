@@ -260,7 +260,15 @@ def cmd_watch(args: argparse.Namespace) -> None:
         learning.wake = publisher.motion.set  # starting a learning phase: check at once, in fast mode
     if args.web_port:
         app = create_app(
-            live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir, learning
+            live,
+            calib,
+            cam.user,
+            cam.password,
+            args.state,
+            args.captures,
+            args.web_dir,
+            camera=cam,
+            learning=learning,
         )
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)

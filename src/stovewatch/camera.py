@@ -251,3 +251,42 @@ class KeyframeStream:
     def _drain(stream, tail: collections.deque) -> None:
         for line in iter(stream.readline, b""):
             tail.append(line.decode(errors="replace").strip())
+
+
+# Sound of the kitchen (the camera microphone, AAC 16 kHz mono) as MP3 for the browser. The microphone is quiet
+# (2026-12-20: mean -43 dB): dynaudnorm lifts quiet sounds like bubbling, highpass drops the hum.
+AUDIO_FILTER = "highpass=f=80,dynaudnorm=f=100:g=7:m=30"  # 0.7 s look-ahead
+
+
+def audio_cmd(cfg: CameraConfig) -> list[str]:
+    """ffmpeg command: sound of the sub stream (no second main stream for the camera) as MP3 on stdout."""
+    sub = CameraConfig(cfg.host, cfg.user, cfg.password, cfg.port, "h264Preview_01_sub", cfg.timeout_s)
+    return [
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-rtsp_transport",
+        "tcp",
+        "-timeout",
+        "10000000",
+        "-fflags",
+        "nobuffer",
+        "-probesize",  # short probe: sound after ~4 s instead of ~8 s
+        "32768",
+        "-analyzeduration",
+        "500000",
+        "-i",
+        sub.rtsp_url(),
+        "-vn",
+        "-af",
+        AUDIO_FILTER,
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "64k",
+        "-flush_packets",
+        "1",
+        "-f",
+        "mp3",
+        "-",
+    ]

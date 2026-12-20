@@ -75,6 +75,14 @@
       "on": "Ofenlicht an",
       "off": "Ofenlicht aus",
       "unknown": "Ofenlicht ?"
+    },
+    "sound": {
+      "listen": "Mithören",
+      "stop": "Ton aus",
+      "connecting": "Verbinde mit dem Mikrofon …",
+      "live": "Live-Ton aus der Küche",
+      "error": "Kein Ton von der Kamera. Nochmal versuchen?",
+      "hint": "Leise Geräusche werden automatisch lauter gemacht."
     }
   },
   "camera": {
