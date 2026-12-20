@@ -1070,6 +1070,14 @@ def create_app(
     """camera: for the live sound (/api/audio); None: no sound. store + calib_dir: setup page (/api/setup).
     plugins: stovewatch.plugins.Plugins, for /api/plugins (None: no plugins). ml: models (/api/ml, corrections)."""
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(setups.SetupError)
+    async def setup_error(request: Request, exc: setups.SetupError):
+        # detail: English text (as every other error); code + params: the setup page shows it in the user's language
+        return JSONResponse(
+            {"detail": str(exc), "code": exc.code, "params": exc.params}, status_code=exc.status
+        )
+
     listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     learning = learning or Learning(calib, state_dir, None)
     secret = _secret(state_dir)
@@ -1644,7 +1652,7 @@ def create_app(
         with live.lock:
             frame = None if live.frame is None else live.frame.copy()
         if frame is None:
-            raise HTTPException(409, "no picture from the camera yet")
+            raise setups.SetupError("no_camera_picture", "no picture from the camera yet", status=409)
         h, w = frame.shape[:2]
         pending.clear()
         pending.update(
@@ -1688,8 +1696,10 @@ def create_app(
             carried = setups.carry_names(data, old) if old else {}
             reserved = {k["name"] for k in (old or {}).get("knobs", [])} | set(known)
             clean = setups.check_setup(data, reserved - set(carried), require_stove=True)
+        except setups.SetupError:
+            raise
         except (ValueError, TypeError, KeyError) as e:
-            raise HTTPException(400, str(e)) from None
+            raise setups.SetupError("bad_value", str(e), part="setup") from None
         report = {
             "knobs": [
                 {
@@ -1706,6 +1716,7 @@ def create_app(
 
     @app.get("/api/setup")
     def setup_state():
+        active = store.active_setup() if store else None
         if setups.is_placeholder(calib):
             data = active_data() or dict(setups.EMPTY_SETUP)  # new installation: nothing marked yet
         else:
@@ -1714,6 +1725,8 @@ def create_app(
                 data = data | {"stove": setups.stove_rel(calib.layout, calib.frame_size)}
         return {
             "setup": data,
+            # which setup the page edits (None: new installation), e.g. to keep an unfinished draft per setup
+            "setup_id": active["id"] if active else None,
             "frame_size": list(calib.frame_size),
             "knobs": knob_data(),
             "learning": learning.active,
@@ -1775,7 +1788,9 @@ def create_app(
         if store is None or calib_dir is None:
             raise HTTPException(400, "setup cannot be changed here (no database or calibration folder)")
         if learning.active:
-            raise HTTPException(409, "a learning run is going on: finish or cancel it first")
+            raise setups.SetupError(
+                "learning_running", "a learning run is going on: finish or cancel it first", status=409
+            )
         clean, report = checked(await request.json())
         if "frame" not in pending:
             take_picture()
@@ -1787,6 +1802,8 @@ def create_app(
                 None if setups.is_placeholder(calib) else calib,
                 learning.default_scales(),
             )
+        except setups.SetupError:
+            raise
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         store.add_setup(clean, reference)

@@ -1,82 +1,210 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Check, ChevronLeft, ChevronRight, ImagePlus, Maximize2, Minimize2, Trash2, TriangleAlert, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, ImagePlus, Maximize2, Minimize2, PenLine, Plus,
+  RotateCcw, Trash2, TriangleAlert, Undo2, X, ZoomIn, ZoomOut,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ErrorText, Loading } from "../components/ui";
 import {
-  api, type KnobType, type LampShows, type Rel, type RelRect, type SetupKnob, type SetupPicture,
+  api, ApiError, type KnobType, type LampShows, type Rel, type RelRect, type SetupKnob, type SetupPicture,
   type SetupReport, type SetupState, type StoveSetup,
 } from "../lib/api";
 import { clockSeconds } from "../lib/format";
-import { closer, fromCrop, inside, knobBand, pictureWidth, rectOf } from "../lib/setupView";
+import {
+  cleanPosition, defaultWindow, draftKey, grabTolerance, growStove, handlePoints, KNOWN_MODES, MODE_DEFAULT,
+  movePosition, parseDraft, plateLevels, problems, radiusAt, radiusHandle, remember, sameSetup, stepOf, STEPS,
+  tapKnob, TEMP_DEFAULT, togglePosition, undo, warnings, type Problem, type Step,
+} from "../lib/setupRules";
+import { closer, editRect, fromCrop, hitRect, knobBand, pictureWidth, RECT_CURSOR, rectOf, type RectMode } from "../lib/setupView";
 
-const STEPS = ["picture", "stove", "panel", "knobs", "lamps", "window", "summary"] as const;
-type Step = (typeof STEPS)[number];
-const MODE_DEFAULT = ["off", "top_bottom_heat", "fan", "grill", "grill_fan"];
-const TEMP_DEFAULT = ["0", "50", "100", "150", "200", "250", "max"];
+const MAX_ZOOM = 8;
+const FULL: RelRect = [0, 0, 1, 1];
 
-type Gesture = { start: Rel; moved: boolean };
+/** tol: how far a touch may be from an edge to grab it, in picture fractions (x, y): ~22 px on touch, 12 with a mouse */
+type Gesture = { start: Rel; moved: boolean; tol: Rel };
+
+/** Where rectangle `r` sits inside view `v`, as CSS percentages (to place a picture of `r` while `v` is shown). */
+function placeIn(r: RelRect, v: RelRect) {
+  const vw = v[2] - v[0];
+  const vh = v[3] - v[1];
+  return {
+    left: `${((r[0] - v[0]) / vw) * 100}%`, top: `${((r[1] - v[1]) / vh) * 100}%`,
+    width: `${((r[2] - r[0]) / vw) * 100}%`, height: `${((r[3] - r[1]) / vh) * 100}%`,
+  };
+}
 
 /** A part of the still picture (full resolution, as sharp as the screen) with an overlay in picture pixels; reports
  * taps and drags in picture fractions. Never taller than most of the screen, so the page can still be scrolled
- * next to it on a phone. */
-function MarkView({ view, size, version, onDown, onMove, onUp, children }: {
+ * next to it on a phone. Zoom/pan (onPinch): two fingers, the mouse wheel (at the cursor), or dragging with the
+ * right mouse button or with Space held. One finger / the left button marks. While the view changes, the last
+ * sharp picture stays in place (scaled) on top of a small picture of the whole frame, and the new cut-out is loaded
+ * when the view rests for a moment. */
+function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch, cursor, children }: {
   view: RelRect;
   size: [number, number];
   version: number;
-  onDown?: (p: Rel) => void;
+  onDown?: (p: Rel, g: Gesture) => void;
   onMove?: (p: Rel, g: Gesture) => void;
   onUp?: (p: Rel, g: Gesture) => void;
-  children?: ReactNode;
+  onCancel?: () => void; // a second finger came: the one-finger gesture is dropped
+  onPinch?: (factor: number, at: Rel, pan: Rel) => void; // zoom by factor around `at`, then move the view by `pan`
+  cursor?: (p: Rel, tol: Rel) => string; // mouse pointer while hovering (e.g. resize arrows on an edge)
+  /** the overlay; unit = picture pixels per screen pixel (for handles of a fixed screen size) */
+  children?: ReactNode | ((unit: number) => ReactNode);
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const gesture = useRef<(Gesture & { sx: number; sy: number }) | null>(null);
+  const fingers = useRef(new Map<number, [number, number]>());
+  const pinch = useRef<{ dist: number; mid: [number, number] } | null>(null);
+  const panning = useRef<[number, number] | null>(null); // right button / Space: last pointer position
+  const space = useRef(false);
+  const hover = useRef(false);
+  const latest = useRef({ view, onPinch });
+  latest.current = { view, onPinch };
   const [shown, setShown] = useState(800);
+  const [loaded, setLoaded] = useState<RelRect>(view);
+  const key = view.map((v) => v.toFixed(4)).join(",");
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setShown(Math.round(e.contentRect.width)));
     ro.observe(el);
-    return () => ro.disconnect();
+    // mouse wheel: zoom at the cursor; only over the picture (the page scrolls everywhere else)
+    const onWheel = (e: WheelEvent) => {
+      const { view: v, onPinch: zoomAt } = latest.current;
+      const r = svg.current?.getBoundingClientRect();
+      if (!zoomAt || !r || !r.width) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      zoomAt(factor, fromCrop([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], v), [0, 0]);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    // Space held over the picture: dragging pans (and the page does not scroll)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== " " || !hover.current) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")) return;
+      e.preventDefault();
+      space.current = e.type === "keydown";
+      if (svg.current) svg.current.style.cursor = space.current ? "grab" : "";
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+    };
   }, []);
+  useEffect(() => {
+    const id = setTimeout(() => setLoaded(key.split(",").map(Number) as RelRect), 250);
+    return () => clearTimeout(id);
+  }, [key]);
   const [W, H] = size;
   const [vx, vy, vx1, vy1] = [view[0] * W, view[1] * H, view[2] * W, view[3] * H];
   const ratio = (vx1 - vx) / Math.max(1, vy1 - vy);
-  const at = (e: React.PointerEvent): Rel => {
+  const tolOf = (e: React.PointerEvent): Rel => {
+    const r = svg.current?.getBoundingClientRect();
+    const px = e.pointerType === "mouse" ? 12 : 22;
+    if (!r || !r.width || !r.height) return [0.01, 0.01];
+    return [(px / r.width) * (view[2] - view[0]), (px / r.height) * (view[3] - view[1])];
+  };
+  const atXY = (x: number, y: number): Rel => {
     const r = svg.current?.getBoundingClientRect();
     if (!r || !r.width || !r.height) return [0, 0];
-    return fromCrop([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height], view);
+    return fromCrop([(x - r.left) / r.width, (y - r.top) / r.height], view);
   };
-  const w = pictureWidth(shown, window.devicePixelRatio || 1, view, size);
-  const src = `/api/setup/picture?rect=${view.map((v) => v.toFixed(4)).join(",")}&w=${w}&v=${version}`;
+  const at = (e: React.PointerEvent): Rel => atXY(e.clientX, e.clientY);
+  const twoFingers = () => {
+    const [a, b] = [...fingers.current.values()];
+    return { dist: Math.hypot(a[0] - b[0], a[1] - b[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as [number, number] };
+  };
+  const lw = pictureWidth(shown, window.devicePixelRatio || 1, loaded, size);
+  const src = `/api/setup/picture?rect=${loaded.map((v) => v.toFixed(4)).join(",")}&w=${lw}&v=${version}`;
+  const zoomedIn = view[2] - view[0] < 0.999 || view[3] - view[1] < 0.999;
   return (
     <div ref={box} className="relative mx-auto overflow-hidden rounded-xl border border-line bg-raised"
-      style={{ aspectRatio: `${vx1 - vx} / ${vy1 - vy}`, width: `min(100%, calc(72vh * ${ratio.toFixed(4)}))` }}>
-      <img src={src} alt="" draggable={false} className="absolute inset-0 size-full select-none object-fill" />
+      style={{ aspectRatio: `${vx1 - vx} / ${vy1 - vy}`, width: `min(100%, calc(62vh * ${ratio.toFixed(4)}))` }}
+      onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}>
+      {zoomedIn && onPinch && (
+        <img src={`/api/setup/picture?w=1200&v=${version}`} alt="" draggable={false}
+          className="absolute max-w-none select-none" style={placeIn(FULL, view)} />
+      )}
+      <img src={src} alt="" draggable={false} className="absolute max-w-none select-none" style={placeIn(loaded, view)} />
       <svg ref={svg} viewBox={`${vx} ${vy} ${vx1 - vx} ${vy1 - vy}`} preserveAspectRatio="none"
         className="absolute inset-0 size-full touch-none"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
+          if (e.pointerType === "mouse" && (e.button === 2 || space.current)) {
+            panning.current = [e.clientX, e.clientY];
+            e.currentTarget.style.cursor = "grabbing";
+            return;
+          }
+          if (e.button !== 0) return;
+          fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+          if (fingers.current.size >= 2) {
+            // two fingers: zoom/pan, never a mark
+            if (gesture.current) onCancel?.();
+            gesture.current = null;
+            pinch.current = onPinch ? twoFingers() : null;
+            return;
+          }
           const p = at(e);
-          gesture.current = { start: p, moved: false, sx: e.clientX, sy: e.clientY };
-          onDown?.(p);
+          gesture.current = { start: p, moved: false, tol: tolOf(e), sx: e.clientX, sy: e.clientY };
+          onDown?.(p, gesture.current);
         }}
         onPointerMove={(e) => {
+          if (panning.current) {
+            const before = atXY(...panning.current);
+            const after = at(e);
+            onPinch?.(1, before, [before[0] - after[0], before[1] - after[1]]);
+            panning.current = [e.clientX, e.clientY];
+            return;
+          }
+          if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+          if (pinch.current && fingers.current.size >= 2) {
+            const now = twoFingers();
+            const prev = pinch.current;
+            const before = atXY(...prev.mid);
+            const after = atXY(...now.mid);
+            onPinch?.(now.dist / Math.max(1, prev.dist), before, [before[0] - after[0], before[1] - after[1]]);
+            pinch.current = now;
+            return;
+          }
           const g = gesture.current;
-          if (!g) return;
+          if (!g) {
+            if (cursor && e.pointerType === "mouse" && !space.current) e.currentTarget.style.cursor = cursor(at(e), tolOf(e));
+            return;
+          }
           if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 6) g.moved = true;
           if (g.moved) onMove?.(at(e), g);
         }}
         onPointerUp={(e) => {
+          if (panning.current) {
+            panning.current = null;
+            e.currentTarget.style.cursor = space.current ? "grab" : "";
+            return;
+          }
+          fingers.current.delete(e.pointerId);
+          if (fingers.current.size < 2) pinch.current = null;
           const g = gesture.current;
           gesture.current = null;
           if (g) onUp?.(at(e), g);
         }}
-        onPointerCancel={() => { gesture.current = null; }}>
-        {children}
+        onPointerCancel={(e) => {
+          panning.current = null;
+          fingers.current.delete(e.pointerId);
+          if (fingers.current.size < 2) pinch.current = null;
+          if (gesture.current) onCancel?.();
+          gesture.current = null;
+        }}>
+        {typeof children === "function" ? children((vx1 - vx) / Math.max(1, shown)) : children}
       </svg>
     </div>
   );
@@ -99,24 +227,43 @@ function Segmented<T extends string>({ value, options, onChange }: {
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** A labelled group of controls (a div: a <label> around buttons would press the first button on a tap). */
+function Group({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm text-muted">{label}</span>
+    <div className="space-y-1.5">
+      <span className="block text-sm text-muted">{label}</span>
       {children}
       {hint && <span className="block text-xs text-faint">{hint}</span>}
-    </label>
+    </div>
   );
 }
 
 const inputClass = "h-11 w-full rounded-lg border border-line bg-page px-3 text-base";
+const ghostButton = "flex h-10 items-center gap-2 rounded-lg px-3 text-sm text-muted hover:text-ink";
+
+/** The text of a problem in the user's language (API code or page rule), the English API text if unknown. */
+function useProblemText() {
+  const { t } = useTranslation();
+  return (p: Problem, fallback?: string) => {
+    const params: Record<string, string | number> = { ...p.params };
+    if (typeof params.kind === "string") params.kind = t(`setup.type.${params.kind}`);
+    if (typeof params.part === "string") params.part = t(`setup.part.${params.part}`, { defaultValue: String(params.part) });
+    return t(`setup.err.${p.code}`, { ...params, defaultValue: fallback ?? p.code });
+  };
+}
+
+const problemOf = (e: unknown): Problem | null =>
+  e instanceof ApiError && e.code ? { code: e.code, params: e.params } : null;
 
 export default function Setup() {
   const { t } = useTranslation();
+  const problemText = useProblemText();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["setup"], queryFn: () => api<SetupState>("/api/setup"), refetchOnWindowFocus: false });
   const [draft, setDraft] = useState<StoveSetup | null>(null);
-  const [step, setStep] = useState<Step>("picture");
+  const [past, setPast] = useState<StoveSetup[]>([]);
+  const [restored, setRestored] = useState<string | null>(null); // time of a draft restored from the browser
+  const [step, setStep] = useState<Step>("stove");
   const [version, setVersion] = useState(0);
   const [picture, setPicture] = useState<SetupPicture | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -124,14 +271,12 @@ export default function Setup() {
   const [zoom, setZoom] = useState(1);
   const [focus, setFocus] = useState<Rel | null>(null);
   const [drawing, setDrawing] = useState<RelRect | null>(null);
-  const drag = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (q.data && !draft) {
-      setDraft(structuredClone(q.data.setup));
-      setPicture(q.data.picture);
-    }
-  }, [q.data, draft]);
+  const [dragging, setDragging] = useState(false);
+  const [redraw, setRedraw] = useState(false);
+  const drag = useRef<{ kind: "move" | "radius" | "add" | "none"; i: number } | null>(null);
+  const rectEdit = useRef<{ mode: RectMode; orig: RelRect | null } | null>(null);
+  const recorded = useRef(false); // this gesture already put the state before it into the undo history
+  const autoTaken = useRef(false);
 
   const take = useMutation({
     mutationFn: () => api<SetupPicture>("/api/setup/picture", { method: "POST" }),
@@ -143,130 +288,122 @@ export default function Setup() {
   const apply = useMutation({
     mutationFn: (s: StoveSetup) => api<SetupReport>("/api/setup/apply", { method: "POST", body: JSON.stringify({ setup: s }) }),
     onSuccess: (r) => {
+      try { localStorage.removeItem(draftKey(q.data?.setup_id ?? null)); } catch { /* no storage */ }
       setDraft(structuredClone(r.setup));
+      setPast([]);
+      setRestored(null);
       qc.invalidateQueries({ queryKey: ["setup"] });
       qc.invalidateQueries({ queryKey: ["learn"] });
     },
   });
 
+  // first load: the draft from the browser if there is one (reload, locked phone), else the active setup
+  useEffect(() => {
+    if (!q.data || draft) return;
+    let saved = null;
+    try { saved = parseDraft(localStorage.getItem(draftKey(q.data.setup_id))); } catch { /* no storage */ }
+    if (saved && !sameSetup(saved.draft, q.data.setup)) {
+      setDraft(saved.draft);
+      setStep(saved.step);
+      setRestored(saved.saved);
+    } else {
+      setDraft(structuredClone(q.data.setup));
+    }
+    setPicture(q.data.picture);
+  }, [q.data, draft]);
+  // keep the unfinished draft in the browser
+  useEffect(() => {
+    if (!q.data || !draft || apply.isSuccess) return;
+    try {
+      const key = draftKey(q.data.setup_id);
+      if (sameSetup(draft, q.data.setup)) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify({ draft, step, saved: new Date().toISOString() }));
+    } catch { /* no storage */ }
+  }, [draft, step, q.data, apply.isSuccess]);
+  // new installation: no still picture yet -> take one at once
+  const takeMutate = take.mutate;
+  useEffect(() => {
+    if (q.data && !q.data.picture && !autoTaken.current) {
+      autoTaken.current = true;
+      takeMutate();
+    }
+  }, [q.data, takeMutate]);
+
   const checkMutate = check.mutate;
   useEffect(() => {
-    if (step === "summary" && draft) checkMutate(draft);
+    if (step === "review" && draft && !problems(draft).length) checkMutate(draft);
   }, [step, draft, checkMutate]);
-  useEffect(() => { setSelected(null); setWhole(false); setZoom(1); setFocus(null); }, [step]);
+  useEffect(() => { setSelected(null); setWhole(false); setZoom(1); setFocus(null); setRedraw(false); }, [step]);
+
+  // Ctrl/Cmd+Z: undo (not while typing)
+  const undoRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && tag !== "INPUT" && tag !== "TEXTAREA") {
+        e.preventDefault();
+        undoRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (q.isPending || (q.data && !draft)) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
   if (!draft) return null;
   const state = q.data;
-  const size: [number, number] = picture?.size ?? state.frame_size;
-  const [W] = size;
   const index = STEPS.indexOf(step);
-  const update = (f: (d: StoveSetup) => void) => {
+  const last = index === STEPS.length - 1;
+
+  /** Change the draft. "gesture": a drag changes it on every move, but only the state before the drag is one undo
+   * entry (recorded is reset when the gesture starts). */
+  const change = (f: (d: StoveSetup) => void, mode: "once" | "gesture" = "once") => {
     const next = structuredClone(draft);
     f(next);
+    if (mode === "once" || !recorded.current) setPast((p) => remember(p, draft));
+    if (mode === "gesture") recorded.current = true;
     setDraft(next);
     apply.reset();
   };
-  // The steps after "stove" show only the stove area; knobs and lamps a band of it around the panel (zoom inside).
-  const stove = draft.stove;
-  const zoomed: RelRect = whole || step === "window" || step === "panel" || step === "summary"
-    ? stove
-    : closer(knobBand(stove, draft.panel, size), zoom, focus, stove);
-  const panelOutside = !inside(draft.panel, stove);
-  const select = (i: number | null) => {
-    setSelected(i);
-    if (i === null) return;
-    if (step === "knobs" && draft.knobs[i]) setFocus(draft.knobs[i].center);
-    if (step === "lamps" && draft.lamps[i]) setFocus(draft.lamps[i].pos);
+  const doUndo = () => {
+    const u = undo(past);
+    if (!u) return;
+    setDraft(u[0]);
+    setPast(u[1]);
+    setSelected(null);
+    apply.reset();
   };
-
-  // -- overlays (picture pixels) -------------------------------------------------------------------------
-  const px = (p: Rel): Rel => [p[0] * size[0], p[1] * size[1]];
-  const stroke = (w: number) => w;
-  const rectEl = (r: RelRect, color: string, key: string, dashed = false) => (
-    <rect key={key} x={r[0] * size[0]} y={r[1] * size[1]} width={(r[2] - r[0]) * size[0]} height={(r[3] - r[1]) * size[1]}
-      fill="none" stroke={color} strokeWidth={stroke(3)} strokeDasharray={dashed ? `${stroke(10)} ${stroke(6)}` : undefined}
-      vectorEffect="non-scaling-stroke" />
+  undoRef.current = doUndo;
+  const discard = () => {
+    try { localStorage.removeItem(draftKey(state.setup_id)); } catch { /* no storage */ }
+    setDraft(structuredClone(state.setup));
+    setPast([]);
+    setRestored(null);
+    setStep("stove");
+    apply.reset();
+  };
+  const changed = !sameSetup(draft, state.setup) && !apply.isSuccess;
+  // where the draft notice goes: on top only for a draft restored at load; a notice that appears with the first
+  // change goes below the picture, so the picture does not move under the finger in the middle of a drag
+  const draftNotice = changed && (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-panel px-4 py-2 text-sm">
+      <span className="text-muted">
+        {restored ? t("setup.draftRestored", { time: clockSeconds(restored) }) : t("setup.draftOpen")}
+      </span>
+      <button onClick={discard} className="ml-auto flex h-9 items-center gap-1.5 rounded-lg px-2 text-heat hover:bg-heat/10">
+        <RotateCcw className="size-4" />{t("setup.discard")}
+      </button>
+    </div>
   );
-  const knobEls = draft.knobs.map((k, i) => {
-    const [x, y] = px(k.center);
-    const on = selected === i && step === "knobs";
-    return (
-      <g key={`k${i}`} opacity={step === "knobs" ? 1 : 0.5}>
-        <circle cx={x} cy={y} r={k.r * W} fill={on ? "rgba(51,140,237,0.18)" : "none"} stroke="#338ced"
-          strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
-        <circle cx={x} cy={y} r={Math.max(2, k.r * W * 0.08)} fill="#338ced" />
-        <text x={x} y={y - k.r * W - 6} textAnchor="middle" fontSize={Math.max(14, k.r * W * 0.45)} fill="#eceef1"
-          stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{i + 1}</text>
-      </g>
-    );
-  });
-  const lampR = W * 0.0045;
-  const lampEls = draft.lamps.map((l, i) => {
-    const [x, y] = px(l.pos);
-    const on = selected === i && step === "lamps";
-    return (
-      <g key={`l${i}`} opacity={step === "lamps" ? 1 : 0.5}>
-        <circle cx={x} cy={y} r={lampR} fill={on ? "rgba(240,96,58,0.25)" : "none"} stroke={l.shows === "always" ? "#5d6573" : "#f0603a"}
-          strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
-        <text x={x} y={y - lampR - 5} textAnchor="middle" fontSize={Math.max(14, lampR * 1.4)} fill="#eceef1"
-          stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{i + 1}</text>
-      </g>
-    );
-  });
-  const overlay = (
+
+  const header = (
     <>
-      {(step === "picture" || step === "stove") && rectEl(stove, "#7cc4ff", "stove", step !== "stove")}
-      {rectEl(draft.panel, "#f2a33a", "panel", step !== "panel")}
-      {draft.oven_window && rectEl(draft.oven_window.rect, "#3fb97f", "window", step !== "window")}
-      {drawing && rectEl(drawing, "#eceef1", "drawing")}
-      {knobEls}
-      {lampEls}
-    </>
-  );
-
-  // -- gestures per step -----------------------------------------------------------------------------------
-  const nearest = (p: Rel, items: Rel[], radius: (i: number) => number) => {
-    let best: number | null = null;
-    let dist = Infinity;
-    items.forEach((c, i) => {
-      const d = Math.hypot((c[0] - p[0]) * size[0], (c[1] - p[1]) * size[1]);
-      if (d <= radius(i) && d < dist) { best = i; dist = d; }
-    });
-    return best as number | null;
-  };
-  const rectGesture = (set: (r: RelRect) => void) => ({
-    onMove: (p: Rel, g: Gesture) => setDrawing(rectOf(g.start, p)),
-    onUp: (p: Rel, g: Gesture) => {
-      setDrawing(null);
-      const r = rectOf(g.start, p);
-      if (g.moved && r[2] - r[0] > 0.005 && r[3] - r[1] > 0.005) set(r);
-    },
-  });
-  const pointGesture = (items: Rel[], radius: (i: number) => number, move: (i: number, p: Rel) => void, add: (p: Rel) => void) => ({
-    onDown: (p: Rel) => {
-      drag.current = nearest(p, items, radius);
-      if (drag.current !== null) setSelected(drag.current);
-    },
-    onMove: (p: Rel) => { if (drag.current !== null) move(drag.current, p); },
-    onUp: (p: Rel, g: Gesture) => {
-      if (!g.moved && drag.current === null) add(p);
-      drag.current = null;
-    },
-  });
-
-  const knob = step === "knobs" && selected !== null ? draft.knobs[selected] : null;
-  const lamp = step === "lamps" && selected !== null ? draft.lamps[selected] : null;
-  const learnedOf = (name: string | null) => (name ? state.knobs[name] : undefined);
-
-  return (
-    <div className="mx-auto max-w-5xl space-y-4">
       <div className="space-y-1.5">
         <h1 className="font-display text-2xl font-semibold">{t("setup.title")}</h1>
-        <p className="text-sm leading-relaxed text-muted">{t("setup.intro")}</p>
+        {step === "stove" && <p className="text-sm leading-relaxed text-muted">{t("setup.intro")}</p>}
       </div>
-
+      {restored && draftNotice}
       <ol className="flex gap-1 overflow-x-auto pb-1">
         {STEPS.map((s, i) => (
           <li key={s}>
@@ -279,12 +416,305 @@ export default function Setup() {
           </li>
         ))}
       </ol>
+    </>
+  );
 
-      <p className="text-sm leading-relaxed text-muted">{t(`setup.hint.${step}`)}</p>
+  // -- no still picture yet (new installation, camera not ready) --------------------------------------------------
+  const size: [number, number] | null = picture?.size ?? null;
+  if (!size) {
+    const p = problemOf(take.error);
+    return (
+      <div className="mx-auto max-w-5xl space-y-4">
+        {header}
+        <div className="space-y-3 rounded-xl border border-line bg-panel px-4 py-6 text-sm">
+          <p className="flex items-center gap-2 text-muted"><Camera className="size-4" />
+            {take.isPending ? t("setup.cameraWait") : p ? problemText(p, (take.error as Error).message) : take.isError ? String((take.error as Error).message) : t("setup.cameraWait")}
+          </p>
+          {take.isError && (
+            <button onClick={() => take.mutate()} className="flex h-11 items-center gap-2 rounded-xl border border-line px-4">
+              <RotateCcw className="size-4" />{t("setup.retry")}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const [W, H] = size;
 
-      {step === "picture" && (
+  // -- what is shown: the whole picture in step 1, then the stove area (knobs and lamps: the band at the panel) ----
+  const stove = draft.stove;
+  const panel = draft.panel;
+  const wholeFrame = step === "stove" || !stove;
+  const bounds: RelRect = wholeFrame || !stove ? FULL : stove;
+  const base: RelRect = wholeFrame || !stove ? FULL
+    : !whole && panel && (step === "knobs" || step === "lamps") ? knobBand(stove, panel, size) : stove;
+  const zoomed: RelRect = closer(base, zoom, focus, bounds);
+  const centre = (r: RelRect): Rel => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+  const zoomTo = (z: number, c: Rel | null) => {
+    const z1 = Math.min(MAX_ZOOM, Math.max(1, z));
+    setZoom(z1);
+    setFocus(z1 <= 1 ? null : centre(closer(base, z1, c, bounds)));
+  };
+  const zoomProps = {
+    onPinch: (f: number, at: Rel, pan: Rel) => {
+      const z1 = Math.min(MAX_ZOOM, Math.max(1, zoom * f));
+      const k = z1 / zoom;
+      const c = centre(zoomed);
+      zoomTo(z1, [at[0] + (c[0] - at[0]) / k + pan[0], at[1] + (c[1] - at[1]) / k + pan[1]]);
+    },
+    onCancel: () => { setDrawing(null); setDragging(false); rectEdit.current = null; drag.current = null; },
+  };
+  const live = problems(draft);
+  const select = (i: number | null) => {
+    setSelected(i);
+    if (i === null) return;
+    if (step === "knobs" && draft.knobs[i]) setFocus(draft.knobs[i].center);
+    if (step === "lamps" && draft.lamps[i]) setFocus(draft.lamps[i].pos);
+  };
+
+  // -- overlays (picture pixels) -------------------------------------------------------------------------
+  const px = (p: Rel): Rel => [p[0] * W, p[1] * H];
+  const rectEl = (r: RelRect, color: string, key: string, dashed = false) => (
+    <rect key={key} x={r[0] * W} y={r[1] * H} width={(r[2] - r[0]) * W} height={(r[3] - r[1]) * H}
+      fill="none" stroke={color} strokeWidth={3} strokeDasharray={dashed ? "10 6" : undefined}
+      vectorEffect="non-scaling-stroke" />
+  );
+  const selKnob = step === "knobs" && selected !== null ? draft.knobs[selected] ?? null : null;
+  const knobEls = (unit: number) => draft.knobs.map((k, i) => {
+    const [x, y] = px(k.center);
+    const on = selKnob === k;
+    return (
+      <g key={`k${i}`} opacity={step === "knobs" ? 1 : 0.5}>
+        <circle cx={x} cy={y} r={k.r * W} fill={on ? "rgba(51,140,237,0.18)" : "none"} stroke="#338ced"
+          strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
+        <circle cx={x} cy={y} r={Math.max(2 * unit, k.r * W * 0.08)} fill="#338ced" />
+        <text x={x} y={y - k.r * W - 6 * unit} textAnchor="middle" fontSize={Math.max(14 * unit, k.r * W * 0.45)} fill="#eceef1"
+          stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{i + 1}</text>
+      </g>
+    );
+  });
+  const lampR = W * 0.0045;
+  const lampEls = (unit: number) => draft.lamps.map((l, i) => {
+    const [x, y] = px(l.pos);
+    const on = selected === i && step === "lamps";
+    return (
+      <g key={`l${i}`} opacity={step === "lamps" ? 1 : 0.5}>
+        <circle cx={x} cy={y} r={lampR} fill={on ? "rgba(240,96,58,0.25)" : "none"} stroke={l.shows === "always" ? "#5d6573" : "#f0603a"}
+          strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
+        <text x={x} y={y - lampR - 5 * unit} textAnchor="middle" fontSize={Math.max(13 * unit, lampR * 1.2)} fill="#ffd2c4"
+          stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{t("setup.lampShort", { n: i + 1 })}</text>
+      </g>
+    );
+  });
+  // the rectangle this step edits: corner and edge handles (fixed size on screen, inside the shown part, hidden
+  // while dragging so they do not cover what is marked)
+  const editing: RelRect | null = step === "stove" ? stove : step === "panel" ? panel
+    : step === "window" ? draft.oven_window?.rect ?? null : null;
+  const handles = (unit: number) => {
+    if (!editing || drawing || dragging || redraw) return null;
+    const s = 11 * unit;
+    return handlePoints(editing, zoomed, size, s).map(([x, y], i) => (
+      <rect key={`h${i}`} x={x - s / 2} y={y - s / 2} width={s} height={s} rx={2 * unit} fill="#eceef1" stroke="#0f1115"
+        strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+    ));
+  };
+  const radiusEl = (unit: number) => {
+    if (!selKnob || dragging) return null;
+    const [x, y] = px(radiusHandle(selKnob));
+    return <circle cx={x} cy={y} r={7 * unit} fill="#eceef1" stroke="#338ced" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+  };
+  const overlay = (unit: number) => (
+    <>
+      {stove && rectEl(stove, "#7cc4ff", "stove", step !== "stove")}
+      {panel && rectEl(panel, "#f2a33a", "panel", step !== "panel")}
+      {draft.oven_window && rectEl(draft.oven_window.rect, "#3fb97f", "window", step !== "window")}
+      {drawing && rectEl(drawing, "#eceef1", "drawing")}
+      {knobEls(unit)}
+      {lampEls(unit)}
+      {handles(unit)}
+      {radiusEl(unit)}
+    </>
+  );
+
+  // -- gestures per step -----------------------------------------------------------------------------------
+  // Rectangle: drag on an edge or corner resizes, inside moves, outside (or after "draw new") draws a new one.
+  const rectGesture = (current: RelRect | null, set: (d: StoveSetup, r: RelRect) => void) => {
+    const fresh = redraw || !current;
+    return {
+      onDown: (p: Rel, g: Gesture) => {
+        recorded.current = false;
+        rectEdit.current = { mode: fresh ? "new" : hitRect(current, p, grabTolerance(g.tol, current)), orig: current };
+      },
+      onMove: (p: Rel, g: Gesture) => {
+        const e = rectEdit.current;
+        setDragging(true);
+        if (!e || e.mode === "new" || !e.orig) setDrawing(rectOf(g.start, p));
+        else {
+          const r = editRect(e.orig, e.mode, g.start, p);
+          change((d) => set(d, r), "gesture");
+        }
+      },
+      onUp: (p: Rel, g: Gesture) => {
+        const e = rectEdit.current;
+        rectEdit.current = null;
+        setDragging(false);
+        if (e && e.mode !== "new" && e.orig) return;
+        setDrawing(null);
+        const r = rectOf(g.start, p);
+        if (g.moved && r[2] - r[0] > 0.005 && r[3] - r[1] > 0.005) {
+          change((d) => set(d, r));
+          setRedraw(false);
+        }
+      },
+      cursor: (p: Rel, tol: Rel) => (fresh ? "crosshair" : RECT_CURSOR[hitRect(current, p, grabTolerance(tol, current))]),
+    };
+  };
+  const knobGesture = {
+    onDown: (p: Rel, g: Gesture) => {
+      recorded.current = false;
+      const touchPx = g.tol[0] * W;
+      if (selKnob && selected !== null) {
+        const [hx, hy] = radiusHandle(selKnob);
+        if (Math.hypot((hx - p[0]) * W, (hy - p[1]) * H) <= touchPx) {
+          drag.current = { kind: "radius", i: selected };
+          return;
+        }
+      }
+      const tap = tapKnob(p, draft.knobs, size, touchPx);
+      if (tap.kind === "add") drag.current = { kind: "add", i: -1 };
+      else {
+        drag.current = { kind: tap.kind === "grab" ? "move" : "none", i: tap.i };
+        setSelected(tap.i);
+      }
+    },
+    onMove: (p: Rel) => {
+      const d0 = drag.current;
+      if (!d0 || (d0.kind !== "move" && d0.kind !== "radius")) return;
+      setDragging(true);
+      change((d) => {
+        if (d0.kind === "move") d.knobs[d0.i].center = p;
+        else d.knobs[d0.i].r = radiusAt(d.knobs[d0.i], p, size);
+      }, "gesture");
+    },
+    onUp: (p: Rel, g: Gesture) => {
+      const d0 = drag.current;
+      drag.current = null;
+      setDragging(false);
+      if (d0?.kind !== "add" || g.moved) return;
+      change((d) => {
+        const like = (selected !== null && d.knobs[selected]) || d.knobs[d.knobs.length - 1];
+        d.knobs.push({
+          name: null, type: like?.type === "plate" || !like ? "plate" : like.type === "mode" ? "temperature" : "plate",
+          positions: like?.type === "plate" ? [...like.positions] : plateLevels(9),
+          plate: null, center: p, r: like?.r ?? 0.009,
+        });
+      });
+      setSelected(draft.knobs.length);
+    },
+    cursor: () => "crosshair",
+  };
+  const lampGesture = {
+    onDown: (p: Rel, g: Gesture) => {
+      recorded.current = false;
+      const touchPx = g.tol[0] * W;
+      let best = -1;
+      let bestD = Infinity;
+      draft.lamps.forEach((l, i) => {
+        const d = Math.hypot((l.pos[0] - p[0]) * W, (l.pos[1] - p[1]) * H);
+        if (d < bestD) { best = i; bestD = d; }
+      });
+      if (best >= 0 && bestD <= Math.max(lampR * 1.5, touchPx)) {
+        drag.current = { kind: "move", i: best };
+        setSelected(best);
+      } else if (best >= 0 && bestD < lampR * 3) {
+        drag.current = { kind: "none", i: best };
+        setSelected(best);
+      } else drag.current = { kind: "add", i: -1 };
+    },
+    onMove: (p: Rel) => {
+      const d0 = drag.current;
+      if (d0?.kind !== "move") return;
+      setDragging(true);
+      change((d) => { d.lamps[d0.i].pos = p; }, "gesture");
+    },
+    onUp: (p: Rel, g: Gesture) => {
+      const d0 = drag.current;
+      drag.current = null;
+      setDragging(false);
+      if (d0?.kind !== "add" || g.moved) return;
+      change((d) => { d.lamps.push({ name: null, pos: p, parts: ["hob"], shows: "on" }); });
+      setSelected(draft.lamps.length);
+    },
+    cursor: () => "crosshair",
+  };
+
+  // the stove area with a margin, for step 1 on a small screen
+  const stoveZoom = stove ? 1 / (1.25 * Math.max(stove[2] - stove[0], stove[3] - stove[1])) : 1;
+  const zoomBar = (extra?: ReactNode) => (
+    <div className="flex flex-wrap items-center gap-1">
+      {wholeFrame && stove ? (
+        <button onClick={() => (zoom > 1 ? zoomTo(1, null) : zoomTo(stoveZoom, centre(stove)))} className={ghostButton}>
+          {zoom > 1 ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          {zoom > 1 ? t("setup.wholePicture") : t("setup.toStove")}
+        </button>
+      ) : (step === "knobs" || step === "lamps") && panel ? (
+        <button onClick={() => { setWhole((w) => !w); setZoom(1); setFocus(null); }} className={ghostButton}>
+          {whole ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          {whole ? t("setup.zoom") : t("setup.whole")}
+        </button>
+      ) : null}
+      {extra}
+      <div className="ml-auto flex items-center gap-1">
+        <button aria-label={t("setup.zoomOut")} title={t("setup.zoomOut")} onClick={() => zoomTo(zoom / 1.5, centre(zoomed))} disabled={zoom <= 1}
+          className="flex size-10 items-center justify-center rounded-lg border border-line text-muted disabled:opacity-40">
+          <ZoomOut className="size-4" />
+        </button>
+        <span className="w-10 text-center text-sm tabular-nums text-muted">{zoom.toFixed(1)}×</span>
+        <button aria-label={t("setup.zoomIn")} title={t("setup.zoomIn")} onClick={() => zoomTo(zoom * 1.5, centre(zoomed))} disabled={zoom >= MAX_ZOOM}
+          className="flex size-10 items-center justify-center rounded-lg border border-line text-muted disabled:opacity-40">
+          <ZoomIn className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+  const redrawButton = (has: boolean) => has && (
+    <button onClick={() => setRedraw((r) => !r)} className={clsx(ghostButton, redraw && "bg-signal/15 text-ink")}>
+      {redraw ? <X className="size-4" /> : <PenLine className="size-4" />}
+      {redraw ? t("setup.cancel") : t("setup.redraw")}
+    </button>
+  );
+  /** A problem of this step with a way to fix it (link to the step it belongs to, or a fix button). */
+  const problemBox = (p: Problem, key: string, fix?: ReactNode) => (
+    <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">
+      <TriangleAlert className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">{problemText(p)}</span>
+      {fix ?? (stepOf(p) !== step && (
+        <button onClick={() => setStep(stepOf(p))} className="h-9 rounded-lg bg-warm/20 px-3 font-medium">
+          {t("setup.toStep", { step: t(`setup.step.${stepOf(p)}`) })}
+        </button>
+      ))}
+    </div>
+  );
+  // problems of this step, and those it causes elsewhere (stove area made smaller than the panel in step 1)
+  const stepProblems = live.filter((p) => stepOf(p) === step || (p.code === "no_stove" && step !== "stove")
+    || (p.code === "no_panel" && (step === "knobs" || step === "lamps")) || (p.code === "panel_outside" && step === "stove"));
+
+  const knob = selKnob;
+  const lamp = step === "lamps" && selected !== null ? draft.lamps[selected] ?? null : null;
+  const learnedOf = (name: string | null) => (name ? state.knobs[name] : undefined);
+  const view = (props: Record<string, unknown>) => (
+    <MarkView view={zoomed} size={size} version={version} {...zoomProps} {...props}>{overlay}</MarkView>
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-4">
+      {header}
+      <p className="text-sm leading-relaxed text-muted">{redraw ? t("setup.redrawActive") : t(`setup.hint.${step}`)}</p>
+
+      {step === "stove" && (
         <section className="space-y-3">
-          <MarkView view={[0, 0, 1, 1]} size={size} version={version}>{overlay}</MarkView>
+          {view(rectGesture(stove, (d, r) => { d.stove = r; }))}
+          {zoomBar(redrawButton(!!stove))}
           <div className="flex flex-wrap items-center gap-3">
             <button onClick={() => take.mutate()} disabled={take.isPending}
               className="flex h-11 items-center gap-2 rounded-xl border border-line px-4 text-sm disabled:opacity-40">
@@ -292,160 +722,129 @@ export default function Setup() {
             </button>
             {picture && <span className="text-sm text-faint">{t("setup.pictureFrom", { time: clockSeconds(picture.time) })}</span>}
           </div>
-          {take.isError && <ErrorText error={take.error} />}
-          {picture && picture.mode !== "color" && (
-            <p className="flex items-start gap-2 rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0" />{t("setup.dark")}
-            </p>
-          )}
+          {take.isError && <p className="text-sm text-heat">{problemOf(take.error) ? problemText(problemOf(take.error)!) : String((take.error as Error).message)}</p>}
+          {picture && picture.mode !== "color" && problemBox({ code: "dark_picture", params: {} }, "dark")}
         </section>
-      )}
-
-      {step === "stove" && (
-        <MarkView view={[0, 0, 1, 1]} size={size} version={version}
-          {...rectGesture((r) => update((d) => { d.stove = r; }))}>{overlay}</MarkView>
       )}
 
       {step === "panel" && (
-        <MarkView view={zoomed} size={size} version={version}
-          {...rectGesture((r) => update((d) => { d.panel = r; }))}>{overlay}</MarkView>
-      )}
-
-      {(step === "panel" || step === "summary") && panelOutside && (
-        <p className="flex items-start gap-2 rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" />{t("setup.outside")}
-        </p>
-      )}
-
-      {(step === "knobs" || step === "lamps" || step === "window") && (
         <section className="space-y-3">
-          {step === "knobs" && (
-            <MarkView view={zoomed} size={size} version={version}
-              {...pointGesture(draft.knobs.map((k) => k.center), (i) => draft.knobs[i].r * W * 1.2,
-                (i, p) => update((d) => { d.knobs[i].center = p; }),
-                (p) => update((d) => {
-                  const like = (selected !== null && d.knobs[selected]) || d.knobs[d.knobs.length - 1];
-                  d.knobs.push({
-                    name: null, type: like?.type ?? "plate",
-                    positions: like ? [...like.positions] : ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
-                    plate: null, center: p, r: like?.r ?? 0.009,
-                  });
-                  setSelected(d.knobs.length - 1);
-                }))}>
-              {overlay}
-            </MarkView>
-          )}
-          {step === "lamps" && (
-            <MarkView view={zoomed} size={size} version={version}
-              {...pointGesture(draft.lamps.map((l) => l.pos), () => lampR * 2.2,
-                (i, p) => update((d) => { d.lamps[i].pos = p; }),
-                (p) => update((d) => {
-                  d.lamps.push({ name: null, pos: p, parts: ["hob"], shows: "on" });
-                  setSelected(d.lamps.length - 1);
-                }))}>
-              {overlay}
-            </MarkView>
-          )}
-          {step === "window" && (
-            <>
-              <label className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
-                <input type="checkbox" className="size-5 accent-signal" checked={!!draft.oven_window}
-                  onChange={(e) => update((d) => {
-                    d.oven_window = e.target.checked
-                      ? { rect: [d.panel[0], Math.min(d.stove[3] - 0.02, d.panel[3] + 0.02), d.panel[2], Math.min(d.stove[3], d.panel[3] + 0.15)], shows: "on" }
-                      : null;
-                  })} />
-                {t("setup.windowVisible")}
-              </label>
-              <MarkView view={zoomed} size={size} version={version}
-                {...(draft.oven_window ? rectGesture((r) => update((d) => { if (d.oven_window) d.oven_window.rect = r; })) : {})}>
-                {overlay}
-              </MarkView>
-              {draft.oven_window && (
-                <Field label={t("setup.windowShows")}>
-                  <Segmented value={draft.oven_window.shows}
-                    options={(["on", "heating"] as const).map((v) => ({ value: v, label: t(`setup.windowShowsOpt.${v}`) }))}
-                    onChange={(v) => update((d) => { if (d.oven_window) d.oven_window.shows = v; })} />
-                </Field>
-              )}
-            </>
-          )}
-          {step !== "window" && <div className="flex flex-wrap items-center gap-1">
-            <button onClick={() => setWhole((w) => !w)}
-              className="flex h-10 items-center gap-2 rounded-lg px-3 text-sm text-muted hover:text-ink">
-              {whole ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-              {whole ? t("setup.zoom") : t("setup.whole")}
-            </button>
-            {!whole && (
-              <div className="ml-auto flex items-center gap-1">
-                <button aria-label={t("setup.zoomOut")} onClick={() => setZoom((z) => Math.max(1, z - 1))} disabled={zoom <= 1}
-                  className="flex size-10 items-center justify-center rounded-lg border border-line text-muted disabled:opacity-40">
-                  <ZoomOut className="size-4" />
-                </button>
-                <span className="w-8 text-center text-sm text-muted">{zoom}×</span>
-                <button aria-label={t("setup.zoomIn")} onClick={() => setZoom((z) => Math.min(4, z + 1))} disabled={zoom >= 4}
-                  className="flex size-10 items-center justify-center rounded-lg border border-line text-muted disabled:opacity-40">
-                  <ZoomIn className="size-4" />
-                </button>
-              </div>
-            )}
-          </div>}
+          {view(rectGesture(panel, (d, r) => { d.panel = r; }))}
+          {zoomBar(redrawButton(!!panel))}
         </section>
       )}
+
+      {step === "knobs" && (
+        <section className="space-y-3">
+          {view(knobGesture)}
+          {zoomBar()}
+        </section>
+      )}
+
+      {step === "lamps" && (
+        <section className="space-y-3">
+          {view(lampGesture)}
+          {zoomBar()}
+        </section>
+      )}
+
+      {step === "window" && (
+        <section className="space-y-3">
+          <label className="flex items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+            <input type="checkbox" className="size-5 accent-signal" checked={!!draft.oven_window}
+              onChange={(e) => {
+                const rect = defaultWindow(stove, panel);
+                if (!e.target.checked) change((d) => { d.oven_window = null; });
+                else if (rect) change((d) => { d.oven_window = { rect, shows: "on" }; });
+                else setRedraw(true); // no room for a guess: draw it
+              }} />
+            {t("setup.windowVisible")}
+          </label>
+          {view(rectGesture(draft.oven_window?.rect ?? null, (d, r) => {
+            d.oven_window = { rect: r, shows: d.oven_window?.shows ?? "on" };
+          }))}
+          {zoomBar(redrawButton(!!draft.oven_window))}
+          {draft.oven_window && (
+            <Group label={t("setup.windowShows")}>
+              <Segmented value={draft.oven_window.shows}
+                options={(["on", "heating"] as const).map((v) => ({ value: v, label: t(`setup.windowShowsOpt.${v}`) }))}
+                onChange={(v) => change((d) => { if (d.oven_window) d.oven_window.shows = v; })} />
+            </Group>
+          )}
+        </section>
+      )}
+
+      {step !== "review" && stepProblems.map((p, i) => problemBox(p, `p${i}`,
+        p.code === "panel_outside" && panel ? (
+          <button onClick={() => change((d) => { if (d.panel) d.stove = growStove(d.stove, d.panel); })}
+            className="h-9 rounded-lg bg-warm/20 px-3 font-medium">{t("setup.growStove")}</button>
+        ) : undefined))}
 
       {step === "knobs" && (
         <section className="space-y-3">
           <Chips items={draft.knobs.map((k, i) => `${i + 1} · ${t(`setup.type.${k.type}`)}${k.plate ? ` ${t(`plate.${k.plate}`, { defaultValue: k.plate })}` : ""}`)}
             selected={selected} onSelect={select} empty={t("setup.noneYet")} />
           {knob && selected !== null && (
-            <KnobEditor knob={knob} n={selected + 1} plates={state.choices.plates} width={W}
+            <KnobEditor key={selected} knob={knob} n={selected + 1} plates={state.choices.plates}
               learned={learnedOf(knob.name)}
-              onChange={(f) => update((d) => f(d.knobs[selected]))}
-              onDelete={() => { update((d) => { d.knobs.splice(selected, 1); }); setSelected(null); }} />
+              onChange={(f) => change((d) => f(d.knobs[selected]))}
+              onDelete={() => { change((d) => { d.knobs.splice(selected, 1); }); setSelected(null); }} />
           )}
         </section>
       )}
 
       {step === "lamps" && (
         <section className="space-y-3">
-          <Chips items={draft.lamps.map((l, i) => `${i + 1} · ${l.parts.length > 1 ? t("setup.parts.both") : t(`setup.parts.${l.parts[0]}`)}, ${t(`setup.shows.${l.shows}`)}`)}
-            selected={selected} onSelect={select} empty={t("setup.noneYet")} />
+          <Chips items={draft.lamps.map((l, i) => `${t("setup.lampShort", { n: i + 1 })} · ${l.parts.length > 1 ? t("setup.parts.both") : t(`setup.parts.${l.parts[0]}`)}, ${t(`setup.shows.${l.shows}`)}`)}
+            selected={selected} onSelect={select} empty={t("setup.noLamps")} />
           {lamp && selected !== null && (
             <div className="space-y-4 rounded-xl border border-line bg-panel p-4">
               <div className="flex items-center justify-between">
                 <span className="font-semibold">{t("setup.lamp", { n: selected + 1 })}</span>
-                <DeleteButton onClick={() => { update((d) => { d.lamps.splice(selected, 1); }); setSelected(null); }} />
+                <DeleteButton onClick={() => { change((d) => { d.lamps.splice(selected, 1); }); setSelected(null); }} />
               </div>
-              <Segmented value={lamp.parts.length > 1 ? "both" : lamp.parts[0]}
-                options={(["hob", "oven", "both"] as const).map((v) => ({ value: v, label: t(`setup.parts.${v}`) }))}
-                onChange={(v) => update((d) => { d.lamps[selected].parts = v === "both" ? ["hob", "oven"] : [v]; })} />
-              <div className="space-y-1.5">
+              <Group label={t("setup.lampBelongs")}>
+                <Segmented value={lamp.parts.length > 1 ? "both" : lamp.parts[0]}
+                  options={(["hob", "oven", "both"] as const).map((v) => ({ value: v, label: t(`setup.parts.${v}`) }))}
+                  onChange={(v) => change((d) => { d.lamps[selected].parts = v === "both" ? ["hob", "oven"] : [v]; })} />
+              </Group>
+              <Group label={t("setup.lampLights")} hint={t(`setup.showsHint.${lamp.shows}`)}>
                 <Segmented<LampShows> value={lamp.shows}
                   options={(["on", "heating", "always"] as const).map((v) => ({ value: v, label: t(`setup.shows.${v}`) }))}
-                  onChange={(v) => update((d) => { d.lamps[selected].shows = v; })} />
-                <p className="text-xs text-faint">{t(`setup.showsHint.${lamp.shows}`)}</p>
-              </div>
+                  onChange={(v) => change((d) => { d.lamps[selected].shows = v; })} />
+              </Group>
             </div>
           )}
         </section>
       )}
 
-      {step === "summary" && <MarkView view={zoomed} size={size} version={version}>{overlay}</MarkView>}
-
-      {step === "summary" && (
-        <Summary state={state} draft={draft} check={check} applied={apply.data}
-          busy={apply.isPending} error={apply.error} onApply={() => apply.mutate(draft)} />
+      {step === "review" && (
+        <>
+          <MarkView view={stove ?? FULL} size={size} version={version}>{overlay}</MarkView>
+          <Review state={state} draft={draft} live={live} check={check} applied={apply.data}
+            busy={apply.isPending} error={apply.error} onApply={() => apply.mutate(draft)}
+            problemBox={problemBox} problemText={problemText} />
+        </>
       )}
 
-      <div className="grid grid-cols-2 gap-2 pt-2">
+      {!restored && draftNotice}
+
+      {/* always reachable: back, undo, next (no "next" on the last step: "apply" is there) */}
+      <div className="sticky bottom-0 z-10 -mx-4 flex gap-2 border-t border-line bg-page/95 px-4 py-3 backdrop-blur">
         <button onClick={() => setStep(STEPS[Math.max(0, index - 1)])} disabled={index === 0}
-          className="flex h-12 items-center justify-center gap-1 rounded-xl border border-line text-sm disabled:opacity-40">
+          className="flex h-12 flex-1 items-center justify-center gap-1 rounded-xl border border-line text-sm disabled:opacity-40">
           <ChevronLeft className="size-4" />{t("setup.back")}
         </button>
-        <button onClick={() => setStep(STEPS[Math.min(STEPS.length - 1, index + 1)])} disabled={index === STEPS.length - 1}
-          className="flex h-12 items-center justify-center gap-1 rounded-xl bg-signal text-sm font-medium text-white disabled:opacity-40">
-          {t("setup.next")}<ChevronRight className="size-4" />
+        <button onClick={doUndo} disabled={!past.length} aria-label={t("setup.undo")} title={t("setup.undo")}
+          className="flex h-12 items-center justify-center gap-1.5 rounded-xl border border-line px-4 text-sm disabled:opacity-40">
+          <Undo2 className="size-4" /><span className="hidden sm:inline">{t("setup.undo")}</span>
         </button>
+        {!last && (
+          <button onClick={() => setStep(STEPS[index + 1])}
+            className="flex h-12 flex-1 items-center justify-center gap-1 rounded-xl bg-signal text-sm font-medium text-white">
+            {t("setup.next")}<ChevronRight className="size-4" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -479,34 +878,92 @@ function DeleteButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function KnobEditor({ knob, n, plates, width, learned, onChange, onDelete }: {
+/** Positions of a temperature or function knob, in the order on the knob (off first): known ones by name, own
+ * ones as typed. */
+function PositionsEditor({ positions, known, labelOf, onChange }: {
+  positions: string[];
+  known: readonly string[] | null;
+  labelOf: (id: string) => string;
+  onChange: (list: string[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [text, setText] = useState("");
+  const add = () => {
+    const v = cleanPosition(text, positions);
+    if (v) onChange([...positions, v]);
+    setText("");
+  };
+  const more = (known ?? []).filter((id) => !positions.includes(id));
+  return (
+    <div className="space-y-3">
+      <Group label={t("setup.positionsOrder")}>
+        <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-page">
+          {positions.map((p, i) => (
+            <li key={p} className="flex items-center gap-1 py-1 pl-3 pr-1 text-sm">
+              <span className="w-6 tabular-nums text-faint">{i + 1}</span>
+              <span className="min-w-0 flex-1 truncate">{labelOf(p)}</span>
+              <button aria-label={t("setup.up")} disabled={i <= 1} onClick={() => onChange(movePosition(positions, i, -1))}
+                className="flex size-9 items-center justify-center rounded-md text-muted disabled:opacity-30"><ArrowUp className="size-4" /></button>
+              <button aria-label={t("setup.down")} disabled={i === 0 || i === positions.length - 1} onClick={() => onChange(movePosition(positions, i, 1))}
+                className="flex size-9 items-center justify-center rounded-md text-muted disabled:opacity-30"><ArrowDown className="size-4" /></button>
+              <button aria-label={t("setup.delete")} disabled={i === 0 || positions.length <= 2} onClick={() => onChange(togglePosition(positions, p))}
+                className="flex size-9 items-center justify-center rounded-md text-heat disabled:opacity-30"><X className="size-4" /></button>
+            </li>
+          ))}
+        </ol>
+      </Group>
+      {more.length > 0 && (
+        <Group label={t("setup.morePositions")}>
+          <div className="flex flex-wrap gap-1.5">
+            {more.map((id) => (
+              <button key={id} onClick={() => onChange(togglePosition(positions, id))}
+                className="flex h-9 items-center gap-1 rounded-full bg-raised px-3 text-sm text-muted hover:text-ink">
+                <Plus className="size-3.5" />{labelOf(id)}
+              </button>
+            ))}
+          </div>
+        </Group>
+      )}
+      <Group label={t("setup.ownPosition")}>
+        <div className="flex gap-2">
+          <input value={text} onChange={(e) => setText(e.target.value)} className={inputClass} maxLength={24}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+          <button onClick={add} disabled={!cleanPosition(text, positions)}
+            className="flex h-11 shrink-0 items-center gap-1 rounded-lg border border-line px-3 text-sm disabled:opacity-40">
+            <Plus className="size-4" />{t("setup.add")}
+          </button>
+        </div>
+      </Group>
+    </div>
+  );
+}
+
+function KnobEditor({ knob, n, plates, learned, onChange, onDelete }: {
   knob: SetupKnob;
   n: number;
   plates: string[];
-  width: number;
   learned: { learned: boolean; samples: number } | undefined;
   onChange: (f: (k: SetupKnob) => void) => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
-  const [text, setText] = useState(knob.positions.join(", "));
-  useEffect(() => setText(knob.positions.join(", ")), [knob.positions]);
   const levels = knob.type === "plate" ? knob.positions.length - 1 : 0;
   const setType = (type: KnobType) => onChange((k) => {
     if (k.type === type) return;
     k.type = type;
-    k.positions = type === "plate" ? Array.from({ length: 10 }, (_, i) => String(i)) : type === "mode" ? [...MODE_DEFAULT] : [...TEMP_DEFAULT];
+    k.positions = type === "plate" ? plateLevels(9) : type === "mode" ? [...MODE_DEFAULT] : [...TEMP_DEFAULT];
     k.plate = null;
   });
+  const modeLabel = (id: string) => t(`ovenMode.${id}`, { defaultValue: id });
+  const tempLabel = (id: string) => (id === "0" ? t("setup.off") : id === "max" ? t("setup.max") : /^\d+$/.test(id) ? `${id} °C` : id);
   return (
     <div className="space-y-4 rounded-xl border border-line bg-panel p-4">
       <div className="flex items-center justify-between gap-2">
         <div>
           <span className="font-semibold">{t("setup.knob", { n })}</span>
-          <span className="ml-2 text-xs text-faint">{knob.name ?? t("setup.newKnob")}</span>
-          {learned && (learned.learned || learned.samples > 0) && (
-            <span className="block text-xs text-good">{t("setup.carried")}</span>
-          )}
+          <span className={clsx("block text-xs", learned && (learned.learned || learned.samples > 0) ? "text-good" : "text-faint")}>
+            {learned && (learned.learned || learned.samples > 0) ? t("setup.carried") : t("setup.newKnob")}
+          </span>
         </div>
         <DeleteButton onClick={onDelete} />
       </div>
@@ -515,55 +972,74 @@ function KnobEditor({ knob, n, plates, width, learned, onChange, onDelete }: {
         onChange={setType} />
       {knob.type === "plate" ? (
         <div className="grid grid-cols-2 gap-3">
-          <Field label={t("setup.levels")}>
+          <label className="block space-y-1.5">
+            <span className="text-sm text-muted">{t("setup.levels")}</span>
             <input type="number" min={1} max={20} inputMode="numeric" value={levels} className={inputClass}
               onChange={(e) => {
                 const v = Math.round(Number(e.target.value));
-                if (v >= 1 && v <= 20) onChange((k) => { k.positions = Array.from({ length: v + 1 }, (_, i) => String(i)); });
+                if (v >= 1 && v <= 20) onChange((k) => { k.positions = plateLevels(v); });
               }} />
-          </Field>
-          <Field label={t("setup.plate")}>
+          </label>
+          <label className="block space-y-1.5">
+            <span className="text-sm text-muted">{t("setup.plate")}</span>
             <select value={knob.plate ?? ""} className={inputClass}
               onChange={(e) => onChange((k) => { k.plate = e.target.value || null; })}>
               <option value="">–</option>
               {plates.map((p) => <option key={p} value={p}>{t(`plate.${p}`, { defaultValue: p })}</option>)}
             </select>
-          </Field>
+          </label>
         </div>
       ) : (
-        <Field label={t("setup.positions")} hint={t("setup.positionsHint")}>
-          <input value={text} className={inputClass} onChange={(e) => setText(e.target.value)}
-            onBlur={() => {
-              const list = text.split(",").map((s) => s.trim()).filter(Boolean);
-              if (list.length >= 2) onChange((k) => { k.positions = list; });
-              else setText(knob.positions.join(", "));
-            }} />
-        </Field>
+        <PositionsEditor positions={knob.positions} known={knob.type === "mode" ? KNOWN_MODES : null}
+          labelOf={knob.type === "mode" ? modeLabel : tempLabel}
+          onChange={(list) => onChange((k) => { k.positions = list; })} />
       )}
-      <Field label={`${t("setup.radius")}: ${Math.round(knob.r * width)} px`}>
-        <input type="range" min={0.002} max={0.03} step={0.0002} value={knob.r} className="h-10 w-full accent-signal"
-          onChange={(e) => onChange((k) => { k.r = Number(e.target.value); })} />
-      </Field>
+      <Group label={t("setup.size")} hint={t("setup.sizeHint")}>
+        <input type="range" min={0.002} max={0.05} step={0.0002} value={knob.r} className="h-10 w-full accent-signal"
+          aria-label={t("setup.size")} onChange={(e) => onChange((k) => { k.r = Number(e.target.value); })} />
+      </Group>
     </div>
   );
 }
 
-function Summary({ state, draft, check, applied, busy, error, onApply }: {
+function Review({ state, draft, live, check, applied, busy, error, onApply, problemBox, problemText }: {
   state: SetupState;
   draft: StoveSetup;
+  live: Problem[];
   check: { isPending: boolean; isError: boolean; error: unknown; data?: SetupReport };
   applied: SetupReport | undefined;
   busy: boolean;
   error: unknown;
   onApply: () => void;
+  problemBox: (p: Problem, key: string) => ReactNode;
+  problemText: (p: Problem, fallback?: string) => string;
 }) {
   const { t } = useTranslation();
-  const report = applied ?? check.data;
+  const [confirm, setConfirm] = useState(false);
+  const report = applied ?? (live.length ? undefined : check.data);
   const lamps = draft.lamps.filter((l) => l.shows !== "always").length;
+  const knobLabel = (k: SetupKnob) =>
+    `${t(`setup.type.${k.type}`)}${k.plate ? ` ${t(`plate.${k.plate}`, { defaultValue: k.plate })}` : ""}`;
+  // knobs of the active setup that are not marked any more and had learned data: ask before they go
+  const lost = (report?.dropped ?? []).filter((name) => {
+    const k = state.knobs[name];
+    return k && (k.learned || k.samples > 0);
+  }).map((name) => {
+    const old = state.setup.knobs.find((k) => k.name === name);
+    return old ? knobLabel(old) : name;
+  });
+  const apiProblem = problemOf(check.error) ?? problemOf(error);
+  const blocked = live.length > 0 || check.isError || !report || state.learning || !state.can_apply;
   return (
     <section className="space-y-3">
-      {check.isPending && <p className="text-sm text-muted">{t("setup.checking")}</p>}
-      {check.isError && <ErrorText error={check.error} />}
+      {live.map((p, i) => problemBox(p, `live${i}`))}
+      {!live.length && check.isPending && <p className="text-sm text-muted">{t("setup.checking")}</p>}
+      {!live.length && check.isError && (apiProblem ? problemBox(apiProblem, "api") : <ErrorText error={check.error} />)}
+      {!live.length && warnings(draft).map((w, i) => (
+        <p key={`w${i}`} className="flex items-start gap-2 rounded-xl border border-warm/40 px-4 py-3 text-sm text-warm">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />{problemText(w)}
+        </p>
+      ))}
       {report && (
         <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
           {report.setup.knobs.map((k, i) => {
@@ -571,9 +1047,8 @@ function Summary({ state, draft, check, applied, busy, error, onApply }: {
             return (
               <li key={i} className="flex items-start justify-between gap-3 px-4 py-3 text-sm">
                 <div className="min-w-0">
-                  <span className="font-medium">{i + 1} · {t(`setup.type.${k.type}`)}</span>
-                  {k.plate && <span className="text-muted"> {t(`plate.${k.plate}`, { defaultValue: k.plate })}</span>}
-                  <span className="block text-xs text-faint">{k.name} · {t("setup.positionsCount", { count: k.positions.length })}</span>
+                  <span className="font-medium">{i + 1} · {knobLabel(k)}</span>
+                  <span className="block text-xs text-faint">{t("setup.positionsCount", { count: k.positions.length })}</span>
                 </div>
                 <span className={clsx("shrink-0 text-right text-xs", r?.carried ? "text-good" : "text-warm")}>
                   {r?.carried && !r.learned && r.samples === 0 ? t("setup.sameKnob") : r?.carried ? (
@@ -590,24 +1065,30 @@ function Summary({ state, draft, check, applied, busy, error, onApply }: {
           })}
         </ul>
       )}
-      {report && report.dropped.length > 0 && (
-        <p className="rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">{t("setup.dropped", { names: report.dropped.join(", ") })}</p>
-      )}
       <p className="text-sm text-muted">
         {t("setup.lampsCount", { count: lamps })} · {draft.oven_window ? t("setup.windowYes") : t("setup.windowNo")}
       </p>
-      {state.learning && <p className="rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">{t("setup.learningRunning")}</p>}
+      {state.learning && problemBox({ code: "learning_running", params: {} }, "learning")}
       {!state.can_apply && <p className="rounded-xl bg-heat/15 px-4 py-3 text-sm text-heat">{t("setup.noApply")}</p>}
-      {error != null && <ErrorText error={error} />}
+      {error != null && (problemOf(error) ? problemBox(problemOf(error)!, "apply") : <ErrorText error={error} />)}
       {applied ? (
         <div className="space-y-3 rounded-xl bg-good/15 px-4 py-3 text-sm text-good">
           <p className="flex items-center gap-2"><Check className="size-4" />{t("setup.applied")}</p>
-          {applied.knobs.some((k) => !k.carried) && (
+          {applied.knobs.some((k) => !k.learned) && (
             <Link to="/learn" className="inline-flex h-10 items-center rounded-lg bg-good/20 px-3 font-medium">{t("setup.toLearn")}</Link>
           )}
         </div>
+      ) : confirm && lost.length ? (
+        <div className="space-y-3 rounded-xl border border-heat/50 bg-heat/10 px-4 py-3 text-sm">
+          <p className="text-heat">{t("setup.lostData", { names: lost.join(", ") })}</p>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => { setConfirm(false); onApply(); }} disabled={busy}
+              className="h-11 rounded-xl bg-heat px-4 font-medium text-white disabled:opacity-40">{t("setup.applyAnyway")}</button>
+            <button onClick={() => setConfirm(false)} className="h-11 rounded-xl border border-line px-4">{t("setup.cancel")}</button>
+          </div>
+        </div>
       ) : (
-        <button onClick={onApply} disabled={busy || !report || check.isError || state.learning || !state.can_apply}
+        <button onClick={() => (lost.length ? setConfirm(true) : onApply())} disabled={busy || blocked}
           className="h-12 w-full rounded-xl bg-signal font-medium text-white disabled:opacity-40">
           {busy ? t("setup.applying") : t("setup.apply")}
         </button>

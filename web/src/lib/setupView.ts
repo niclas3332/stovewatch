@@ -58,3 +58,49 @@ export function pictureWidth(shownPx: number, dpr: number, view: RelRect, size: 
   const wanted = Math.ceil((shownPx * Math.max(1, dpr)) / 200) * 200;
   return Math.max(Math.min(400, own), Math.min(own, 3840, wanted));
 }
+
+/** What dragging at a point does to a rectangle: move it, change one edge or corner, or draw a new one (outside). */
+export type RectMode = "new" | "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+
+/** `tol`: how far (picture fractions, x and y) a touch may be from an edge and still grab it. */
+export function hitRect(r: RelRect | null, p: Rel, tol: Rel): RectMode {
+  if (!r) return "new";
+  const [x0, y0, x1, y1] = r;
+  const [tx, ty] = tol;
+  if (p[0] < x0 - tx || p[0] > x1 + tx || p[1] < y0 - ty || p[1] > y1 + ty) return "new";
+  // a small rectangle: grab the nearer edge, so the middle can still be used to move it
+  const v = Math.abs(p[1] - y0) <= ty && Math.abs(p[1] - y0) <= Math.abs(p[1] - y1) ? "n"
+    : Math.abs(p[1] - y1) <= ty ? "s" : "";
+  const h = Math.abs(p[0] - x0) <= tx && Math.abs(p[0] - x0) <= Math.abs(p[0] - x1) ? "w"
+    : Math.abs(p[0] - x1) <= tx ? "e" : "";
+  return ((v + h) || "move") as RectMode;
+}
+
+const MIN_SIDE = 0.005;
+
+/** `r` changed by a drag from `start` to `p` in `mode` (not "new"), kept inside `bounds` and never smaller than a
+ * few pixels; dragging an edge over the opposite one flips the rectangle. */
+export function editRect(r: RelRect, mode: Exclude<RectMode, "new">, start: Rel, p: Rel, bounds: RelRect = [0, 0, 1, 1]): RelRect {
+  const dx = p[0] - start[0];
+  const dy = p[1] - start[1];
+  if (mode === "move") {
+    const w = r[2] - r[0];
+    const h = r[3] - r[1];
+    const x0 = clamp(r[0] + dx, bounds[0], bounds[2] - w);
+    const y0 = clamp(r[1] + dy, bounds[1], bounds[3] - h);
+    return [x0, y0, x0 + w, y0 + h];
+  }
+  let [x0, y0, x1, y1] = r;
+  if (mode.includes("w")) x0 = clamp(x0 + dx, bounds[0], bounds[2]);
+  if (mode.includes("e")) x1 = clamp(x1 + dx, bounds[0], bounds[2]);
+  if (mode.includes("n")) y0 = clamp(y0 + dy, bounds[1], bounds[3]);
+  if (mode.includes("s")) y1 = clamp(y1 + dy, bounds[1], bounds[3]);
+  const out = rectOf([x0, y0], [x1, y1]);
+  if (out[2] - out[0] < MIN_SIDE || out[3] - out[1] < MIN_SIDE) return r;
+  return out;
+}
+
+export const RECT_CURSOR: Record<RectMode, string> = {
+  new: "crosshair", move: "move", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize",
+  nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize",
+};

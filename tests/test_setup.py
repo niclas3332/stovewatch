@@ -363,3 +363,46 @@ def test_stove_area_is_offered_for_old_setups_and_needed_to_apply(app):
     new = Calibration.load(calib_dir / "calibration.json")
     w, h = new.frame_size
     assert new.layout.stove == tuple(round(v * s) for v, s in zip(setup["stove"], (w, h, w, h), strict=True))
+
+
+def test_errors_come_with_code_and_params(app):
+    """400/409 answers of the setup page carry code + params next to the English detail."""
+    client, live, *_ = app
+    setup = marked(client)
+    setup["panel"] = [0.01, 0.01, 0.02, 0.02]
+    r = client.post("/api/setup/check", json={"setup": setup})
+    assert r.status_code == 400
+    assert r.json()["code"] == "panel_outside" and "stove area" in r.json()["detail"]
+    with live.lock:
+        live.frame = None
+    r = client.post("/api/setup/picture")
+    assert r.status_code == 409 and r.json()["code"] == "no_camera_picture"
+
+
+def test_setup_state_names_the_active_setup(app):
+    client, _, store, *_ = app
+    assert client.get("/api/setup").json()["setup_id"] == store.active_setup()["id"]
+
+
+def test_new_installation_offers_an_empty_setup(tmp_path):
+    calib = stove.placeholder_calibration()
+    state = tmp_path / "state"
+    store = Store(state)
+    client = TestClient(
+        create_app(
+            LiveState(),
+            calib,
+            USER,
+            PASSWORD,
+            state,
+            tmp_path / "cap",
+            None,
+            learning=Learning(calib, state, None, store=store),
+            store=store,
+            calib_dir=tmp_path / "c",
+        )
+    )
+    assert client.post("/api/login", json={"username": USER, "password": PASSWORD}).status_code == 200
+    s = client.get("/api/setup").json()
+    assert s["setup_id"] is None and s["setup"]["stove"] is None and s["setup"]["panel"] is None
+    assert s["picture"] is None

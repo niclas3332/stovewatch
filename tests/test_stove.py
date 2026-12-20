@@ -237,3 +237,36 @@ def test_panel_outside_the_stove_area_is_refused():
     with pytest.raises(ValueError, match="stove area: mark the whole stove"):
         stove.check_setup(setup, require_stove=True)
     assert stove.check_setup(setup)["stove"] is None  # older setups without it stay valid
+
+
+@pytest.mark.parametrize(
+    "change, code, params",
+    [
+        (lambda s: s.update(stove=None), "no_stove", {}),
+        (lambda s: s.update(panel=None), "no_panel", {}),
+        (lambda s: s.update(panel=[0.01, 0.01, 0.02, 0.02]), "panel_outside", {}),
+        (lambda s: s.update(knobs=[]), "no_knobs", {}),
+        (lambda s: s["knobs"][1].update(positions=["0"]), "knob_positions", {"n": 2}),
+        (
+            lambda s: [k.update(type="temperature") for k in s["knobs"][:2]],
+            "two_oven_knobs",
+            {"kind": "temperature"},
+        ),
+        (lambda s: s["lamps"][0].update(shows="blinking"), "lamp_shows", {"n": 1}),
+        (lambda s: s["knobs"][0].update(center=[1.5, 0.2]), "bad_value", {"part": "knob"}),
+    ],
+)
+def test_setup_errors_have_a_code_for_the_page(change, code, params):
+    """The setup page shows errors in the user's language and leads to the step to fix: code + params."""
+    setup = stove.from_calibration(old_calib())
+    change(setup)
+    with pytest.raises(stove.SetupError) as e:
+        stove.check_setup(setup, require_stove=True)
+    assert e.value.code == code and e.value.params == params and e.value.status == 400
+
+
+def test_new_installation_starts_with_nothing_marked():
+    assert stove.EMPTY_SETUP["stove"] is None and stove.EMPTY_SETUP["panel"] is None
+    with pytest.raises(stove.SetupError) as e:
+        stove.check_setup(dict(stove.EMPTY_SETUP), require_stove=True)
+    assert e.value.code == "no_stove"

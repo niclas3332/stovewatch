@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RelRect } from "./api";
-import { closer, fromCrop, inside, knobBand, pictureWidth, toCrop } from "./setupView";
+import { closer, editRect, fromCrop, hitRect, inside, knobBand, pictureWidth, toCrop } from "./setupView";
 
 const SIZE: [number, number] = [3840, 2160];
 const STOVE: RelRect = [0.6, 0.3, 0.98, 0.99];
@@ -49,5 +49,31 @@ describe("views", () => {
     expect(pictureWidth(300, 1, STOVE, SIZE)).toBe(400);
     expect(pictureWidth(700, 1, STOVE, SIZE)).toBe(800);
     expect(pictureWidth(5000, 3, [0, 0, 1, 1], SIZE)).toBe(3840);
+  });
+});
+
+describe("editing a marked rectangle", () => {
+  const R: RelRect = [0.4, 0.4, 0.6, 0.5];
+  const TOL: [number, number] = [0.01, 0.01];
+  it("finds what a touch grabs: corner, edge, inside, outside", () => {
+    expect(hitRect(R, [0.4, 0.4], TOL)).toBe("nw");
+    expect(hitRect(R, [0.605, 0.505], TOL)).toBe("se");
+    expect(hitRect(R, [0.5, 0.4], TOL)).toBe("n");
+    expect(hitRect(R, [0.6, 0.45], TOL)).toBe("e");
+    expect(hitRect(R, [0.5, 0.45], TOL)).toBe("move");
+    expect(hitRect(R, [0.2, 0.2], TOL)).toBe("new");
+    expect(hitRect(null, [0.5, 0.45], TOL)).toBe("new");
+  });
+  it("makes it wider at one edge and keeps the rest", () => {
+    near(editRect(R, "e", [0.6, 0.45], [0.65, 0.47]), [0.4, 0.4, 0.65, 0.5]);
+    near(editRect(R, "nw", [0.4, 0.4], [0.35, 0.38]), [0.35, 0.38, 0.6, 0.5]);
+  });
+  it("moves it whole, inside the picture", () => {
+    near(editRect(R, "move", [0.5, 0.45], [0.55, 0.5]), [0.45, 0.45, 0.65, 0.55]);
+    near(editRect(R, "move", [0.5, 0.45], [0.95, 0.45]), [0.8, 0.4, 1, 0.5]);
+  });
+  it("an edge dragged over the opposite one flips, a too small one is refused", () => {
+    near(editRect(R, "e", [0.6, 0.45], [0.3, 0.45]), [0.3, 0.4, 0.4, 0.5]);
+    expect(editRect(R, "e", [0.6, 0.45], [0.401, 0.45])).toEqual(R);
   });
 });

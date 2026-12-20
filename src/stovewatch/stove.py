@@ -68,111 +68,135 @@ OVEN_NAMES = {"temperature": "oven_temp", "mode": "oven_function"}
 SCALE = 10000  # relative positions are stored with 4 decimals
 
 
-def _num(v, where: str) -> float:
+class SetupError(ValueError):
+    """A setup that cannot be used. The message (English) is for logs and the API; `code` and `params` let the setup
+    page show it in the user's language and lead to the step to fix (see web/src/lib/setupRules.ts).
+    status: HTTP status of the answer (400 wrong setup, 409 not possible right now)."""
+
+    def __init__(self, code: str, message: str, status: int = 400, **params):
+        super().__init__(message)
+        self.code = code
+        self.params = params
+        self.status = status
+
+
+def _num(v, where: str, part: str = "value") -> float:
     if not isinstance(v, int | float) or isinstance(v, bool) or not 0 <= v <= 1:
-        raise ValueError(f"{where}: must be a number between 0 and 1")
+        raise SetupError("bad_value", f"{where}: must be a number between 0 and 1", part=part)
     return float(v)
 
 
-def _rect(v, where: str) -> list[float]:
+def _rect(v, where: str, part: str = "value") -> list[float]:
     if not isinstance(v, list | tuple) or len(v) != 4:
-        raise ValueError(f"{where}: must be [x0, y0, x1, y1]")
-    r = [_num(x, where) for x in v]
+        raise SetupError("bad_value", f"{where}: must be [x0, y0, x1, y1]", part=part)
+    r = [_num(x, where, part) for x in v]
     if r[2] <= r[0] or r[3] <= r[1]:
-        raise ValueError(f"{where}: x1/y1 must be right of/below x0/y0")
+        raise SetupError("bad_value", f"{where}: x1/y1 must be right of/below x0/y0", part=part)
     return r
 
 
-def _point(v, where: str) -> list[float]:
+def _point(v, where: str, part: str = "value") -> list[float]:
     if not isinstance(v, list | tuple) or len(v) != 2:
-        raise ValueError(f"{where}: must be [x, y]")
-    return [_num(x, where) for x in v]
+        raise SetupError("bad_value", f"{where}: must be [x, y]", part=part)
+    return [_num(x, where, part) for x in v]
 
 
 def check_setup(
     data: dict, reserved: set[str] | frozenset[str] = frozenset(), require_stove: bool = False
 ) -> dict:
-    """The setup cleaned up; ValueError with a readable message if something is missing or wrong.
+    """The setup cleaned up; SetupError (a ValueError: code, params, readable message) if something is missing or
+    wrong.
 
     reserved: names a new plate knob must not get (knobs of earlier setups with learned data: a new knob at
     another spot must not inherit their tables and pictures). require_stove: the stove area must be marked (setup
     page); without it (older setups) "stove" is None and the stove crop is worked out from panel and oven window."""
     if not isinstance(data, dict):
-        raise ValueError("setup must be an object")
+        raise SetupError("bad_value", "setup must be an object", part="setup")
     out: dict = {"version": VERSION}
     if data.get("stove") is not None or require_stove:
         if data.get("stove") is None:
-            raise ValueError("stove area: mark the whole stove first")
-        out["stove"] = _rect(data.get("stove"), "stove area")
+            raise SetupError("no_stove", "stove area: mark the whole stove first")
+        out["stove"] = _rect(data.get("stove"), "stove area", "stove")
     else:
         out["stove"] = None
-    out["panel"] = _rect(data.get("panel"), "panel")
+    if data.get("panel") is None:
+        raise SetupError("no_panel", "panel: mark the control panel")
+    out["panel"] = _rect(data.get("panel"), "panel", "panel")
     if out["stove"] and not _inside(out["panel"], out["stove"]):
-        raise ValueError(
-            "panel: must lie inside the stove area (mark the stove area larger or the panel again)"
+        raise SetupError(
+            "panel_outside",
+            "panel: must lie inside the stove area (mark the stove area larger or the panel again)",
         )
     knobs = data.get("knobs") or []
     if not isinstance(knobs, list) or not knobs:
-        raise ValueError("mark at least one knob")
+        raise SetupError("no_knobs", "mark at least one knob")
     names: set[str] = set()
     out["knobs"] = []
     for i, k in enumerate(knobs):
         where = f"knob {i + 1}"
         if not isinstance(k, dict):
-            raise ValueError(f"{where}: must be an object")
+            raise SetupError("bad_value", f"{where}: must be an object", part="knob", n=i + 1)
         kind = k.get("type")
         if kind not in KNOB_TYPES:
-            raise ValueError(f"{where}: type must be one of {', '.join(KNOB_TYPES)}")
+            raise SetupError("knob_type", f"{where}: type must be one of {', '.join(KNOB_TYPES)}", n=i + 1)
         positions = k.get("positions")
         if (
             not isinstance(positions, list)
             or len(positions) < 2
             or len({str(p) for p in positions}) != len(positions)
         ):
-            raise ValueError(f"{where}: needs at least two different positions, off first")
-        r = _num(k.get("r"), f"{where} radius")
+            raise SetupError(
+                "knob_positions", f"{where}: needs at least two different positions, off first", n=i + 1
+            )
+        r = _num(k.get("r"), f"{where} radius", "knob")
         if r <= 0:
-            raise ValueError(f"{where}: radius must be above 0")
+            raise SetupError("knob_radius", f"{where}: radius must be above 0", n=i + 1)
         name = k.get("name")
         if name is not None and (not isinstance(name, str) or not name.replace("_", "").isalnum()):
-            raise ValueError(f"{where}: name may only contain letters, digits and _")
+            raise SetupError(
+                "bad_value", f"{where}: name may only contain letters, digits and _", part="knob"
+            )
         if name in names:
-            raise ValueError(f"{where}: name {name} used twice")
+            raise SetupError("bad_value", f"{where}: name {name} used twice", part="knob")
         if name:
             names.add(name)
         plate = k.get("plate")
         if kind == "plate" and plate is not None and plate not in PLATE_PLACES:
-            raise ValueError(f"{where}: plate must be one of {', '.join(PLATE_PLACES)}")
+            raise SetupError(
+                "knob_plate", f"{where}: plate must be one of {', '.join(PLATE_PLACES)}", n=i + 1
+            )
         out["knobs"].append(
             {
                 "name": name,
                 "type": kind,
                 "positions": [str(p) for p in positions],
                 "plate": plate if kind == "plate" else None,
-                "center": _point(k.get("center"), f"{where} centre"),
+                "center": _point(k.get("center"), f"{where} centre", "knob"),
                 "r": r,
             }
         )
     for kind in ("temperature", "mode"):
         if sum(k["type"] == kind for k in out["knobs"]) > 1:
-            raise ValueError(f"only one {kind} knob is supported")
+            raise SetupError("two_oven_knobs", f"only one {kind} knob is supported", kind=kind)
     out["lamps"] = []
     lamp_names: set[str] = set()
     for i, lamp in enumerate(data.get("lamps") or []):
         where = f"lamp {i + 1}"
         parts = lamp.get("parts") if isinstance(lamp, dict) else None
         if not isinstance(parts, list) or not parts or set(parts) - set(PARTS):
-            raise ValueError(f"{where}: parts must be a list of {', '.join(PARTS)}")
+            raise SetupError("lamp_parts", f"{where}: parts must be a list of {', '.join(PARTS)}", n=i + 1)
         if lamp.get("shows") not in LAMP_SHOWS:
-            raise ValueError(f"{where}: shows must be one of {', '.join(LAMP_SHOWS)}")
+            raise SetupError("lamp_shows", f"{where}: shows must be one of {', '.join(LAMP_SHOWS)}", n=i + 1)
         name = lamp.get("name") or f"lamp_{i + 1}"
         if not isinstance(name, str) or not name.replace("_", "").isalnum() or name in lamp_names:
-            raise ValueError(f"{where}: name must be unique and only letters, digits and _")
+            raise SetupError(
+                "bad_value", f"{where}: name must be unique and only letters, digits and _", part="lamp"
+            )
         lamp_names.add(name)
         out["lamps"].append(
             {
                 "name": name,
-                "pos": _point(lamp.get("pos"), where),
+                "pos": _point(lamp.get("pos"), where, "lamp"),
                 "parts": list(parts),
                 "shows": lamp["shows"],
             }
@@ -180,9 +204,11 @@ def check_setup(
     window = data.get("oven_window")
     if window:
         if window.get("shows", "on") not in WINDOW_SHOWS:
-            raise ValueError(f"oven window: shows must be one of {', '.join(WINDOW_SHOWS)}")
+            raise SetupError(
+                "bad_value", f"oven window: shows must be one of {', '.join(WINDOW_SHOWS)}", part="window"
+            )
         out["oven_window"] = {
-            "rect": _rect(window.get("rect"), "oven window"),
+            "rect": _rect(window.get("rect"), "oven window", "window"),
             "shows": window.get("shows", "on"),
         }
     else:
@@ -447,10 +473,11 @@ def is_placeholder(calib: Calibration) -> bool:
     return not calib.layout.knobs
 
 
+# new installation: nothing marked yet (the setup page draws stove area and panel first)
 EMPTY_SETUP = {
     "version": VERSION,
-    "stove": [0.2, 0.2, 0.8, 1.0],
-    "panel": [0.3, 0.5, 0.7, 0.7],
+    "stove": None,
+    "panel": None,
     "knobs": [],
     "lamps": [],
     "oven_window": None,
@@ -533,10 +560,11 @@ def apply_setup(
     for carried knobs; learned tables in knob_tables.json are applied on top, by name).
     """
     if frame is None or frame.size == 0:
-        raise ValueError("no picture: take a new picture first")
+        raise SetupError("no_picture", "no picture: take a new picture first")
     if vision.lighting_mode(frame) != "color":
-        raise ValueError(
-            "the picture is too dark or in night mode: switch the kitchen light on and take a new one"
+        raise SetupError(
+            "dark_picture",
+            "the picture is too dark or in night mode: switch the kitchen light on and take a new one",
         )
     h, w = frame.shape[:2]
     layout = to_layout(setup, (w, h), default_scales)

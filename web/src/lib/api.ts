@@ -1,9 +1,12 @@
 // Small fetch wrapper for the stovewatch API. A 401 means the session is gone: the app shows the login.
 
+/** code + params: machine-readable reason (setup page: translated, leads to the step to fix), if the API sent one. */
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code: string | null = null,
+    public params: Record<string, string | number> = {},
   ) {
     super(message);
   }
@@ -20,13 +23,17 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401 && path !== "/api/login") window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   if (!res.ok) {
     let message = res.statusText;
+    let code: string | null = null;
+    let params: Record<string, string | number> = {};
     try {
       const body = await res.json();
-      message = body.detail ?? body.error ?? message;
+      message = typeof body.detail === "string" ? body.detail : body.error ?? message;
+      if (typeof body.code === "string") code = body.code;
+      if (body.params && typeof body.params === "object") params = body.params;
     } catch {
       // not JSON
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, code, params);
   }
   return (await res.json()) as T;
 }
@@ -330,14 +337,15 @@ export type SetupKnob = { name: string | null; type: KnobType; positions: string
 export type SetupLamp = { name: string | null; pos: Rel; parts: ("hob" | "oven")[]; shows: LampShows };
 export type StoveSetup = {
   version?: number;
-  stove: RelRect; // the whole stove (hob with room above, panel, oven); the marking steps show only this part
-  panel: RelRect;
+  stove: RelRect | null; // the whole stove (hob with room above, panel, oven); null: not marked yet (new installation)
+  panel: RelRect | null; // null: not marked yet
   knobs: SetupKnob[];
   lamps: SetupLamp[];
   oven_window: { rect: RelRect; shows: "on" | "heating" } | null;
 };
 export type SetupState = {
   setup: StoveSetup;
+  setup_id: number | null; // the active setup (null: new installation)
   frame_size: [number, number];
   knobs: Record<string, { learned: boolean; samples: number }>; // knobs with learned data, by name
   learning: boolean; // a learning run is going on: applying waits
