@@ -127,7 +127,8 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
 60 s. The session cookie is signed with a key in `data/state/web_secret` and lasts 30 days. Pages:
 
 - **Status**: current stove photo, hob/oven on, since when, level per knob, camera state
-- **History**: sessions per day (on → off with every setting change) and all events
+- **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
+  by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
 - **Cooking photos**: photos from `captures/cooking/`, label them (`ok`, `smoke`, `burnt`, `boiling_over`; keys 1-4)
   for training; labels go to `captures/cooking/<day>/labels.json`
 - **Diagnostics**: detection overlay (knob circles, painted line, level), lamp values, storage use
