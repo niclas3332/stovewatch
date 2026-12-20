@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import paho.mqtt.client as mqtt
 
-from stovewatch.layout import PLATE_NAMES, PLATES, Layout, knob_positions, knob_type, plates
+from stovewatch.layout import PLATE_NAMES, Layout, knob_positions, knob_type, plates
 
 BASE = "stovewatch"
 STATE_TOPIC = f"{BASE}/state"
@@ -57,8 +57,9 @@ def _entity_list(layout: Layout | None) -> list[tuple[str, tuple[str, str, str, 
     hob / oven values come from the tracker: they stay while the stove is hidden and change only when seen.
     Hob and oven entities only exist if the stove has something to tell them (knobs, lamps, oven light);
     level sensors: one per plate knob, id <knob>_level (entity ids in HA hang on it), named by its plate.
+    No layout known: hob and oven on/off only (no knob entities: what knobs a stove has comes from its setup).
     """
-    plate_map = plates(layout) if layout else dict(PLATES)
+    plate_map = plates(layout) if layout else {}
     kinds = {knob_type(k): k for k in layout.knobs} if layout else {}
     lamp_parts = {p for lamp in layout.lamps.values() for p in lamp.parts} if layout else {"hob", "oven"}
     has_hob = bool(plate_map) or "hob" in lamp_parts
@@ -69,11 +70,6 @@ def _entity_list(layout: Layout | None) -> list[tuple[str, tuple[str, str, str, 
         or bool(layout.oven_window)
     )
     mode_knob = kinds.get("mode")
-    modes = (
-        knob_positions(mode_knob, layout)
-        if mode_knob
-        else ["off", "top_bottom_heat", "fan", "grill", "grill_fan"]
-    )
     out: list[tuple[str, tuple[str, str, str, dict]]] = []
     if has_hob:
         out += [
@@ -149,7 +145,7 @@ def _entity_list(layout: Layout | None) -> list[tuple[str, tuple[str, str, str, 
                 ),
             ),
         ]
-        if not layout or "temperature" in kinds:
+        if "temperature" in kinds:
             out.append(
                 (
                     "oven_temp",
@@ -161,7 +157,8 @@ def _entity_list(layout: Layout | None) -> list[tuple[str, tuple[str, str, str, 
                     ),
                 )
             )
-        if not layout or mode_knob:
+        if mode_knob:
+            modes = knob_positions(mode_knob, layout)
             out.append(
                 (
                     "oven_mode",

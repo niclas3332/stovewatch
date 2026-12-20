@@ -9,31 +9,37 @@ from pathlib import Path
 
 Rect = tuple[int, int, int, int]  # x0, y0, x1, y1 in full-resolution pixels
 
-# Which cooking zone each hob knob switches (symbols on the panel, told by the user 2026-12-20).
-# Positions as seen standing in front of the stove.
-PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "hob_4": "front_right"}
-# The knob that switches a part on. The oven only heats (and lights up) with a function chosen; turning the
-# temperature knob alone does nothing (user 2026-12-20). Not listed: every knob of the part switches it.
-SWITCH_KNOB = {"oven": "oven_function"}
+# Pixel sizes in the code (search radii, tolerances, drawing) are given for a picture of this width and scale with
+# the real width of the camera picture (`scaled`), so a 1080p camera behaves like a 4K one.
+REF_WIDTH = 3840
+
+
+def scaled(px: float, width: int) -> int:
+    """A pixel size given for REF_WIDTH, for a picture `width` pixels wide (at least 1)."""
+    return max(1, round(px * width / REF_WIDTH))
 
 
 def plates(lay: Layout) -> dict[str, str]:
-    """Plate knob name -> cooking zone it switches (older layouts: the zones told by the user, PLATES)."""
-    return {
-        k.name: k.plate or PLATES.get(k.name, k.name)
-        for k in lay.knobs
-        if knob_type(k) == "plate" and (k.plate or k.name in PLATES or k.type == "plate")
-    }
-
-
-def switches(name: str, kind: str) -> bool:
-    """Does turning this knob switch its part on? (older layouts without knob types)"""
-    return SWITCH_KNOB.get(kind, name) == name
+    """Plate knob name -> cooking zone it switches (marked on the setup page; a knob without one: its own name)."""
+    return {k.name: k.plate or k.name for k in lay.knobs if knob_type(k) == "plate"}
 
 
 def knob_switches(k: Knob) -> bool:
     """Turning it switches its part on: plates and the oven function do, the oven temperature alone does not."""
-    return knob_type(k) != "temperature" if k.type else switches(k.name, k.kind)
+    return knob_type(k) != "temperature"
+
+
+def knob_of_type(lay: Layout, kind: str) -> Knob | None:
+    """The knob of this type (the setup allows one temperature and one mode knob), None if the stove has none."""
+    return next((k for k in lay.knobs if knob_type(k) == kind), None)
+
+
+def off_label(k: Knob, lay: Layout) -> str | None:
+    """The off position of a knob: its first position (a plate without positions: "0", its levels start there)."""
+    positions = knob_positions(k, lay)
+    if positions:
+        return positions[0]
+    return "0" if knob_type(k) == "plate" else None
 
 
 PLATE_NAMES = {  # plate -> (english, german)
@@ -63,19 +69,17 @@ class Knob:
     mark_deg: float | None = None  # direction of the painted line on the cap at 0 (None: no line found)
     scale: str | None = None  # name of the position table in Layout.scales
     refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
-    type: str | None = None  # see KNOB_TYPES; None (older files): from kind and name
+    type: str | None = None  # see KNOB_TYPES; None (files without types): see knob_type
     positions: list[str] | None = None  # every position from off to the last one; None: from the table
-    plate: str | None = (
-        None  # plate knobs: which cooking zone it switches (front_left, ...); None: older files
-    )
+    plate: str | None = None  # plate knobs: which cooking zone it switches (front_left, ...); None: not set
 
 
 def knob_type(k: Knob) -> str:
+    """The type of a knob. Files without types (layout.toml or calibration.json without "type"): a hob knob is a
+    plate, an oven knob counts as the function knob (it switches the oven); set "type" to tell a temperature knob."""
     if k.type:
         return k.type
-    if k.kind == "hob":
-        return "plate"
-    return "temperature" if "temp" in k.name else "mode"
+    return "plate" if k.kind == "hob" else "mode"
 
 
 def knob_positions(k: Knob, lay: Layout) -> list[str]:
@@ -91,7 +95,7 @@ PARTS = ("hob", "oven")
 SHOWS = ("on", "heating")
 
 
-LAMP_R = 8  # px at 3840 wide: default lamp radius (before the setup page could set it)
+LAMP_R = 8  # px at REF_WIDTH: default lamp radius (lamps from before the setup page could set it)
 
 
 @dataclass
@@ -142,12 +146,12 @@ class Calibration:
     def load(cls, path: Path) -> Calibration:
         data = json.loads(path.read_text())
         lay = data["layout"]
+        lamp_r = scaled(LAMP_R, data["frame_size"][0]) if data.get("frame_size") else LAMP_R
         layout = Layout(
             panel=tuple(lay["panel"]),
-            lamps={k: _lamp(k, v) for k, v in lay.get("lamps", {}).items()},
+            lamps={k: _lamp(k, v, lamp_r) for k, v in lay.get("lamps", {}).items()},
             oven_window=tuple(lay["oven_window"]) if lay.get("oven_window") else None,
-            # "notch_deg": written by older versions (a rule for one stove model), not used any more
-            knobs=[Knob(**{f: v for f, v in k.items() if f != "notch_deg"}) for k in lay["knobs"]],
+            knobs=[_saved_knob(k) for k in lay["knobs"]],
             background={k: tuple(v) for k, v in lay.get("background", {}).items()},
             scales={k: [tuple(p) for p in v] for k, v in lay.get("scales", {}).items()},
             window_shows=lay.get("window_shows", "on"),
@@ -163,13 +167,23 @@ class Calibration:
         )
 
 
-def _lamp(name: str, v: list | dict) -> Lamp:
-    """Lamp from calibration.json; older files only have the position and are named after their part."""
+def _saved_knob(k: dict) -> Knob:
+    """Knob from calibration.json. Older versions also wrote "notch_deg" (a rule that only fitted one stove model,
+    removed): ignored."""
+    return Knob(**{f: v for f, v in k.items() if f != "notch_deg"})
+
+
+def _lamp(name: str, v: list | dict, default_r: int = LAMP_R) -> Lamp:
+    """Lamp from calibration.json; older files only have the position (no size: default_r, LAMP_R scaled to the
+    picture) and are named after their part."""
     if isinstance(v, dict):
         return Lamp(
-            pos=tuple(v["pos"]), parts=list(v["parts"]), shows=v.get("shows", "on"), r=int(v.get("r", LAMP_R))
+            pos=tuple(v["pos"]),
+            parts=list(v["parts"]),
+            shows=v.get("shows", "on"),
+            r=int(v.get("r", default_r)),
         )
-    return Lamp(pos=tuple(v), parts=[name] if name in PARTS else list(PARTS))
+    return Lamp(pos=tuple(v), parts=[name] if name in PARTS else list(PARTS), r=default_r)
 
 
 def _knob(k: dict) -> Knob:
@@ -190,6 +204,9 @@ def _knob(k: dict) -> Knob:
             raise ValueError(f"knob {k['name']}: {kind_type} knobs need positions = [off, ..., last]")
         positions = [str(p) for p in positions]
     kind = k.get("kind") or ("hob" if kind_type == "plate" else "oven")
+    plate = k.get("plate")
+    if plate is not None and plate not in PLATE_NAMES:
+        raise ValueError(f"knob {k['name']}: plate must be one of {', '.join(PLATE_NAMES)}")
     return Knob(
         name=k["name"],
         kind=kind,
@@ -200,6 +217,7 @@ def _knob(k: dict) -> Knob:
         refine=k.get("refine", True),
         type=kind_type,
         positions=positions,
+        plate=plate,
     )
 
 

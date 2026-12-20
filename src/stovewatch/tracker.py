@@ -31,17 +31,15 @@ from pathlib import Path
 
 from stovewatch.analyze import Status
 
-HOB_KNOBS = ("hob_1", "hob_2", "hob_3", "hob_4")
-
 
 def _empty_part() -> dict:
     return {"on": None, "since": None, "last_seen": None, "held": True}
 
 
 class Tracker:
-    def __init__(self, state_dir: Path | None, hob_knobs: list[str] | tuple[str, ...] = HOB_KNOBS):
+    def __init__(self, state_dir: Path | None, hob_knobs: list[str] | tuple[str, ...] = ()):
         self.state_dir = state_dir
-        self.hob_knobs = tuple(hob_knobs)  # the plate knobs of this stove
+        self.hob_knobs = tuple(hob_knobs)  # the plate knobs of this stove (layout.plates)
         self.state = {
             "hob": _empty_part() | {"levels": dict.fromkeys(self.hob_knobs), "level_since": {}},
             "oven": _empty_part() | {"temp": None, "mode": None, "temp_since": None, "mode_since": None},
@@ -98,8 +96,11 @@ class Tracker:
                 hob["level_since"][name] = at
                 if old is not None:
                     events.append({"time": at, "event": "level", "knob": name, "from": old, "to": level})
-        for key, knob in (("temp", "oven_temp"), ("mode", "oven_function")):
-            value = knobs.get(knob, {}).get("level")
+        # oven temperature / function: read by analyze from the knob of that type (whatever it is named)
+        for key, value in (
+            ("temp", status.oven_temp if status else None),
+            ("mode", status.oven_mode if status else None),
+        ):
             old = oven[key]
             change = self._change(f"oven:{key}", old, value, now)
             if change:

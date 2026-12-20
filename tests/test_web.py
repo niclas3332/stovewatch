@@ -1,7 +1,9 @@
 """Web API: login, status, history, cooking photos with labels."""
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -22,9 +24,22 @@ from stovewatch.web import (
     photo_sessions,
     runs,
     sessions,
+    switching_knobs,
 )
 
 USER, PASSWORD = "cam", "s3cret$pw"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def user_knobs() -> list[Knob]:
+    """The knobs of the user's stove as its setup describes them (config/calibration: types, plates, positions,
+    tables), all at the spot of the small test picture."""
+    calib = Calibration.load(ROOT / "config" / "calibration" / "calibration.json")
+    return [replace(k, cx=30, cy=20, r=5, mark_deg=0.0) for k in calib.layout.knobs]
+
+
+# the knobs that switch hob and oven on, for the false-detection filter
+SWITCHING = switching_knobs(Layout(panel=(0, 0, 1, 1), lamps={}, oven_window=None, knobs=user_knobs()))
 
 
 @pytest.fixture
@@ -33,7 +48,7 @@ def setup(tmp_path):
         panel=(10, 10, 50, 30),
         lamps={"hob": Lamp((20, 20), ["hob"])},
         oven_window=(10, 40, 50, 60),
-        knobs=[Knob("hob_4", "hob", 30, 20, 5, mark_deg=0.0)],
+        knobs=user_knobs(),
     )
     calib = Calibration(layout=layout)
     live = LiveState()
@@ -282,7 +297,7 @@ def scaled(tmp_path):
         panel=(10, 10, 50, 30),
         lamps={},
         oven_window=(10, 40, 50, 60),
-        knobs=[],
+        knobs=user_knobs(),
         scales={
             "hob": [
                 (0, "0"),
@@ -499,7 +514,7 @@ DAY_LOG = [
 
 def test_false_detection_knobs_at_zero_the_whole_time(tmp_path):
     write_log(tmp_path, DAY_LOG)
-    marked = mark_doubtful(sessions(DAY), tmp_path)
+    marked = mark_doubtful(sessions(DAY), tmp_path, switching=SWITCHING)
     assert [(s["start"][11:16], s["doubtful"]) for s in marked] == [
         ("03:00", False),
         ("09:07", True),
@@ -510,14 +525,14 @@ def test_false_detection_knobs_at_zero_the_whole_time(tmp_path):
 def test_running_session_and_hob_lines_are_never_doubtful(tmp_path):
     write_log(tmp_path, [status_line("10:00:00"), status_line("10:01:00", hob="turned")])
     events = [ev("10:00:00", "oven_on"), ev("10:00:30", "hob_on"), ev("10:02:00", "hob_off", minutes=1)]
-    marked = mark_doubtful(sessions(events), tmp_path)
+    marked = mark_doubtful(sessions(events), tmp_path, switching=SWITCHING)
     assert [(s["part"], s["doubtful"]) for s in marked] == [("oven", False), ("hob", False)]
 
 
 def test_last_run_skips_false_detections(tmp_path):
     write_log(tmp_path, [*DAY_LOG, status_line("19:00:00"), status_line("19:01:00")])
     events = [*DAY, ev("19:00:00", "oven_on"), ev("19:01:00", "oven_off", minutes=1)]
-    run = current_run(events, "2026-12-20T20:00:00+01:00", tmp_path)
+    run = current_run(events, "2026-12-20T20:00:00+01:00", tmp_path, switching=SWITCHING)
     assert (run["start"], run["end"]) == ("2026-12-20T18:00:00+01:00", "2026-12-20T18:30:00+01:00")
     assert "doubtful" not in run["events"][0]
     assert current_run(events, "2026-12-20T20:00:00+01:00")["start"].endswith("19:00:00+01:00")  # unfiltered
@@ -541,7 +556,7 @@ def photo(time, **kw):
 def test_cooking_photos_grouped_by_run(tmp_path):
     """Newest run first, photos inside a run oldest first; a false run is marked; stray photos by gaps."""
     write_log(tmp_path, DAY_LOG)
-    all_runs = runs(mark_doubtful(sessions(DAY), tmp_path))
+    all_runs = runs(mark_doubtful(sessions(DAY), tmp_path, switching=SWITCHING))
     photos = [
         photo("18:20:00"),
         photo("09:08:00"),
@@ -592,7 +607,7 @@ def test_only_temperature_turned_is_a_false_oven_session(tmp_path):
         ev("03:29:14", "oven_temp", **{"from": "100", "to": "0"}),
         ev("03:29:14", "oven_off", minutes=0),
     ]
-    marked = mark_doubtful(sessions(events), tmp_path)
+    marked = mark_doubtful(sessions(events), tmp_path, switching=SWITCHING)
     assert marked[0]["doubtful"] is True
     flags = [(e["event"], e["doubtful"]) for e in mark_doubtful_events(events, marked)]
     assert flags == [("oven_on", True), ("oven_temp", False), ("oven_temp", False), ("oven_off", True)]
@@ -781,9 +796,18 @@ def test_on_and_off_of_one_part_are_separate_moments(setup):
     )
     d = captures / "20261220"
     d.mkdir(parents=True)
+    zero = {f"hob_{i}": {"state": "zero", "level": "0"} for i in (1, 2, 3)}  # the other plates of the stove
     lines = [
-        {"time": on, "lamps": {"hob": {"on": False}}, "knobs": {"hob_4": {"state": "turned", "level": "0"}}},
-        {"time": off, "lamps": {"hob": {"on": False}}, "knobs": {"hob_4": {"state": "zero", "level": "0"}}},
+        {
+            "time": on,
+            "lamps": {"hob": {"on": False}},
+            "knobs": zero | {"hob_4": {"state": "turned", "level": "0"}},
+        },
+        {
+            "time": off,
+            "lamps": {"hob": {"on": False}},
+            "knobs": zero | {"hob_4": {"state": "zero", "level": "0"}},
+        },
     ]
     (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
     login(client)

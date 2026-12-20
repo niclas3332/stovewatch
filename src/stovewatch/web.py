@@ -38,7 +38,19 @@ from stovewatch.analyze import Thresholds, why
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.files import KINDS, FileIndex, select, summary
 from stovewatch.files import resolve as files_resolve
-from stovewatch.layout import PLATES, Calibration, Layout, Rect, knob_positions, knob_type, plates, switches
+from stovewatch.layout import (
+    REF_WIDTH,
+    Calibration,
+    Layout,
+    Rect,
+    knob_of_type,
+    knob_positions,
+    knob_switches,
+    knob_type,
+    off_label,
+    plates,
+    scaled,
+)
 from stovewatch.learn import Learning, learned_counts, learned_image, light_text, read_tables
 from stovewatch.store import Store
 
@@ -194,16 +206,20 @@ def runs(sess: list[dict]) -> list[dict]:
 
 
 def current_run(
-    events: list[dict], now: str, captures: Path | None = None, cache: dict | None = None
+    events: list[dict],
+    now: str,
+    captures: Path | None = None,
+    cache: dict | None = None,
+    switching: dict[str, tuple[str, str | None]] | None = None,
 ) -> dict | None:
     """The latest run: hob and oven sessions that overlap, from the first on until everything is off.
 
     active = something is still on (end None). events = every change inside the run, oldest first.
-    With captures: false detections (see mark_doubtful) are left out.
+    With captures: false detections (see mark_doubtful, switching: see there) are left out.
     """
     sess = sessions(events)
     if captures is not None:
-        sess = mark_doubtful(sess, captures, cache)
+        sess = mark_doubtful(sess, captures, cache, switching=switching or {})
         events = [e for e in mark_doubtful_events(events, sess) if not e.pop("doubtful")]
         sess = [s for s in sess if not s["doubtful"]]
     found = runs(sess)
@@ -227,36 +243,51 @@ def _t(iso: str) -> datetime:
 # -- false detections ----------------------------------------------------------------------------------------
 
 
-def _turned(knob: dict) -> bool | None:
-    """Knob seen turned (True), seen at 0 (False) or not readable (None)."""
+def switching_knobs(lay: Layout) -> dict[str, tuple[str, str | None]]:
+    """Knob name -> (part it switches on, its off position) for the knobs that switch their part on (plates, the
+    oven function; not the oven temperature)."""
+    return {k.name: (k.kind, off_label(k, lay)) for k in lay.knobs if knob_switches(k)}
+
+
+def _turned(knob: dict, off: str | None) -> bool | None:
+    """Knob seen turned (True), seen at its off position (False) or not readable (None)."""
     if knob.get("state") not in ("zero", "turned"):
         return None
-    return knob["state"] == "turned" or knob.get("level") not in (None, "0", "off")
+    return knob["state"] == "turned" or knob.get("level") not in (None, off)
 
 
-def _knob_lines(path: Path) -> list[tuple[datetime, dict[str, bool]]]:
+def _knob_lines(
+    path: Path, switching: dict[str, tuple[str, str | None]]
+) -> list[tuple[datetime, dict[str, bool]]]:
     """Per status line of captures/<day>/log.jsonl: time and, per part whose switching knobs were all readable,
-    whether any of them was turned (oven: only the function knob; the temperature alone does not switch it on)."""
+    whether any of them was turned. switching: see switching_knobs (knobs of other setups are not looked at)."""
     out = []
     for r in _read_jsonl(path):
         if r.get("mode") != "color" or not r.get("stove_visible") or not r.get("time"):
             continue
         parts: dict[str, list] = {}
         for name, k in (r.get("knobs") or {}).items():
-            part = name.split("_")[0]  # hob_1 -> hob, oven_temp -> oven
-            if switches(name, part):
-                parts.setdefault(part, []).append(_turned(k))
+            if name in switching:
+                part, off = switching[name]
+                parts.setdefault(part, []).append(_turned(k, off))
         out.append((_t(r["time"]), {p: any(v) for p, v in parts.items() if None not in v}))
     return out
 
 
-def mark_doubtful(sess: list[dict], captures: Path, cache: dict | None = None) -> list[dict]:
+def mark_doubtful(
+    sess: list[dict],
+    captures: Path,
+    cache: dict | None = None,
+    *,
+    switching: dict[str, tuple[str, str | None]],
+) -> list[dict]:
     """Sets s["doubtful"]: a finished session is a false detection if the switching knobs of its part were read
     during it and stood at 0 / off every time (lamp or oven window seemed lit with nothing switched on: daylight
     on the glass, reflections; or only the oven temperature turned). Sessions without a readable knob (dark, IR,
     covered) and running ones stay real.
 
     cache: results of sessions that ended a while ago (they do not change any more).
+    switching: the knobs that switch a part on (switching_knobs of the layout).
     """
     cache = {} if cache is None else cache
     todo = []
@@ -271,7 +302,7 @@ def mark_doubtful(sess: list[dict], captures: Path, cache: dict | None = None) -
     if not todo:
         return sess
     days = sorted({_t(x).strftime("%Y%m%d") for s, _ in todo for x in (s["start"], s["end"])})
-    lines = [line for d in days for line in _knob_lines(captures / d / "log.jsonl")]
+    lines = [line for d in days for line in _knob_lines(captures / d / "log.jsonl", switching)]
     now = datetime.now().astimezone()
     for s, key in todo:
         a, b = _t(s["start"]), _t(s["end"])
@@ -332,22 +363,15 @@ def _save_labels(day_dir: Path, labels: dict[str, dict]) -> None:
     tmp.replace(day_dir / "labels.json")
 
 
-SCALE_NAMES = {"hob": "hob", "oven_temp": "oven_temp", "oven_mode": "oven_function"}  # setting -> table
-
-
 def dials(calib: Calibration) -> dict[str, list[tuple[float, str]]]:
-    """Knob positions as (clockwise angle from 0, label) per setting (hob, oven_temp, oven_mode).
-
-    Older layouts have one table per setting (layout.toml: hob, oven_temp, oven_function). Otherwise the table of
-    the knob that sets it (hob: the plate knob with the most positions); settings the stove has no knob for are left
+    """Knob positions as (clockwise angle from 0, label) per setting (hob, oven_temp, oven_mode): the table of the
+    knob of that type (hob: the plate knob with the most positions); settings the stove has no knob for are left
     out."""
     lay = calib.layout
     scales = lay.scales
-    out = {k: [(a, label) for a, label in scales[s]] for k, s in SCALE_NAMES.items() if s in scales}
+    out: dict[str, list[tuple[float, str]]] = {}
     by_type = {"hob": "plate", "oven_temp": "temperature", "oven_mode": "mode"}
     for setting, kind in by_type.items():
-        if setting in out:
-            continue
         knobs = [k for k in lay.knobs if knob_type(k) == kind]
         if not knobs:
             continue
@@ -366,10 +390,9 @@ def settings_choices(calib: Calibration) -> dict[str, list[str]]:
     return {k: [label for _, label in v] for k, v in dials(calib).items()}
 
 
-def check_fix(fix: object, choices: dict[str, list[str]], places: set[str] | None = None) -> dict:
+def check_fix(fix: object, choices: dict[str, list[str]], places: set[str]) -> dict:
     """Validated correction of the detected settings; raises ValueError with a readable reason.
-    places: plate places of the stove (default: the four of older installations)."""
-    places = set(PLATES.values()) if places is None else places
+    places: plate places of the stove (layout.plates)."""
     if not isinstance(fix, dict):
         raise ValueError("fix must be an object")
     if set(fix) - {"levels", "oven_temp", "oven_mode"}:
@@ -393,9 +416,8 @@ def check_fix(fix: object, choices: dict[str, list[str]], places: set[str] | Non
     return out
 
 
-def check_plates(plates: object, places: set[str] | None = None) -> dict[str, dict]:
+def check_plates(plates: object, places: set[str]) -> dict[str, dict]:
     """Validated plate entries; raises ValueError with a readable reason. places: as in check_fix."""
-    places = set(PLATES.values()) if places is None else places
     if not isinstance(plates, dict):
         raise ValueError("plates must be an object")
     out = {}
@@ -1141,6 +1163,10 @@ def overlay_jpeg(frame: np.ndarray, calib: Calibration, out: dict) -> bytes:
     img = frame.copy()
     dx, dy = out.get("shift") or (0, 0)
     knobs = out.get("knobs") or {}
+
+    def px(v: float) -> int:  # sizes given for REF_WIDTH
+        return scaled(v, img.shape[1])
+
     for k in calib.layout.knobs:
         info = knobs.get(k.name, {})
         state = info.get("state", "unknown")
@@ -1150,23 +1176,24 @@ def overlay_jpeg(frame: np.ndarray, calib: Calibration, out: dict) -> bytes:
             t = math.radians((info["angle"] + k.mark_deg) % 360)
             cx, cy = k.cx + dx, k.cy + dy
             tip = (round(cx + 1.4 * k.r * math.sin(t)), round(cy - 1.4 * k.r * math.cos(t)))
-            cv2.line(img, (round(cx), round(cy)), tip, (255, 0, 255), 2)
+            cv2.line(img, (round(cx), round(cy)), tip, (255, 0, 255), px(2))
             cv2.putText(
                 img,
                 str(info.get("level")),
-                (round(cx - 8), round(cy + k.r + 22)),
+                (round(cx - px(8)), round(cy + k.r + px(22))),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
+                0.7 * img.shape[1] / REF_WIDTH,
                 (255, 0, 255),
-                2,
+                px(2),
             )
     for name, lamp in calib.layout.lamps.items():
         on = (out.get("lamps") or {}).get(name, {}).get("on")
         x, y = lamp.pos
-        cv2.circle(img, (x + dx, y + dy), 14, (0, 0, 255) if on else (160, 160, 160), 2)
+        cv2.circle(img, (x + dx, y + dy), round(1.75 * lamp.r), (0, 0, 255) if on else (160, 160, 160), px(2))
     x0, y0, x1, y1 = calib.layout.panel
     h, w = img.shape[:2]
-    crop = img[max(0, y0 + dy - 60) : min(h, y1 + dy + 60), max(0, x0 + dx - 60) : min(w, x1 + dx + 60)]
+    m = px(60)
+    crop = img[max(0, y0 + dy - m) : min(h, y1 + dy + m), max(0, x0 + dx - m) : min(w, x1 + dx + m)]
     ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
     return jpeg.tobytes() if ok else b""
 
@@ -1224,9 +1251,7 @@ def create_app(
     stove_rect = vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
 
     def plate_map() -> dict[str, str]:
-        """knob -> plate place. Layouts from before setups (no knob knows its plate): the four plates of then."""
-        if not any(k.plate for k in calib.layout.knobs):
-            return dict(PLATES)
+        """knob -> plate place (of the active setup)."""
         return plates(calib.layout)
 
     def places() -> set[str]:
@@ -1235,7 +1260,10 @@ def create_app(
     def history_state(events: list[dict], wrong: set[str], now: str) -> tuple[list[dict], list[dict]]:
         """Sessions (marked doubtful or not, without events marked wrong) and all history moments."""
         all_sessions = mark_doubtful(
-            sessions([e for e in events if event_key(e) not in wrong], now), captures, doubt
+            sessions([e for e in events if event_key(e) not in wrong], now),
+            captures,
+            doubt,
+            switching=switching_knobs(calib.layout),
         )
         hidden = hidden_events(events, wrong, all_sessions)
         return all_sessions, build_moments(events, hidden, read_moment_labels(captures))
@@ -1497,13 +1525,21 @@ def create_app(
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         wrong = read_wrong(state_dir)
         events = [e for e in read_events(state_dir) if event_key(e) not in wrong]
-        return current_run(events, now, captures, doubt)
+        return current_run(events, now, captures, doubt, switching_knobs(calib.layout))
 
     @app.get("/api/stove")
     def stove():
-        """Fixed facts about the stove for the UI: knob -> plate, and the choices for the photo labels."""
+        """Fixed facts about the stove for the UI: knob -> plate, what each knob is (type, off position: the UI never
+        guesses from names or labels), and the choices for the photo labels."""
+        lay = calib.layout
+        oven = {
+            s: knob_of_type(lay, kind) for s, kind in (("oven_temp", "temperature"), ("oven_mode", "mode"))
+        }
         return {
             "plates": plate_map(),
+            "knobs": {k.name: {"type": knob_type(k), "off": off_label(k, lay)} for k in lay.knobs},
+            # knob name of each oven setting (oven_temp, oven_mode); missing: the stove has no such knob
+            "oven_knobs": {s: k.name for s, k in oven.items() if k},
             "vessels": VESSELS,
             "labels": LABELS,
             "settings": settings_choices(calib),

@@ -333,7 +333,7 @@ Sample folder format (`import-samples --help` shows it in full):
 ```
 
 Pictures must be cut like stovewatch cuts them: a knob crop is a square around the knob centre with a side of
-3.2 × the knob radius. Names of another stove are mapped with `--map knob:front_left=knob:hob_1`; only elements and
+3.2 × the knob radius, a lamp crop one with a side of 6 × the lamp radius. Names of another stove are mapped with `--map knob:front_left=knob:hob_1`; only elements and
 labels of the active setup are taken unless `--all`. The same picture is never added twice.
 
 ## Development

@@ -24,7 +24,7 @@ def user_layout():
 
 
 def test_users_stove_keeps_every_entity_and_name():
-    for layout in (user_layout(), None):
+    for layout in (user_layout(),):
         cmps = discovery_payload("de", layout)["cmps"]
         assert list(cmps) == OLD_IDS
         assert cmps["hob_3_level"]["name"] == "Kochfeld hinten rechts Stufe"

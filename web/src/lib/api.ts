@@ -217,6 +217,8 @@ export type PlateName =
 /** Fixed facts about the stove (GET /api/stove). */
 export type Stove = {
   plates: Record<string, PlateName>;
+  knobs: Record<string, { type: KnobType; off: string | null }>; // every knob: what it sets, its off position
+  oven_knobs: { oven_temp?: string; oven_mode?: string }; // knob name of each oven setting the stove has
   vessels: string[];
   labels: string[];
   settings: { hob?: string[]; oven_temp?: string[]; oven_mode?: string[] }; // possible knob positions
