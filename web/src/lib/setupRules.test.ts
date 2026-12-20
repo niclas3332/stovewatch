@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { SetupKnob, StoveSetup } from "./api";
+import type { SetupKnob, SetupLamp, StoveSetup } from "./api";
 import {
-  cleanPosition, defaultWindow, draftKey, grabTolerance, growStove, handlePoints, movePosition, parseDraft,
-  problems, radiusAt, remember, sameSetup, stepOf, tapKnob, togglePosition, undo, warnings,
+  cleanPosition, defaultWindow, draftKey, grabTolerance, growStove, handlePoints, keyAction, LAMP_R, lampCircle,
+  lampRadiusLimits, movePosition, nudge, parseDraft, problems, radiusAt, radiusHandle, remember, sameSetup, stepOf,
+  tapKnob, tapLamp, togglePosition, undo, warnings,
 } from "./setupRules";
 import { hitRect } from "./setupView";
 
@@ -139,5 +140,70 @@ describe("draft in the browser", () => {
     const b = setup({ knobs: [knob(0.65, 0.62, { name: "hob_1" })] });
     expect(sameSetup(a, b)).toBe(true);
     expect(sameSetup(a, setup({ panel: [0.6, 0.6, 0.9, 0.66] }))).toBe(false);
+  });
+});
+
+describe("server errors", () => {
+  it("are shown on the review step", () => {
+    expect(stepOf({ code: "internal", params: { error: "boom" } })).toBe("review");
+    expect(stepOf({ code: "not_writable", params: { path: "/x" } })).toBe("review");
+  });
+});
+
+describe("lamps", () => {
+  const lamp = (x: number, y: number, r?: number): SetupLamp => ({ name: null, pos: [x, y], parts: ["hob"], shows: "on", r });
+  it("have the old fixed size when the setup has none", () => {
+    expect(lampCircle(lamp(0.5, 0.5)).r).toBe(LAMP_R);
+    expect(LAMP_R * 3840).toBeCloseTo(8, 9);
+  });
+  it("taps grab, select or add like knobs", () => {
+    const lamps = [lamp(0.5, 0.5, 0.002)]; // 7.7 px at 3840
+    expect(tapLamp([0.5 + 20 / 3840, 0.5], lamps, SIZE, 22)).toEqual({ kind: "grab", i: 0 });
+    expect(tapLamp([0.5 + 20 / 3840, 0.5], lamps, SIZE, 6)).toEqual({ kind: "select", i: 0 });
+    expect(tapLamp([0.6, 0.5], lamps, SIZE, 22)).toEqual({ kind: "add" });
+    expect(tapLamp([0.6, 0.5], [], SIZE, 22)).toEqual({ kind: "add" });
+  });
+  it("size follows the handle within the lamp limits", () => {
+    const [lo, hi] = lampRadiusLimits(3840);
+    const c = lampCircle(lamp(0.5, 0.5, 0.002));
+    expect(radiusHandle(c)).toEqual([0.502, 0.5]);
+    expect(radiusAt(c, [0.5 + 12 / 3840, 0.5], SIZE, lo, hi)).toBeCloseTo(12 / 3840, 9);
+    expect(radiusAt(c, [0.5, 0.5], SIZE, lo, hi)).toBe(lo);
+    expect(radiusAt(c, [0.9, 0.5], SIZE, lo, hi)).toBe(hi);
+  });
+});
+
+describe("keyboard", () => {
+  const k = (key: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) =>
+    keyAction({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
+  it("knows the usual editor keys", () => {
+    expect(k("Escape")).toEqual({ kind: "cancel" });
+    expect(k("Delete")).toEqual({ kind: "delete" });
+    expect(k("Backspace")).toEqual({ kind: "delete" });
+    expect(k("Enter")).toEqual({ kind: "next" });
+    expect(k("+")).toEqual({ kind: "zoomIn" });
+    expect(k("-")).toEqual({ kind: "zoomOut" });
+    expect(k("0")).toEqual({ kind: "zoomReset" });
+    expect(k("ArrowLeft")).toEqual({ kind: "arrow", dx: -1, dy: 0, big: false });
+    expect(k("ArrowDown", { shiftKey: true })).toEqual({ kind: "arrow", dx: 0, dy: 1, big: true });
+  });
+  it("undo and redo with Ctrl or Cmd", () => {
+    expect(k("z", { ctrlKey: true })).toEqual({ kind: "undo" });
+    expect(k("z", { metaKey: true })).toEqual({ kind: "undo" });
+    expect(k("Z", { metaKey: true, shiftKey: true })).toEqual({ kind: "redo" });
+    expect(k("y", { ctrlKey: true })).toEqual({ kind: "redo" });
+  });
+  it("leaves browser shortcuts and other keys alone", () => {
+    expect(k("+", { ctrlKey: true })).toBeNull();
+    expect(k("-", { metaKey: true })).toBeNull();
+    expect(k("c", { ctrlKey: true })).toBeNull();
+    expect(k("a")).toBeNull();
+    expect(k("ArrowLeft", { altKey: true })).toBeNull();
+  });
+  it("arrows move a point by picture pixels, inside the bounds", () => {
+    const p = nudge([0.5, 0.5], 384, -216, SIZE);
+    expect(p[0]).toBeCloseTo(0.6, 9);
+    expect(p[1]).toBeCloseTo(0.4, 9);
+    expect(nudge([0.99, 0.5], 384, 0, SIZE, [0, 0, 1, 1])[0]).toBe(1);
   });
 });

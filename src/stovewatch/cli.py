@@ -164,6 +164,11 @@ def _analyze(frame: np.ndarray, calib, refs, detector: PersonDetector | None, **
     return analyze(frame, calib, refs, people=people, **kw)
 
 
+def _calib_dir(args: argparse.Namespace) -> Path:
+    """The active calibration folder: the one the setup page wrote (state dir) if there is one, else --calibration."""
+    return stove.calibration_dir(args.calibration, getattr(args, "state", None))
+
+
 def _load_calibration(calib_dir: Path) -> tuple[Calibration, References]:
     path = calib_dir / "calibration.json"
     if not path.exists():
@@ -189,7 +194,7 @@ def _frame(args: argparse.Namespace) -> np.ndarray:
 
 
 def cmd_check(args: argparse.Namespace) -> None:
-    calib, refs = _load_calibration(args.calibration)
+    calib, refs = _load_calibration(_calib_dir(args))
     try:
         frame = _frame(args)
     except CameraOffline as exc:
@@ -259,14 +264,14 @@ def fast_mode(
 
 def cmd_watch(args: argparse.Namespace) -> None:
     # New installation without calibration.json: wait for the setup page of the web UI (setup mode)
-    setup_needed = not (args.calibration / "calibration.json").exists()
+    setup_needed = not (_calib_dir(args) / "calibration.json").exists()
     if setup_needed:
         calib, refs = stove.placeholder_calibration(), None
         print(
             "no calibration yet: mark the stove on the setup page of the web UI", file=sys.stderr, flush=True
         )
     else:
-        calib, refs = _load_calibration(args.calibration)
+        calib, refs = _load_calibration(_calib_dir(args))
     settings = load_settings(args.env)
     cam = load_camera_config(args.env)
     detector = _detector(args)
@@ -350,7 +355,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
             if live.reload.is_set():
                 live.reload.clear()
                 try:
-                    new_calib, refs = _load_calibration(args.calibration)
+                    new_calib, refs = _load_calibration(_calib_dir(args))
                 except (OSError, ValueError, SystemExit) as e:
                     print(
                         f"error: new setup not loaded, keeping the old one: {e}", file=sys.stderr, flush=True
@@ -491,9 +496,9 @@ def cmd_watch(args: argparse.Namespace) -> None:
 
 def _ml_parts(args: argparse.Namespace) -> tuple[Calibration, Store, mlmod.Features]:
     """Layout with the learned knob tables, the database and the feature source for train / evaluate."""
-    path = args.calibration / "calibration.json"
+    path = _calib_dir(args) / "calibration.json"
     if not path.exists():
-        sys.exit(f"no calibration in {args.calibration}")
+        sys.exit(f"no calibration in {_calib_dir(args)}")
     calib = Calibration.load(path)
     use_tables(calib, read_tables(args.state), {k.name: k.scale for k in calib.layout.knobs})
     store = Store(args.state)
@@ -551,10 +556,10 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 def cmd_import_samples(args: argparse.Namespace) -> None:
     """Pictures of a sample folder (format: stovewatch.dataset) as training pictures of this installation."""
     layout = None
-    path = args.calibration / "calibration.json"
+    path = _calib_dir(args) / "calibration.json"
     if not args.all:
         if not path.exists():
-            sys.exit(f"no calibration in {args.calibration}: set up the stove first, or use --all")
+            sys.exit(f"no calibration in {_calib_dir(args)}: set up the stove first, or use --all")
         calib = Calibration.load(path)
         use_tables(calib, read_tables(args.state), {k.name: k.scale for k in calib.layout.knobs})
         layout = calib.layout

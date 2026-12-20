@@ -14,17 +14,20 @@ import {
 } from "../lib/api";
 import { clockSeconds } from "../lib/format";
 import {
-  cleanPosition, defaultWindow, draftKey, grabTolerance, growStove, handlePoints, KNOWN_MODES, MODE_DEFAULT,
-  movePosition, parseDraft, plateLevels, problems, radiusAt, radiusHandle, remember, sameSetup, stepOf, STEPS,
-  tapKnob, TEMP_DEFAULT, togglePosition, undo, warnings, type Problem, type Step,
+  cleanPosition, defaultWindow, draftKey, grabTolerance, growStove, handlePoints, keyAction, KNOWN_MODES, LAMP_R,
+  lampCircle, lampR, lampRadiusLimits, MODE_DEFAULT, movePosition, nudge, parseDraft, plateLevels, problems, radiusAt,
+  radiusHandle, remember, sameSetup, stepOf, STEPS, tapKnob, tapLamp, TEMP_DEFAULT, togglePosition, undo, warnings,
+  type Problem, type Step,
 } from "../lib/setupRules";
 import { closer, editRect, fromCrop, hitRect, knobBand, pictureWidth, RECT_CURSOR, rectOf, type RectMode } from "../lib/setupView";
 
 const MAX_ZOOM = 8;
 const FULL: RelRect = [0, 0, 1, 1];
 
-/** tol: how far a touch may be from an edge to grab it, in picture fractions (x, y): ~22 px on touch, 12 with a mouse */
-type Gesture = { start: Rel; moved: boolean; tol: Rel };
+/** tol: how far a touch may be from an edge to grab it, in picture fractions (x, y): ~22 px on touch, 12 with a mouse.
+ * pan: set by onDown when the press is on empty space: dragging then moves the view (onMove is not called), a tap
+ * without moving still ends in onUp. */
+type Gesture = { start: Rel; moved: boolean; tol: Rel; pan?: boolean };
 
 /** Where rectangle `r` sits inside view `v`, as CSS percentages (to place a picture of `r` while `v` is shown). */
 function placeIn(r: RelRect, v: RelRect) {
@@ -39,7 +42,8 @@ function placeIn(r: RelRect, v: RelRect) {
 /** A part of the still picture (full resolution, as sharp as the screen) with an overlay in picture pixels; reports
  * taps and drags in picture fractions. Never taller than most of the screen, so the page can still be scrolled
  * next to it on a phone. Zoom/pan (onPinch): two fingers, the mouse wheel (at the cursor), or dragging with the
- * right mouse button or with Space held. One finger / the left button marks. While the view changes, the last
+ * right mouse button or with Space held, or dragging on empty space (when onDown sets `pan`). One finger / the left
+ * button marks. Text in the overlay can never be selected. While the view changes, the last
  * sharp picture stays in place (scaled) on top of a small picture of the whole frame, and the new cut-out is loaded
  * when the view rests for a moment. */
 function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch, cursor, children }: {
@@ -57,7 +61,7 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const gesture = useRef<(Gesture & { sx: number; sy: number }) | null>(null);
+  const gesture = useRef<(Gesture & { sx: number; sy: number; lx: number; ly: number }) | null>(null);
   const fingers = useRef(new Map<number, [number, number]>());
   const pinch = useRef<{ dist: number; mid: [number, number] } | null>(null);
   const panning = useRef<[number, number] | null>(null); // right button / Space: last pointer position
@@ -128,8 +132,11 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
   const src = `/api/setup/picture?rect=${loaded.map((v) => v.toFixed(4)).join(",")}&w=${lw}&v=${version}`;
   const zoomedIn = view[2] - view[0] < 0.999 || view[3] - view[1] < 0.999;
   return (
-    <div ref={box} className="relative mx-auto overflow-hidden rounded-xl border border-line bg-raised"
-      style={{ aspectRatio: `${vx1 - vx} / ${vy1 - vy}`, width: `min(100%, calc(62vh * ${ratio.toFixed(4)}))` }}
+    <div ref={box} className="relative mx-auto select-none overflow-hidden rounded-xl border border-line bg-raised"
+      style={{
+        aspectRatio: `${vx1 - vx} / ${vy1 - vy}`, width: `min(100%, calc(62vh * ${ratio.toFixed(4)}))`,
+        WebkitUserSelect: "none", WebkitTouchCallout: "none",
+      }}
       onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}>
       {zoomedIn && onPinch && (
         <img src={`/api/setup/picture?w=1200&v=${version}`} alt="" draggable={false}
@@ -137,9 +144,14 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
       )}
       <img src={src} alt="" draggable={false} className="absolute max-w-none select-none" style={placeIn(loaded, view)} />
       <svg ref={svg} viewBox={`${vx} ${vy} ${vx1 - vx} ${vy1 - vy}`} preserveAspectRatio="none"
-        className="absolute inset-0 size-full touch-none"
+        className="absolute inset-0 size-full touch-none select-none"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
+          // no text selection and no focus change by a press on the picture; a field that had the focus lets go
+          // of it, so the keyboard works on the picture again
+          e.preventDefault();
+          const focused = document.activeElement;
+          if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
           e.currentTarget.setPointerCapture(e.pointerId);
           if (e.pointerType === "mouse" && (e.button === 2 || space.current)) {
             panning.current = [e.clientX, e.clientY];
@@ -156,7 +168,7 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
             return;
           }
           const p = at(e);
-          gesture.current = { start: p, moved: false, tol: tolOf(e), sx: e.clientX, sy: e.clientY };
+          gesture.current = { start: p, moved: false, tol: tolOf(e), sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY };
           onDown?.(p, gesture.current);
         }}
         onPointerMove={(e) => {
@@ -183,6 +195,16 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
             return;
           }
           if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 6) g.moved = true;
+          if (g.pan) {
+            if (!g.moved) return;
+            const before = atXY(g.lx, g.ly);
+            const after = at(e);
+            onPinch?.(1, before, [before[0] - after[0], before[1] - after[1]]);
+            g.lx = e.clientX;
+            g.ly = e.clientY;
+            e.currentTarget.style.cursor = "grabbing";
+            return;
+          }
           if (g.moved) onMove?.(at(e), g);
         }}
         onPointerUp={(e) => {
@@ -195,6 +217,7 @@ function MarkView({ view, size, version, onDown, onMove, onUp, onCancel, onPinch
           if (fingers.current.size < 2) pinch.current = null;
           const g = gesture.current;
           gesture.current = null;
+          if (g?.pan) e.currentTarget.style.cursor = "";
           if (g) onUp?.(at(e), g);
         }}
         onPointerCancel={(e) => {
@@ -248,12 +271,12 @@ function useProblemText() {
     const params: Record<string, string | number> = { ...p.params };
     if (typeof params.kind === "string") params.kind = t(`setup.type.${params.kind}`);
     if (typeof params.part === "string") params.part = t(`setup.part.${params.part}`, { defaultValue: String(params.part) });
-    return t(`setup.err.${p.code}`, { ...params, defaultValue: fallback ?? p.code });
+    return t(`setup.err.${p.code}`, { ...params, defaultValue: fallback ?? p.message ?? p.code });
   };
 }
 
 const problemOf = (e: unknown): Problem | null =>
-  e instanceof ApiError && e.code ? { code: e.code, params: e.params } : null;
+  e instanceof ApiError && e.code ? { code: e.code, params: e.params, message: e.message } : null;
 
 export default function Setup() {
   const { t } = useTranslation();
@@ -262,6 +285,7 @@ export default function Setup() {
   const q = useQuery({ queryKey: ["setup"], queryFn: () => api<SetupState>("/api/setup"), refetchOnWindowFocus: false });
   const [draft, setDraft] = useState<StoveSetup | null>(null);
   const [past, setPast] = useState<StoveSetup[]>([]);
+  const [future, setFuture] = useState<StoveSetup[]>([]); // undone states, for redo
   const [restored, setRestored] = useState<string | null>(null); // time of a draft restored from the browser
   const [step, setStep] = useState<Step>("stove");
   const [version, setVersion] = useState(0);
@@ -276,6 +300,8 @@ export default function Setup() {
   const drag = useRef<{ kind: "move" | "radius" | "add" | "none"; i: number } | null>(null);
   const rectEdit = useRef<{ mode: RectMode; orig: RelRect | null } | null>(null);
   const recorded = useRef(false); // this gesture already put the state before it into the undo history
+  const before = useRef<StoveSetup | null>(null); // the draft when the gesture started (Esc goes back to it)
+  const aborted = useRef(false); // Esc during a drag: the rest of the gesture does nothing
   const autoTaken = useRef(false);
 
   const take = useMutation({
@@ -291,6 +317,7 @@ export default function Setup() {
       try { localStorage.removeItem(draftKey(q.data?.setup_id ?? null)); } catch { /* no storage */ }
       setDraft(structuredClone(r.setup));
       setPast([]);
+      setFuture([]);
       setRestored(null);
       qc.invalidateQueries({ queryKey: ["setup"] });
       qc.invalidateQueries({ queryKey: ["learn"] });
@@ -335,15 +362,13 @@ export default function Setup() {
   }, [step, draft, checkMutate]);
   useEffect(() => { setSelected(null); setWhole(false); setZoom(1); setFocus(null); setRedraw(false); }, [step]);
 
-  // Ctrl/Cmd+Z: undo (not while typing)
-  const undoRef = useRef<() => void>(() => undefined);
+  // keyboard (not while typing in a field): see keyAction
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && tag !== "INPUT" && tag !== "TEXTAREA") {
-        e.preventDefault();
-        undoRef.current();
-      }
+      const el = e.target as HTMLElement | null;
+      if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable)) return;
+      keyRef.current(e);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -364,21 +389,32 @@ export default function Setup() {
     if (mode === "once" || !recorded.current) setPast((p) => remember(p, draft));
     if (mode === "gesture") recorded.current = true;
     setDraft(next);
+    setFuture([]);
     apply.reset();
   };
   const doUndo = () => {
     const u = undo(past);
     if (!u) return;
+    setFuture((f) => remember(f, draft));
     setDraft(u[0]);
     setPast(u[1]);
     setSelected(null);
     apply.reset();
   };
-  undoRef.current = doUndo;
+  const doRedo = () => {
+    const r = undo(future);
+    if (!r) return;
+    setPast((p) => remember(p, draft));
+    setDraft(r[0]);
+    setFuture(r[1]);
+    setSelected(null);
+    apply.reset();
+  };
   const discard = () => {
     try { localStorage.removeItem(draftKey(state.setup_id)); } catch { /* no storage */ }
     setDraft(structuredClone(state.setup));
     setPast([]);
+    setFuture([]);
     setRestored(null);
     setStep("stove");
     apply.reset();
@@ -489,19 +525,21 @@ export default function Setup() {
           strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
         <circle cx={x} cy={y} r={Math.max(2 * unit, k.r * W * 0.08)} fill="#338ced" />
         <text x={x} y={y - k.r * W - 6 * unit} textAnchor="middle" fontSize={Math.max(14 * unit, k.r * W * 0.45)} fill="#eceef1"
-          stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{i + 1}</text>
+          stroke="#0f1115" strokeWidth={3} paintOrder="stroke" pointerEvents="none">{i + 1}</text>
       </g>
     );
   });
-  const lampR = W * 0.0045;
+  // a lamp: the circle detection looks into (its real size, at least a few screen pixels so it can be seen) and its
+  // name above it, never on top of it
   const lampEls = (unit: number) => draft.lamps.map((l, i) => {
     const [x, y] = px(l.pos);
     const on = selected === i && step === "lamps";
+    const r = Math.max(lampR(l) * W, 3 * unit);
     return (
-      <g key={`l${i}`} opacity={step === "lamps" ? 1 : 0.5}>
-        <circle cx={x} cy={y} r={lampR} fill={on ? "rgba(240,96,58,0.25)" : "none"} stroke={l.shows === "always" ? "#5d6573" : "#f0603a"}
-          strokeWidth={on ? 3 : 2} vectorEffect="non-scaling-stroke" />
-        <text x={x} y={y - lampR - 5 * unit} textAnchor="middle" fontSize={Math.max(13 * unit, lampR * 1.2)} fill="#ffd2c4"
+      <g key={`l${i}`} opacity={step === "lamps" ? 1 : 0.5} pointerEvents="none">
+        <circle cx={x} cy={y} r={r} fill={on ? "rgba(240,96,58,0.25)" : "none"} stroke={l.shows === "always" ? "#5d6573" : "#f0603a"}
+          strokeWidth={on ? 2.5 : 1.5} vectorEffect="non-scaling-stroke" />
+        <text x={x} y={y - r - 7 * unit} textAnchor="middle" fontSize={13 * unit} fill="#ffd2c4"
           stroke="#0f1115" strokeWidth={3} paintOrder="stroke">{t("setup.lampShort", { n: i + 1 })}</text>
       </g>
     );
@@ -518,10 +556,15 @@ export default function Setup() {
         strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
     ));
   };
+  const selLamp = step === "lamps" && selected !== null ? draft.lamps[selected] ?? null : null;
   const radiusEl = (unit: number) => {
-    if (!selKnob || dragging) return null;
-    const [x, y] = px(radiusHandle(selKnob));
-    return <circle cx={x} cy={y} r={7 * unit} fill="#eceef1" stroke="#338ced" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+    const c = selKnob ?? (selLamp && lampCircle(selLamp));
+    if (!c || dragging) return null;
+    const [x, y] = px(radiusHandle(c));
+    return (
+      <circle cx={x} cy={y} r={(selLamp ? 5 : 7) * unit} fill="#eceef1" stroke={selLamp ? "#f0603a" : "#338ced"} strokeWidth={2}
+        vectorEffect="non-scaling-stroke" pointerEvents="none" />
+    );
   };
   const overlay = (unit: number) => (
     <>
@@ -537,18 +580,37 @@ export default function Setup() {
   );
 
   // -- gestures per step -----------------------------------------------------------------------------------
-  // Rectangle: drag on an edge or corner resizes, inside moves, outside (or after "draw new") draws a new one.
+  /** Start of a one-finger / left-button gesture: the state before it (for Esc), nothing recorded yet. */
+  const begin = () => {
+    recorded.current = false;
+    aborted.current = false;
+    before.current = draft;
+  };
+  // Rectangle: drag on an edge or corner resizes, inside moves. Outside: in a zoomed view it moves the view, else
+  // it draws a new rectangle (and always after "draw new" or while there is none).
   const rectGesture = (current: RelRect | null, set: (d: StoveSetup, r: RelRect) => void) => {
     const fresh = redraw || !current;
+    const modeAt = (p: Rel, tol: Rel): RectMode | "pan" => {
+      if (fresh) return "new";
+      const m = hitRect(current, p, grabTolerance(tol, current));
+      return m === "new" && zoom > 1 ? "pan" : m;
+    };
     return {
       onDown: (p: Rel, g: Gesture) => {
-        recorded.current = false;
-        rectEdit.current = { mode: fresh ? "new" : hitRect(current, p, grabTolerance(g.tol, current)), orig: current };
+        begin();
+        const m = modeAt(p, g.tol);
+        if (m === "pan") {
+          g.pan = true;
+          rectEdit.current = null;
+          return;
+        }
+        rectEdit.current = { mode: m, orig: current };
       },
       onMove: (p: Rel, g: Gesture) => {
         const e = rectEdit.current;
+        if (aborted.current || !e) return;
         setDragging(true);
-        if (!e || e.mode === "new" || !e.orig) setDrawing(rectOf(g.start, p));
+        if (e.mode === "new" || !e.orig) setDrawing(rectOf(g.start, p));
         else {
           const r = editRect(e.orig, e.mode, g.start, p);
           change((d) => set(d, r), "gesture");
@@ -558,7 +620,7 @@ export default function Setup() {
         const e = rectEdit.current;
         rectEdit.current = null;
         setDragging(false);
-        if (e && e.mode !== "new" && e.orig) return;
+        if (aborted.current || !e || (e.mode !== "new" && e.orig)) return;
         setDrawing(null);
         const r = rectOf(g.start, p);
         if (g.moved && r[2] - r[0] > 0.005 && r[3] - r[1] > 0.005) {
@@ -566,12 +628,17 @@ export default function Setup() {
           setRedraw(false);
         }
       },
-      cursor: (p: Rel, tol: Rel) => (fresh ? "crosshair" : RECT_CURSOR[hitRect(current, p, grabTolerance(tol, current))]),
+      cursor: (p: Rel, tol: Rel) => {
+        const m = modeAt(p, tol);
+        return m === "pan" ? "grab" : RECT_CURSOR[m];
+      },
     };
   };
+  // Knobs and lamps: a tap on empty space adds one, a drag there moves the (zoomed) view; dragging one moves it,
+  // the point on the circle of the selected one sets its size.
   const knobGesture = {
     onDown: (p: Rel, g: Gesture) => {
-      recorded.current = false;
+      begin();
       const touchPx = g.tol[0] * W;
       if (selKnob && selected !== null) {
         const [hx, hy] = radiusHandle(selKnob);
@@ -581,15 +648,17 @@ export default function Setup() {
         }
       }
       const tap = tapKnob(p, draft.knobs, size, touchPx);
-      if (tap.kind === "add") drag.current = { kind: "add", i: -1 };
-      else {
+      if (tap.kind === "add") {
+        drag.current = { kind: "add", i: -1 };
+        g.pan = true;
+      } else {
         drag.current = { kind: tap.kind === "grab" ? "move" : "none", i: tap.i };
         setSelected(tap.i);
       }
     },
     onMove: (p: Rel) => {
       const d0 = drag.current;
-      if (!d0 || (d0.kind !== "move" && d0.kind !== "radius")) return;
+      if (aborted.current || !d0 || (d0.kind !== "move" && d0.kind !== "radius")) return;
       setDragging(true);
       change((d) => {
         if (d0.kind === "move") d.knobs[d0.i].center = p;
@@ -600,7 +669,7 @@ export default function Setup() {
       const d0 = drag.current;
       drag.current = null;
       setDragging(false);
-      if (d0?.kind !== "add" || g.moved) return;
+      if (aborted.current || d0?.kind !== "add" || g.moved) return;
       change((d) => {
         const like = (selected !== null && d.knobs[selected]) || d.knobs[d.knobs.length - 1];
         d.knobs.push({
@@ -611,41 +680,139 @@ export default function Setup() {
       });
       setSelected(draft.knobs.length);
     },
-    cursor: () => "crosshair",
+    cursor: (p: Rel, tol: Rel) => {
+      const touchPx = tol[0] * W;
+      if (selKnob) {
+        const [hx, hy] = radiusHandle(selKnob);
+        if (Math.hypot((hx - p[0]) * W, (hy - p[1]) * H) <= touchPx) return "ew-resize";
+      }
+      return tapKnob(p, draft.knobs, size, touchPx).kind === "grab" ? "move" : "crosshair";
+    },
+  };
+  const [lampLo, lampHi] = lampRadiusLimits(W);
+  /** The size point of the selected lamp is under `p` (and nearer than the lamp's centre, so a tiny lamp can still
+   * be moved). */
+  const onLampHandle = (p: Rel, touchPx: number) => {
+    if (!selLamp) return false;
+    const [hx, hy] = radiusHandle(lampCircle(selLamp));
+    const dh = Math.hypot((hx - p[0]) * W, (hy - p[1]) * H);
+    return dh <= touchPx && dh < Math.hypot((selLamp.pos[0] - p[0]) * W, (selLamp.pos[1] - p[1]) * H);
   };
   const lampGesture = {
     onDown: (p: Rel, g: Gesture) => {
-      recorded.current = false;
+      begin();
       const touchPx = g.tol[0] * W;
-      let best = -1;
-      let bestD = Infinity;
-      draft.lamps.forEach((l, i) => {
-        const d = Math.hypot((l.pos[0] - p[0]) * W, (l.pos[1] - p[1]) * H);
-        if (d < bestD) { best = i; bestD = d; }
-      });
-      if (best >= 0 && bestD <= Math.max(lampR * 1.5, touchPx)) {
-        drag.current = { kind: "move", i: best };
-        setSelected(best);
-      } else if (best >= 0 && bestD < lampR * 3) {
-        drag.current = { kind: "none", i: best };
-        setSelected(best);
-      } else drag.current = { kind: "add", i: -1 };
+      if (selected !== null && onLampHandle(p, touchPx)) {
+        drag.current = { kind: "radius", i: selected };
+        return;
+      }
+      const tap = tapLamp(p, draft.lamps, size, touchPx);
+      if (tap.kind === "add") {
+        drag.current = { kind: "add", i: -1 };
+        g.pan = true;
+      } else {
+        drag.current = { kind: tap.kind === "grab" ? "move" : "none", i: tap.i };
+        setSelected(tap.i);
+      }
     },
     onMove: (p: Rel) => {
       const d0 = drag.current;
-      if (d0?.kind !== "move") return;
+      if (aborted.current || !d0 || (d0.kind !== "move" && d0.kind !== "radius")) return;
       setDragging(true);
-      change((d) => { d.lamps[d0.i].pos = p; }, "gesture");
+      change((d) => {
+        const l = d.lamps[d0.i];
+        if (d0.kind === "move") l.pos = p;
+        else l.r = radiusAt(lampCircle(l), p, size, lampLo, lampHi);
+      }, "gesture");
     },
     onUp: (p: Rel, g: Gesture) => {
       const d0 = drag.current;
       drag.current = null;
       setDragging(false);
-      if (d0?.kind !== "add" || g.moved) return;
-      change((d) => { d.lamps.push({ name: null, pos: p, parts: ["hob"], shows: "on" }); });
+      if (aborted.current || d0?.kind !== "add" || g.moved) return;
+      change((d) => {
+        const like = (selected !== null && d.lamps[selected]) || d.lamps[d.lamps.length - 1];
+        d.lamps.push({ name: null, pos: p, parts: ["hob"], shows: "on", r: like ? lampR(like) : LAMP_R });
+      });
       setSelected(draft.lamps.length);
     },
-    cursor: () => "crosshair",
+    cursor: (p: Rel, tol: Rel) => {
+      const touchPx = tol[0] * W;
+      if (onLampHandle(p, touchPx)) return "ew-resize";
+      return tapLamp(p, draft.lamps, size, touchPx).kind === "grab" ? "move" : "crosshair";
+    },
+  };
+
+  // -- keyboard --------------------------------------------------------------------------------------------
+  const busy = () => rectEdit.current !== null || drag.current !== null;
+  /** Esc during a drag: back to the state before it, the rest of the drag does nothing. */
+  const abort = () => {
+    aborted.current = true;
+    if (recorded.current && before.current) {
+      setDraft(before.current);
+      setPast((p) => p.slice(0, -1));
+    }
+    recorded.current = false;
+    rectEdit.current = null;
+    drag.current = null;
+    setDrawing(null);
+    setDragging(false);
+  };
+  const removeSelected = () => {
+    if (step === "knobs" && selected !== null && draft.knobs[selected]) {
+      change((d) => { d.knobs.splice(selected, 1); });
+      setSelected(null);
+    } else if (step === "lamps" && selected !== null && draft.lamps[selected]) {
+      change((d) => { d.lamps.splice(selected, 1); });
+      setSelected(null);
+    } else if (step === "window" && draft.oven_window) change((d) => { d.oven_window = null; });
+    else if (step === "panel" && panel) change((d) => { d.panel = null; });
+    else if (step === "stove" && stove) change((d) => { d.stove = null; });
+  };
+  keyRef.current = (e: KeyboardEvent) => {
+    const a = keyAction(e);
+    if (!a) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    const onPicture = step !== "review";
+    switch (a.kind) {
+      case "undo": if (!busy()) doUndo(); break;
+      case "redo": if (!busy()) doRedo(); break;
+      case "cancel":
+        if (busy() || drawing) abort();
+        else if (redraw) setRedraw(false);
+        else if (selected !== null) setSelected(null);
+        else return;
+        break;
+      case "delete":
+        if (busy() || !onPicture) return;
+        removeSelected();
+        break;
+      case "next":
+        // Enter on a focused button or link presses it (browser); elsewhere: next step
+        if (tag === "BUTTON" || tag === "A" || last) return;
+        setStep(STEPS[index + 1]);
+        break;
+      case "zoomIn": if (!onPicture) return; zoomTo(zoom * 1.5, centre(zoomed)); break;
+      case "zoomOut": if (!onPicture) return; zoomTo(zoom / 1.5, centre(zoomed)); break;
+      case "zoomReset": if (!onPicture) return; zoomTo(1, null); break;
+      case "arrow": {
+        if (busy() || !onPicture) return;
+        // the selected knob or lamp moves by about one screen pixel (Shift: ten); without one, the view moves
+        const stepPx = (((zoomed[2] - zoomed[0]) * W) / 600) * (a.big ? 10 : 1);
+        if (step === "knobs" && selKnob && selected !== null) {
+          change((d) => { d.knobs[selected].center = nudge(d.knobs[selected].center, a.dx * stepPx, a.dy * stepPx, size, bounds); });
+        } else if (selLamp && selected !== null) {
+          change((d) => { d.lamps[selected].pos = nudge(d.lamps[selected].pos, a.dx * stepPx, a.dy * stepPx, size, bounds); });
+        } else {
+          if (zoom <= 1) return;
+          const share = a.big ? 0.25 : 0.05;
+          const c = centre(zoomed);
+          zoomTo(zoom, [c[0] + a.dx * share * (zoomed[2] - zoomed[0]), c[1] + a.dy * share * (zoomed[3] - zoomed[1])]);
+        }
+        break;
+      }
+    }
+    e.preventDefault();
   };
 
   // the stove area with a margin, for step 1 on a small screen
@@ -675,6 +842,8 @@ export default function Setup() {
           <ZoomIn className="size-4" />
         </button>
       </div>
+      {/* keyboard help, only on screens with a mouse */}
+      <p className="hidden w-full text-xs leading-relaxed text-faint pointer-fine:block">{t("setup.keys")}</p>
     </div>
   );
   const redrawButton = (has: boolean) => has && (
@@ -812,6 +981,10 @@ export default function Setup() {
                 <Segmented<LampShows> value={lamp.shows}
                   options={(["on", "heating", "always"] as const).map((v) => ({ value: v, label: t(`setup.shows.${v}`) }))}
                   onChange={(v) => change((d) => { d.lamps[selected].shows = v; })} />
+              </Group>
+              <Group label={t("setup.size")} hint={t("setup.lampSizeHint")}>
+                <input type="range" min={lampLo} max={lampHi} step={0.00005} value={lampR(lamp)} className="h-10 w-full accent-signal"
+                  aria-label={t("setup.size")} onChange={(e) => change((d) => { d.lamps[selected].r = Number(e.target.value); })} />
               </Group>
             </div>
           )}

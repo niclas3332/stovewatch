@@ -451,11 +451,11 @@
       "review": "Prüfen"
     },
     "hint": {
-      "stove": "Alles aus, Licht an, niemand vor dem Herd: dieses Bild wird die Referenz. Ziehe dann ein Rechteck um den ganzen Herd: Kochfeld mit Platz darüber für Töpfe und Dampf, Bedienfeld und Backofen. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt.",
-      "panel": "Ziehe ein Rechteck um das Bedienfeld mit allen Knöpfen und Leuchten. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt.",
-      "knobs": "Tippe auf die Mitte eines Knopfs, um ihn hinzuzufügen. Ziehen verschiebt ihn. Die Größe stellst du am Punkt rechts am Kreis oder unten mit „Größe“ ein.",
-      "lamps": "Tippe auf jede Kontrollleuchte. Keine Leuchte ist auch in Ordnung.",
-      "window": "Ziehe ein Rechteck über die Scheibe, durch die man das Backofenlicht sieht. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt.",
+      "stove": "Alles aus, Licht an, niemand vor dem Herd: dieses Bild wird die Referenz. Ziehe dann ein Rechteck um den ganzen Herd: Kochfeld mit Platz darüber für Töpfe und Dampf, Bedienfeld und Backofen. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt. Im gezoomten Bild verschiebt Ziehen daneben den Ausschnitt.",
+      "panel": "Ziehe ein Rechteck um das Bedienfeld mit allen Knöpfen und Leuchten. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt. Im gezoomten Bild verschiebt Ziehen daneben den Ausschnitt.",
+      "knobs": "Tippe auf die Mitte eines Knopfs, um ihn hinzuzufügen. Ziehen verschiebt ihn, Ziehen daneben verschiebt das gezoomte Bild. Die Größe stellst du am Punkt rechts am Kreis oder unten mit „Größe“ ein.",
+      "lamps": "Tippe auf jede Kontrollleuchte. Ziehen verschiebt sie, Ziehen daneben verschiebt das gezoomte Bild. Die Größe stellst du am Punkt rechts am Kreis oder unten mit „Größe“ ein. Keine Leuchte ist auch in Ordnung.",
+      "window": "Ziehe ein Rechteck über die Scheibe, durch die man das Backofenlicht sieht. Ecken und Kanten ziehen ändert die Größe, innen ziehen verschiebt. Im gezoomten Bild verschiebt Ziehen daneben den Ausschnitt.",
       "review": "Prüfe die Einrichtung und übernimm sie."
     },
     "newPicture": "Neues Bild",
@@ -538,7 +538,9 @@
       "dark_picture": "Das Bild ist zu dunkel oder im Nachtmodus. Mach das Küchenlicht an und nimm ein neues Bild auf.",
       "learning_running": "Gerade läuft ein Einlernlauf. Beende oder verwirf ihn zuerst.",
       "plate_missing": "Knopf {{n}} ist eine Kochplatte, aber ohne Platte. Welche Platte schaltet er?",
-      "no_oven_knob": "Kein Temperatur- oder Funktionsknopf markiert. Hat der Herd keinen Backofen? Dann ist das richtig."
+      "no_oven_knob": "Kein Temperatur- oder Funktionsknopf markiert. Hat der Herd keinen Backofen? Dann ist das richtig.",
+      "internal": "Fehler auf dem Server: {{error}}. Die Einrichtung wurde nicht übernommen; Details stehen im Log des Containers.",
+      "not_writable": "Die neue Einrichtung kann nicht gespeichert werden: in {{path}} darf stovewatch nicht schreiben."
     },
     "part": {
       "stove": "Herdbereich",
@@ -575,7 +577,9 @@
     "sizeHint": "Der Kreis soll den Knopf gerade umschließen.",
     "lostData": "Diese Knöpfe sind nicht mehr markiert, ihre eingelernten Daten gehen verloren: {{names}}",
     "applyAnyway": "Trotzdem übernehmen",
-    "undo": "Rückgängig"
+    "undo": "Rückgängig",
+    "keys": "Tastatur: Entf löscht · Esc bricht ab · Pfeile verschieben (Shift: weiter) · + / − / 0 Zoom · Leertaste halten oder rechte Maustaste: Bild verschieben · Strg+Z / Strg+Shift+Z · Enter: weiter",
+    "lampSizeHint": "Der Kreis soll die Leuchte gerade umschließen. Die Erkennung vergleicht ihn mit einem Ring direkt darum."
   },
   "ml": {
     "tabLearn": "Stellungen einlernen",

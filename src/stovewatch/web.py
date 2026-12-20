@@ -15,8 +15,10 @@ import math
 import re
 import secrets
 import shutil
+import sys
 import threading
 import time
+import traceback
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -1078,6 +1080,19 @@ def create_app(
             {"detail": str(exc), "code": exc.code, "params": exc.params}, status_code=exc.status
         )
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        # never a bare "Internal Server Error": the page shows what went wrong, the log has the traceback
+        traceback.print_exception(exc, file=sys.stderr)
+        return JSONResponse(
+            {
+                "detail": f"{type(exc).__name__}: {exc}",
+                "code": "internal",
+                "params": {"error": str(exc)[:300]},
+            },
+            status_code=500,
+        )
+
     listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     learning = learning or Learning(calib, state_dir, None)
     secret = _secret(state_dir)
@@ -1795,12 +1810,14 @@ def create_app(
         if "frame" not in pending:
             take_picture()
         try:
+            # written into the state dir (always writable); the configured folder may be read-only
             new, reference, night = setups.apply_setup(
                 clean,
                 pending["frame"],
-                calib_dir,
+                setups.setup_calibration_dir(state_dir),
                 None if setups.is_placeholder(calib) else calib,
                 learning.default_scales(),
+                old_dir=setups.calibration_dir(calib_dir, state_dir),
             )
         except setups.SetupError:
             raise

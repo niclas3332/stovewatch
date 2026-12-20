@@ -334,7 +334,8 @@ export type RelRect = [number, number, number, number];
 export type KnobType = "plate" | "temperature" | "mode";
 export type LampShows = "on" | "heating" | "always";
 export type SetupKnob = { name: string | null; type: KnobType; positions: string[]; plate: string | null; center: Rel; r: number };
-export type SetupLamp = { name: string | null; pos: Rel; parts: ("hob" | "oven")[]; shows: LampShows };
+/** r: radius as a fraction of the picture width (missing in drafts from before lamps had a size). */
+export type SetupLamp = { name: string | null; pos: Rel; parts: ("hob" | "oven")[]; shows: LampShows; r?: number };
 export type StoveSetup = {
   version?: number;
   stove: RelRect | null; // the whole stove (hob with room above, panel, oven); null: not marked yet (new installation)

@@ -1,6 +1,6 @@
 // Rules of the setup page that need no screen: steps, errors and warnings, undo history, knob positions, taps on
 // knobs, handles of rectangles. Positions are fractions of the whole picture (like the setup itself).
-import type { Rel, RelRect, SetupKnob, StoveSetup } from "./api";
+import type { Rel, RelRect, SetupKnob, SetupLamp, StoveSetup } from "./api";
 import { clamp, inside } from "./setupView";
 
 export const STEPS = ["stove", "panel", "knobs", "lamps", "window", "review"] as const;
@@ -8,8 +8,9 @@ export type Step = (typeof STEPS)[number];
 
 // -- errors and warnings ----------------------------------------------------------------------------------------
 
-/** A reason the setup cannot be used (yet), from the API (code + params) or found on the page. */
-export type Problem = { code: string; params: Record<string, string | number> };
+/** A reason the setup cannot be used (yet), from the API (code + params) or found on the page; message: the
+ * English text of the API (shown for a code the page does not know). */
+export type Problem = { code: string; params: Record<string, string | number>; message?: string };
 
 /** The step where a problem is fixed. */
 export function stepOf(p: Problem): Step {
@@ -30,6 +31,8 @@ export function stepOf(p: Problem): Step {
         : p.params.part === "lamp" ? "lamps" : p.params.part === "window" ? "window"
         : p.params.part === "knob" ? "knobs" : "review";
     case "learning_running":
+    case "not_writable":
+    case "internal":
       return "review";
     default:
       return "knobs"; // no_knobs, knob_*, two_oven_knobs
@@ -146,14 +149,87 @@ export function tapKnob(p: Rel, knobs: SetupKnob[], size: [number, number], touc
   return { kind: "add" };
 }
 
-/** The point on the circle of a knob where its size is dragged (right side). */
-export const radiusHandle = (k: SetupKnob): Rel => [k.center[0] + k.r, k.center[1]]; // r: fraction of the width
+/** A circle on the picture: centre and radius (fraction of the picture width), e.g. a knob. */
+type Circle = { center: Rel; r: number };
 
-/** The new radius (fraction of the picture width) when the size handle is dragged to `p`; never tiny or huge. */
-export function radiusAt(k: SetupKnob, p: Rel, size: [number, number]): number {
+/** The point on a circle where its size is dragged (right side). */
+export const radiusHandle = (k: Circle): Rel => [k.center[0] + k.r, k.center[1]]; // r: fraction of the width
+
+/** The new radius (fraction of the picture width) when the size handle is dragged to `p`; never below `lo` or
+ * above `hi` (knobs by default). */
+export function radiusAt(k: Circle, p: Rel, size: [number, number], lo = 0.002, hi = 0.05): number {
   const [W, H] = size;
   const d = Math.hypot((p[0] - k.center[0]) * W, (p[1] - k.center[1]) * H) / W;
-  return clamp(d, 0.002, 0.05);
+  return clamp(d, lo, hi);
+}
+
+// -- lamps ------------------------------------------------------------------------------------------------------
+
+/** Radius of a lamp (fraction of the picture width) when the setup has none: 8 px of a 3840 px picture, as the
+ * detection used before lamps had a size. Detection looks for the light inside this circle and compares it with a
+ * ring around it (about 2 to 3 radii). */
+export const LAMP_R = 8 / 3840;
+/** Smallest and largest lamp radius: 2 picture pixels, and 1 % of the width (38 px at 3840). */
+export const lampRadiusLimits = (width: number): [number, number] => [2 / width, 0.01];
+export const lampR = (l: SetupLamp) => l.r ?? LAMP_R;
+export const lampCircle = (l: SetupLamp): Circle => ({ center: l.pos, r: lampR(l) });
+
+/** What a tap at `p` does in the lamps step (like knobs): grab a lamp (inside 1.5 radii or within `touchPx`
+ * picture pixels), select one close by (within 3 radii, so a mis-tap does not add a second lamp on top), or add. */
+export function tapLamp(p: Rel, lamps: SetupLamp[], size: [number, number], touchPx: number):
+  { kind: "grab" | "select"; i: number } | { kind: "add" } {
+  const [W, H] = size;
+  let best = -1;
+  let bestD = Infinity;
+  lamps.forEach((l, i) => {
+    const d = Math.hypot((l.pos[0] - p[0]) * W, (l.pos[1] - p[1]) * H);
+    if (d < bestD) { best = i; bestD = d; }
+  });
+  if (best < 0) return { kind: "add" };
+  const r = lampR(lamps[best]) * W;
+  if (bestD <= Math.max(r * 1.5, touchPx)) return { kind: "grab", i: best };
+  if (bestD < r * 3) return { kind: "select", i: best };
+  return { kind: "add" };
+}
+
+// -- keyboard ---------------------------------------------------------------------------------------------------
+
+export type KeyAction =
+  | { kind: "cancel" | "delete" | "undo" | "redo" | "next" | "zoomIn" | "zoomOut" | "zoomReset" }
+  | { kind: "arrow"; dx: number; dy: number; big: boolean };
+
+type Key = { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
+
+/** The setup action of a key press, null for keys the page leaves to the browser. Esc cancels, Delete/Backspace
+ * removes, arrows move (Shift: ten times as far), + / - / 0 zoom, Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y
+ * redo, Enter goes to the next step. Ctrl/Cmd with + / - stay the browser's zoom. */
+export function keyAction(e: Key): KeyAction | null {
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (mod && !e.altKey) {
+    if (k === "z") return { kind: e.shiftKey ? "redo" : "undo" };
+    if (k === "y" && !e.shiftKey) return { kind: "redo" };
+    return null;
+  }
+  if (e.altKey) return null;
+  switch (k) {
+    case "Escape": return { kind: "cancel" };
+    case "Delete": case "Backspace": return { kind: "delete" };
+    case "Enter": return { kind: "next" };
+    case "+": case "=": return { kind: "zoomIn" };
+    case "-": case "_": return { kind: "zoomOut" };
+    case "0": return { kind: "zoomReset" };
+    case "ArrowLeft": return { kind: "arrow", dx: -1, dy: 0, big: e.shiftKey };
+    case "ArrowRight": return { kind: "arrow", dx: 1, dy: 0, big: e.shiftKey };
+    case "ArrowUp": return { kind: "arrow", dx: 0, dy: -1, big: e.shiftKey };
+    case "ArrowDown": return { kind: "arrow", dx: 0, dy: 1, big: e.shiftKey };
+    default: return null;
+  }
+}
+
+/** `p` moved by (dx, dy) picture pixels, inside `bounds`. */
+export function nudge(p: Rel, dx: number, dy: number, size: [number, number], bounds: RelRect = [0, 0, 1, 1]): Rel {
+  return [clamp(p[0] + dx / size[0], bounds[0], bounds[2]), clamp(p[1] + dy / size[1], bounds[1], bounds[3])];
 }
 
 // -- rectangles -------------------------------------------------------------------------------------------------

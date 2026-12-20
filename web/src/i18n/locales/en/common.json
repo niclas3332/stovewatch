@@ -451,11 +451,11 @@
       "review": "Review"
     },
     "hint": {
-      "stove": "Everything off, light on, nobody in front of the stove: this picture becomes the reference. Then drag a rectangle around the whole stove: the hob with room above for pots and steam, the control panel and the oven. Drag corners and edges to resize, drag inside to move.",
-      "panel": "Drag a rectangle around the control panel with all knobs and lamps. Drag corners and edges to resize, drag inside to move.",
-      "knobs": "Tap the centre of a knob to add it. Drag to move it. Set the size with the dot on the right of the circle or with “Size” below.",
-      "lamps": "Tap every indicator lamp. No lamp is fine too.",
-      "window": "Drag a rectangle over the glass through which you see the oven light. Drag corners and edges to resize, drag inside to move.",
+      "stove": "Everything off, light on, nobody in front of the stove: this picture becomes the reference. Then drag a rectangle around the whole stove: the hob with room above for pots and steam, the control panel and the oven. Drag corners and edges to resize, drag inside to move. In a zoomed picture, dragging next to it moves the view.",
+      "panel": "Drag a rectangle around the control panel with all knobs and lamps. Drag corners and edges to resize, drag inside to move. In a zoomed picture, dragging next to it moves the view.",
+      "knobs": "Tap the centre of a knob to add it. Drag to move it; drag next to it to move the zoomed picture. Set the size with the dot on the right of the circle or with “Size” below.",
+      "lamps": "Tap every indicator lamp. Drag to move it; drag next to it to move the zoomed picture. Set the size with the dot on the right of the circle or with “Size” below. No lamp is fine too.",
+      "window": "Drag a rectangle over the glass through which you see the oven light. Drag corners and edges to resize, drag inside to move. In a zoomed picture, dragging next to it moves the view.",
       "review": "Check the setup and apply it."
     },
     "newPicture": "New picture",
@@ -538,7 +538,9 @@
       "dark_picture": "The picture is too dark or in night mode. Switch the kitchen light on and take a new picture.",
       "learning_running": "A learning run is going on. Finish or cancel it first.",
       "plate_missing": "Knob {{n}} is a plate knob but has no plate. Which plate does it switch?",
-      "no_oven_knob": "No temperature or function knob marked. Does the stove have no oven? Then this is right."
+      "no_oven_knob": "No temperature or function knob marked. Does the stove have no oven? Then this is right.",
+      "internal": "Error on the server: {{error}}. The setup was not applied; the container log has the details.",
+      "not_writable": "The new setup cannot be saved: stovewatch may not write to {{path}}."
     },
     "part": {
       "stove": "stove area",
@@ -575,7 +577,9 @@
     "sizeHint": "The circle should just enclose the knob.",
     "lostData": "These knobs are not marked any more, their learned data will be lost: {{names}}",
     "applyAnyway": "Apply anyway",
-    "undo": "Undo"
+    "undo": "Undo",
+    "keys": "Keyboard: Delete removes · Esc cancels · arrows move (Shift: further) · + / − / 0 zoom · hold Space or right mouse button: move the picture · Ctrl+Z / Ctrl+Shift+Z · Enter: next",
+    "lampSizeHint": "The circle should just enclose the lamp. Detection compares it with a ring right around it."
   },
   "ml": {
     "tabLearn": "Learn positions",

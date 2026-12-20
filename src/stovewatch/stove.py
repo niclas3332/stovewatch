@@ -38,6 +38,7 @@ from stovewatch import vision
 from stovewatch.calibrate import calibrate, load_references
 from stovewatch.layout import (
     KNOB_TYPES,
+    LAMP_R,
     PARTS,
     Calibration,
     Knob,
@@ -199,6 +200,8 @@ def check_setup(
                 "pos": _point(lamp.get("pos"), where, "lamp"),
                 "parts": list(parts),
                 "shows": lamp["shows"],
+                # radius (fraction of the picture width); setups from before it: the old fixed 8 px at 3840
+                "r": _num(lamp.get("r", LAMP_R / 3840), f"{where} size", "lamp"),
             }
         )
     window = data.get("oven_window")
@@ -290,6 +293,7 @@ def to_layout(setup: dict, size: tuple[int, int], scales: dict | None = None) ->
             pos=(round(lamp["pos"][0] * w), round(lamp["pos"][1] * h)),
             parts=lamp["parts"],
             shows=lamp["shows"],
+            r=max(2, round(lamp.get("r", LAMP_R / 3840) * w)),
         )
         for lamp in setup["lamps"]
         if lamp["shows"] != "always"
@@ -336,6 +340,7 @@ def from_calibration(calib: Calibration) -> dict:
                     "pos": [_rel(lamp.pos[0], w), _rel(lamp.pos[1], h)],
                     "parts": lamp.parts,
                     "shows": lamp.shows,
+                    "r": _rel(lamp.r, w),
                 }
                 for n, lamp in lay.lamps.items()
             ],
@@ -484,6 +489,23 @@ EMPTY_SETUP = {
 }
 
 
+SETUP_CALIBRATION = "calibration"  # folder in the state dir that "apply" on the setup page writes
+
+
+def setup_calibration_dir(state_dir: Path) -> Path:
+    """Where the setup page writes calibrations: inside the state dir, which is always writable (the configured
+    calibration folder may be read-only, e.g. a container mount)."""
+    return state_dir / SETUP_CALIBRATION
+
+
+def calibration_dir(config_dir: Path, state_dir: Path | None) -> Path:
+    """The folder of the active calibration: the one written by the setup page if there is one, else the
+    configured one (made with `stovewatch calibrate`)."""
+    if state_dir is not None and (setup_calibration_dir(state_dir) / "calibration.json").exists():
+        return setup_calibration_dir(state_dir)
+    return config_dir
+
+
 def reference_path(calib_dir: Path) -> Path:
     return calib_dir / "reference.jpg"
 
@@ -546,7 +568,12 @@ def _overlaps(a: Rect, b: Rect) -> bool:
 
 
 def apply_setup(
-    setup: dict, frame: np.ndarray, calib_dir: Path, old: Calibration | None, default_scales: dict
+    setup: dict,
+    frame: np.ndarray,
+    calib_dir: Path,
+    old: Calibration | None,
+    default_scales: dict,
+    old_dir: Path | None = None,
 ) -> tuple[Calibration, str, dict]:
     """Calibration for a checked setup marked on `frame`; becomes the active calibration of calib_dir.
 
@@ -585,7 +612,15 @@ def apply_setup(
         n += 1
         sub = f"setup-{stamp}-{n}"
         work = calib_dir / sub
-    work.mkdir(parents=True)
+    try:
+        work.mkdir(parents=True)
+    except OSError as e:
+        raise SetupError(
+            "not_writable",
+            f"cannot write the new calibration to {calib_dir}: {e.strerror or e}",
+            status=500,
+            path=str(calib_dir),
+        ) from None
     try:
         ref = work / "reference.jpg"
         if not cv2.imwrite(str(ref), frame, [cv2.IMWRITE_JPEG_QUALITY, 95]):
@@ -597,7 +632,7 @@ def apply_setup(
         calib.background_templates = {
             a: [f"{sub}/{t}" for t in ts] for a, ts in calib.background_templates.items()
         }
-        night = carry_night_templates(old, calib, calib_dir, work, sub)
+        night = carry_night_templates(old, calib, old_dir or calib_dir, work, sub)
         load_references(calib, calib_dir)  # every file is there
     except Exception:
         shutil.rmtree(work, ignore_errors=True)

@@ -132,20 +132,28 @@ def test_check_explains_errors(app):
 
 
 def test_apply_swaps_calibration_and_asks_the_loop_to_reload(app):
-    client, live, store, calib_dir, _, calib = app
+    """The new calibration goes into the state dir (always writable; the configured folder may be read-only, as in
+    the container) and is the active one from then on; the configured one stays as it was."""
+    client, live, store, calib_dir, state, calib = app
     old_json = (calib_dir / "calibration.json").read_text()
     r = client.post("/api/setup/apply", json={"setup": marked(client)})
     assert r.status_code == 200, r.text
     assert live.reload.is_set()
-    new = Calibration.load(calib_dir / "calibration.json")
-    refs = load_references(new, calib_dir)  # every file it names is there
+    out = stove.setup_calibration_dir(state)
+    assert stove.calibration_dir(calib_dir, state) == out
+    assert (calib_dir / "calibration.json").read_text() == old_json
+    new = Calibration.load(out / "calibration.json")
+    refs = load_references(new, out)  # every file it names is there
     assert len(refs.panels) == 1 and set(refs.knobs) == {k.name for k in new.layout.knobs}
     assert [k.name for k in new.layout.knobs] == [k.name for k in calib.layout.knobs]
     assert len(new.layout.background) >= 2
-    backups = list(calib_dir.glob("calibration.json.bak-*"))
-    assert len(backups) == 1 and backups[0].read_text() == old_json
-    assert (calib_dir / r.json()["reference"]).exists()
+    assert (out / r.json()["reference"]).exists()
     assert store.active_setup()["reference"] == r.json()["reference"]
+    # applying again keeps the previous one as a backup
+    first_json = (out / "calibration.json").read_text()
+    assert client.post("/api/setup/apply", json={"setup": marked(client)}).status_code == 200
+    backups = list(out.glob("calibration.json.bak-*"))
+    assert len(backups) == 1 and backups[0].read_text() == first_json
     # the hob table of the old layout stays the default of every plate knob until it is learned
     assert (
         dict((lab, a) for a, lab in new.layout.scales["hob_1"])["5"]
@@ -154,7 +162,7 @@ def test_apply_swaps_calibration_and_asks_the_loop_to_reload(app):
 
 
 def test_failed_apply_keeps_the_old_calibration(app, monkeypatch):
-    client, live, store, calib_dir, _, _ = app
+    client, live, store, calib_dir, state, _ = app
     before = (calib_dir / "calibration.json").read_text()
     first = store.active_setup()["id"]
 
@@ -165,7 +173,10 @@ def test_failed_apply_keeps_the_old_calibration(app, monkeypatch):
     r = client.post("/api/setup/apply", json={"setup": marked(client)})
     assert r.status_code == 400 and "reference" in r.json()["detail"]
     assert (calib_dir / "calibration.json").read_text() == before
-    assert not list(calib_dir.glob("setup-*")) and not live.reload.is_set()
+    out = stove.setup_calibration_dir(state)
+    assert (
+        not list(out.glob("setup-*")) and not (out / "calibration.json").exists() and not live.reload.is_set()
+    )
     assert store.active_setup()["id"] == first
 
 
@@ -189,7 +200,7 @@ def test_loop_side_reload(app):
     assert client.post("/api/setup/apply", json={"setup": setup}).status_code == 200
     tracker = Tracker(state, list(plates(calib.layout)))
     learning = Learning(calib, state, None)
-    new, _ = _load_calibration(calib_dir)
+    new, _ = _load_calibration(stove.calibration_dir(calib_dir, state))
     stove.swap_in(calib, new)
     learning.relayout()
     tracker.relayout(list(plates(calib.layout)))
@@ -197,7 +208,9 @@ def test_loop_side_reload(app):
     assert "hob_4" not in tracker.state["hob"]["levels"]
     assert all(k.scale in calib.layout.scales for k in calib.layout.knobs)
     assert (
-        json.loads((calib_dir / "calibration.json").read_text())["layout"]["knobs"][0]["name"]
+        json.loads((stove.setup_calibration_dir(state) / "calibration.json").read_text())["layout"]["knobs"][
+            0
+        ]["name"]
         == "oven_function"
     )
 
@@ -214,13 +227,14 @@ def old_template_files(calib_dir: Path, calib: Calibration) -> None:
 
 
 def test_apply_keeps_the_night_templates_when_the_panel_stays(app):
-    client, _, _, calib_dir, _, calib = app
+    client, _, _, calib_dir, state, calib = app
     old_template_files(calib_dir, calib)
     r = client.post("/api/setup/apply", json={"setup": marked(client)})
     assert r.status_code == 200, r.text
     assert r.json()["night"] == {"kept": len(calib.templates) - 1, "dropped": None}
-    new = Calibration.load(calib_dir / "calibration.json")
-    refs = load_references(new, calib_dir)  # the copies are in the new setup folder
+    out = stove.setup_calibration_dir(state)
+    new = Calibration.load(out / "calibration.json")
+    refs = load_references(new, out)  # the copies are in the new setup folder
     assert len(refs.panels) == len(calib.templates)
     assert all(t.startswith("setup-") for t in new.templates)
     for area, rect in new.layout.background.items():
@@ -229,7 +243,7 @@ def test_apply_keeps_the_night_templates_when_the_panel_stays(app):
 
 
 def test_apply_drops_the_night_templates_when_the_panel_moved(app):
-    client, _, _, calib_dir, _, calib = app
+    client, _, _, calib_dir, state, calib = app
     old_template_files(calib_dir, calib)
     setup = marked(client)
     setup["panel"] = [setup["panel"][0] + 0.01, *setup["panel"][1:]]  # ~38 px at 3840
@@ -237,7 +251,7 @@ def test_apply_drops_the_night_templates_when_the_panel_moved(app):
     assert r.status_code == 200, r.text
     night = r.json()["night"]
     assert night["kept"] == 0 and "px away" in night["dropped"]
-    assert len(Calibration.load(calib_dir / "calibration.json").templates) == 1
+    assert len(Calibration.load(stove.setup_calibration_dir(state) / "calibration.json").templates) == 1
 
 
 def test_night_templates_need_the_same_picture_size(tmp_path):
@@ -284,11 +298,12 @@ def test_new_installation_without_calibration_is_set_up_from_the_web(tmp_path, a
     assert client.get("/api/setup/picture").status_code == 200
     r = client.post("/api/setup/apply", json={"setup": marked_setup})
     assert r.status_code == 200, r.text
-    assert (calib_dir / "calibration.json").exists() and live.reload.is_set()
+    out = stove.setup_calibration_dir(state)
+    assert (out / "calibration.json").exists() and live.reload.is_set()
     assert store.active_setup() is not None
-    new = Calibration.load(calib_dir / "calibration.json")
+    new = Calibration.load(out / "calibration.json")
     assert len(new.layout.knobs) == len(marked_setup["knobs"])
-    load_references(new, calib_dir)  # the watch loop can load it
+    load_references(new, out)  # the watch loop can load it
 
 
 def test_watch_starts_in_setup_mode_and_loads_the_first_setup(tmp_path, app, monkeypatch):
@@ -342,13 +357,13 @@ def test_watch_starts_in_setup_mode_and_loads_the_first_setup(tmp_path, app, mon
                 "--no-ml",
             ]
         )
-    assert (calib_dir / "calibration.json").exists()
+    assert (stove.setup_calibration_dir(tmp_path / "w" / "state") / "calibration.json").exists()
     last = outs[-1]
     assert "setup_needed" not in last and "hob" in last  # a normal check ran with the new setup
 
 
 def test_stove_area_is_offered_for_old_setups_and_needed_to_apply(app):
-    client, _, store, calib_dir, _, calib = app
+    client, _, store, _, state, calib = app
     old = stove.from_calibration(calib)
     old.pop("stove")  # a setup saved before the stove area existed
     store.add_setup(old, None)
@@ -360,7 +375,7 @@ def test_stove_area_is_offered_for_old_setups_and_needed_to_apply(app):
     assert r.status_code == 400 and "stove area" in r.json()["detail"]
     setup = marked(client)
     assert client.post("/api/setup/apply", json={"setup": setup}).status_code == 200
-    new = Calibration.load(calib_dir / "calibration.json")
+    new = Calibration.load(stove.setup_calibration_dir(state) / "calibration.json")
     w, h = new.frame_size
     assert new.layout.stove == tuple(round(v * s) for v, s in zip(setup["stove"], (w, h, w, h), strict=True))
 
@@ -406,3 +421,39 @@ def test_new_installation_offers_an_empty_setup(tmp_path):
     s = client.get("/api/setup").json()
     assert s["setup_id"] is None and s["setup"]["stove"] is None and s["setup"]["panel"] is None
     assert s["picture"] is None
+
+
+def test_read_only_calibration_folder_still_applies_and_errors_are_readable(app, monkeypatch):
+    """The configured calibration folder is read-only in the container: apply works anyway (state dir). If the target
+    cannot be written, the answer is a readable error with a code, never a bare "Internal Server Error"."""
+    client, _, _, calib_dir, _, _ = app
+    calib_dir.chmod(0o555)
+    try:
+        assert client.post("/api/setup/apply", json={"setup": marked(client)}).status_code == 200
+    finally:
+        calib_dir.chmod(0o755)
+
+    def no_disk(*a, **kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "mkdir", no_disk)
+    r = client.post("/api/setup/apply", json={"setup": marked(client)})
+    assert r.status_code == 500 and r.json()["code"] == "not_writable" and "No space" in r.json()["detail"]
+
+
+def test_unexpected_errors_are_json(app, monkeypatch):
+    client, *_ = app
+
+    def boom(*a, **kw):
+        raise RuntimeError("something broke")
+
+    setup = marked(client)
+    monkeypatch.setattr(stove, "apply_setup", boom)
+    r = TestClient(client.app, raise_server_exceptions=False)
+    r.cookies = client.cookies
+    res = r.post("/api/setup/apply", json={"setup": setup})
+    assert (
+        res.status_code == 500
+        and res.json()["code"] == "internal"
+        and "something broke" in res.json()["detail"]
+    )

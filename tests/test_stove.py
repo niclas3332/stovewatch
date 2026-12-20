@@ -270,3 +270,31 @@ def test_new_installation_starts_with_nothing_marked():
     with pytest.raises(stove.SetupError) as e:
         stove.check_setup(dict(stove.EMPTY_SETUP), require_stove=True)
     assert e.value.code == "no_stove"
+
+
+def test_lamps_have_a_size_that_detection_uses():
+    """A lamp's radius set on the setup page reaches the layout; older setups and files get the old 8 px."""
+    import numpy as np
+
+    from stovewatch import vision
+    from stovewatch.layout import LAMP_R, _lamp
+
+    assert _lamp("hob", {"pos": [10, 10], "parts": ["hob"]}).r == LAMP_R
+    setup = stove.check_setup(
+        {
+            "stove": [0.1, 0.1, 0.9, 0.9],
+            "panel": [0.2, 0.4, 0.8, 0.5],
+            "knobs": [{"type": "plate", "positions": ["0", "1"], "center": [0.3, 0.45], "r": 0.01}],
+            "lamps": [{"pos": [0.5, 0.45], "parts": ["hob"], "shows": "on", "r": 0.001}],
+        }
+    )
+    assert setup["lamps"][0]["r"] == 0.001
+    lay = stove.to_layout(setup, (3840, 2160), {})
+    assert next(iter(lay.lamps.values())).r == 4
+    # a small lit lamp: found with its own small ring, also near the picture edge
+    frame = np.full((200, 200, 3), 60, np.uint8)
+    frame[98:103, 98:103] = 250
+    peak, contrast = vision.lamp_contrast(frame, 100, 100, search=4, r=4)
+    assert peak > 200 and contrast > 100
+    peak, contrast = vision.lamp_contrast(frame, 3, 3, search=4, r=4)  # at the edge: no crash
+    assert contrast < 20

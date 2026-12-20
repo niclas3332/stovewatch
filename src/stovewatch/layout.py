@@ -92,11 +92,15 @@ PARTS = ("hob", "oven")
 SHOWS = ("on", "heating")
 
 
+LAMP_R = 8  # px at 3840 wide: default lamp radius (before the setup page could set it)
+
+
 @dataclass
 class Lamp:
     pos: tuple[int, int]
     parts: list[str]  # ["hob"], ["oven"] or ["hob", "oven"] (one lamp for the whole stove)
     shows: str = "on"
+    r: int = LAMP_R  # px: radius of the lamp; the brightest spot is searched within it, the panel around it
 
 
 def check_light(where: str, parts: list[str], shows: str) -> None:
@@ -162,7 +166,9 @@ class Calibration:
 def _lamp(name: str, v: list | dict) -> Lamp:
     """Lamp from calibration.json; older files only have the position and are named after their part."""
     if isinstance(v, dict):
-        return Lamp(pos=tuple(v["pos"]), parts=list(v["parts"]), shows=v.get("shows", "on"))
+        return Lamp(
+            pos=tuple(v["pos"]), parts=list(v["parts"]), shows=v.get("shows", "on"), r=int(v.get("r", LAMP_R))
+        )
     return Lamp(pos=tuple(v), parts=[name] if name in PARTS else list(PARTS))
 
 

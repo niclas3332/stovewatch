@@ -299,7 +299,7 @@ def _analyze(
         # Black frame: only light sources are visible. No alignment possible, use calibrated positions.
         lamps = {}
         for name, lamp in lay.lamps.items():
-            peak, contrast = vision.lamp_contrast(frame, *lamp.pos)
+            peak, contrast = vision.lamp_contrast(frame, *lamp.pos, search=lamp.r, r=lamp.r)
             lamps[name] = {"on": peak >= th.lamp_peak_dark, "peak": round(peak), "contrast": round(contrast)}
         window = {}
         if lay.oven_window:
@@ -337,7 +337,9 @@ def _analyze(
             lamps = {}
             for name, lamp in lay.lamps.items():
                 lx, ly = lamp.pos[0] + last_shift[0], lamp.pos[1] + last_shift[1]
-                peak, contrast = vision.lamp_contrast(frame, lx, ly, search=th.hidden_lamp_search)
+                peak, contrast = vision.lamp_contrast(
+                    frame, lx, ly, search=max(th.hidden_lamp_search, lamp.r), r=lamp.r
+                )
                 on = peak >= th.hidden_lamp_peak and contrast >= th.hidden_lamp_contrast
                 lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
             return Status(
@@ -372,7 +374,7 @@ def _analyze(
     lamps = {}
     for name, lamp in lay.lamps.items():
         x, y = lamp.pos
-        peak, contrast = vision.lamp_contrast(frame, x + dx, y + dy)
+        peak, contrast = vision.lamp_contrast(frame, x + dx, y + dy, search=lamp.r, r=lamp.r)
         on: bool | None = contrast >= th.lamp_contrast
         if not on and behind_person(x + dx, y + dy):
             on = None

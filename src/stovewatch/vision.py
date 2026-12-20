@@ -70,18 +70,22 @@ def align_panel(
     return best
 
 
-def lamp_contrast(frame: np.ndarray, x: int, y: int, search: int = 8) -> tuple[float, float]:
-    """Brightest spot near (x, y) compared to the panel around it.
+def lamp_contrast(frame: np.ndarray, x: int, y: int, search: int = 8, r: int = 8) -> tuple[float, float]:
+    """Brightest spot within `search` px of (x, y) compared to the panel around the lamp (a ring from about 2 to 3
+    lamp radii `r`; r = 8 gives the ring 15..25 px used before lamps had a size).
 
     Returns (peak, contrast). A lit lamp gives a high peak and a large positive contrast.
     """
     v = cv2.GaussianBlur(brightness(frame), (5, 5), 0).astype(np.float32)
-    win = v[y - search : y + search + 1, x - search : x + search + 1]
+    win = v[max(0, y - search) : y + search + 1, max(0, x - search) : x + search + 1]
     peak = float(win.max())
-    yy, xx = np.ogrid[-25:26, -25:26]
+    inner, outer = max(3, round(r * 1.9)), max(5, round(r * 3.1))
+    yy, xx = np.ogrid[-outer : outer + 1, -outer : outer + 1]
     dist = np.hypot(xx, yy)
-    ring = v[y - 25 : y + 26, x - 25 : x + 26][(dist >= 15) & (dist <= 25)]
-    return peak, peak - float(np.median(ring))
+    patch = v[max(0, y - outer) : y + outer + 1, max(0, x - outer) : x + outer + 1]
+    mask = ((dist >= inner) & (dist <= outer))[: patch.shape[0], : patch.shape[1]]
+    ring = patch[mask]
+    return peak, peak - float(np.median(ring)) if ring.size else 0.0
 
 
 def mean_brightness(frame: np.ndarray, rect: Rect, dx: int = 0, dy: int = 0) -> float:
