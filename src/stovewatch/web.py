@@ -6,6 +6,7 @@ session cookie (HMAC, secret in <state>/web_secret). Everything under /api excep
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -26,11 +27,12 @@ import cv2
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
 from stovewatch.analyze import why
+from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.layout import PLATES, Calibration, Rect, switches
 
 COOKIE = "stovewatch_session"
@@ -642,6 +644,8 @@ def set_plates(captures: Path, day: str, files: list[str], plates: dict[str, dic
 # their own entry or hob and oven are both off. Cooking photos in that time get these values (photo entries win).
 
 MOMENT_GAP_S = 2
+MAX_LISTENERS = 3  # /api/audio streams at the same time
+MAX_LISTEN_S = 3600  # a stream ends after this (a connection a proxy forgot to close must not run for ever)
 PHOTO_WINDOW_S = 600  # look for a clear picture this long after a moment (or until the next one)
 SHAKY = {"person_in_front", "knobs_covered", "camera_moved", "stove_not_visible", "stove_covered"}
 
@@ -893,8 +897,11 @@ def create_app(
     state_dir: Path,
     captures: Path,
     web_dir: Path | None,
+    camera: CameraConfig | None = None,
 ) -> FastAPI:
+    """camera: for the live sound (/api/audio); None: no sound."""
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
+    listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     secret = _secret(state_dir)
     failures: dict[str, list[float]] = defaultdict(list)
     storage = StorageCache(captures)
@@ -972,6 +979,32 @@ def create_app(
         if not data:
             raise HTTPException(503, "no photo yet")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/audio")
+    async def audio():
+        """Live sound of the kitchen as MP3, as long as the browser keeps the connection open."""
+        if camera is None:
+            raise HTTPException(404, "no camera sound")
+        if listeners[0] >= MAX_LISTENERS:
+            raise HTTPException(429, "too many listeners")
+        proc = await asyncio.create_subprocess_exec(
+            *audio_cmd(camera), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        )
+        listeners[0] += 1
+
+        async def chunks():
+            try:
+                assert proc.stdout is not None
+                stop = time.monotonic() + MAX_LISTEN_S
+                while time.monotonic() < stop and (chunk := await proc.stdout.read(4096)):
+                    yield chunk
+            finally:  # browser gone (task cancelled) or ffmpeg ended
+                listeners[0] -= 1
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+
+        return StreamingResponse(chunks(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/history")
     def history(day: str | None = None):

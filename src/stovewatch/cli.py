@@ -253,7 +253,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
         publisher.start()
     live = LiveState()
     if args.web_port:
-        app = create_app(live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir)
+        app = create_app(live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir, cam)
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
     # SIGTERM (docker stop) -> normal exit, so the finally block marks the service offline.

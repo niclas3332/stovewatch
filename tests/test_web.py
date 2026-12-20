@@ -816,3 +816,29 @@ def test_saved_frame_shows_lamps_and_oven_light(setup):
     assert first["lamps"] == {"hob": True, "oven": False}
     assert first["oven_window"] == {"lit": False, "ratio": 0.48}
     assert second["lamps"] == {} and second["oven_window"] is None
+
+
+def test_audio_stream(tmp_path, monkeypatch):
+    """/api/audio passes the MP3 of ffmpeg through; without a camera there is no sound; login required."""
+    import stovewatch.web as web
+    from stovewatch.camera import CameraConfig, audio_cmd
+
+    cam = CameraConfig("192.0.2.1", "u", "p")
+    assert "h264Preview_01_sub" in audio_cmd(cam)[audio_cmd(cam).index("-i") + 1]  # sound from the sub stream
+    monkeypatch.setattr(web, "audio_cmd", lambda cfg: ["sh", "-c", "printf 'ID3mp3data'"])
+    layout = Layout(panel=(10, 10, 50, 30), lamps={}, oven_window=(10, 40, 50, 60), knobs=[])
+    calib = Calibration(layout=layout)
+    with_cam = TestClient(
+        create_app(LiveState(), calib, USER, PASSWORD, tmp_path / "s", tmp_path / "c", None, cam)
+    )
+    assert with_cam.get("/api/audio").status_code == 401
+    login(with_cam)
+    r = with_cam.get("/api/audio")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content == b"ID3mp3data"
+    for _ in range(web.MAX_LISTENERS + 1):  # every finished stream frees its place
+        assert with_cam.get("/api/audio").status_code == 200
+
+    no_cam = login(
+        TestClient(create_app(LiveState(), calib, USER, PASSWORD, tmp_path / "s", tmp_path / "c", None))
+    )
+    assert no_cam.get("/api/audio").status_code == 404
