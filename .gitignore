@@ -25,3 +25,7 @@ data/
 models/
 *.onnx
 .DS_Store
+
+# frontend
+web/node_modules/
+web/dist/

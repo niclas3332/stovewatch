@@ -22,12 +22,15 @@ from stovewatch.layout import Calibration, load_layout
 from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 from stovewatch.tracker import Tracker
+from stovewatch.web import LiveState, create_app
+from stovewatch.web import start as start_web
 
 DEFAULT_ENV = Path.home() / ".reolink"
 DEFAULT_LAYOUT = Path("config/layout.toml")
 DEFAULT_CALIB = Path("config/calibration")
 DEFAULT_CAPTURES = Path("data/captures")
 DEFAULT_STATE = Path("data/state")
+DEFAULT_WEB = Path("web/dist")
 
 
 def save_capture(
@@ -252,6 +255,11 @@ def cmd_watch(args: argparse.Namespace) -> None:
     publisher = Publisher(mq) if mq else None
     if publisher:
         publisher.start()
+    live = LiveState()
+    if args.web_port:
+        app = create_app(live, calib, cam.user, cam.password, args.state, args.captures, args.web_dir)
+        start_web(app, args.web_port)
+        print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
     # SIGTERM (docker stop) -> normal exit, so the finally block marks the service offline.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     stream = KeyframeStream(cam)
@@ -309,13 +317,17 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     )
                     save_cooking_photo(crop, status, summary, args.captures)
                     last_cooking = time.monotonic()
-                # Photo of the stove for HA: with every report, in fast mode at least every --photo-interval.
-                if publisher and (report or (fast and time.monotonic() - last_photo >= args.photo_interval)):
+                # Photo of the stove for HA and the web UI: with every report, in fast mode at least every
+                # --photo-interval.
+                live.update(out=out, frame=frame)
+                if report or (fast and time.monotonic() - last_photo >= args.photo_interval):
                     photo = stove_photo(
                         frame, calib.layout, status.shift if status.stove_visible else last_shift
                     )
                     if photo:
-                        publisher.publish_photo(photo)
+                        live.update(photo=photo)
+                        if publisher:
+                            publisher.publish_photo(photo)
                         last_photo = time.monotonic()
             except CameraOffline as exc:
                 report = True
@@ -326,6 +338,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 if out["camera_offline"]:
                     summary, events = tracker.update(None)
                     out |= summary
+                    live.update(out=out)
                     if publisher:
                         publisher.publish(out)
             for event in events:
@@ -412,6 +425,8 @@ def main(argv: list[str] | None = None) -> None:
         default=10.0,
         help="with --save: seconds between full-size stove photos while hob or oven are on",
     )
+    c.add_argument("--web-port", type=int, default=8080, help="web UI port (0 = off)")
+    c.add_argument("--web-dir", type=Path, default=DEFAULT_WEB, help="built React app (web/dist)")
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")
     c.add_argument(

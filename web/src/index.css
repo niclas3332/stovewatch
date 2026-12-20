@@ -1,0 +1,23 @@
+@import "tailwindcss";
+@import "@fontsource-variable/bricolage-grotesque";
+@import "@fontsource-variable/instrument-sans";
+
+@theme {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-page: #0f1115;
+  --color-panel: #16191e;
+  --color-raised: #1d2128;
+  --color-line: #262b33;
+  --color-ink: #eceef1;
+  --color-muted: #8d95a3;
+  --color-faint: #5d6573;
+  --color-signal: #338ced;
+  --color-heat: #f0603a;
+  --color-warm: #f2a33a;
+  --color-good: #3fb97f;
+}
+
+html { color-scheme: dark; background: var(--color-page); }
+body { @apply bg-page text-ink font-sans antialiased; font-variant-numeric: tabular-nums; }
+button, [role="button"], a, summary, select, label[for] { cursor: pointer; }

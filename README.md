@@ -120,10 +120,30 @@ and while hob or oven are on, `watch` keeps the RTSP stream open and checks ever
 connection (~7 s), so the camera WLAN link stays idle. Log lines, MQTT messages and training crops are written on
 every change at once and otherwise once per `--interval`; events always at once.
 
+## Web UI
+
+`watch` also serves a web UI on port 8080 (`--web-port`, `0` = off; files from `--web-dir`, default `web/dist`).
+Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 wrong tries the IP is locked for
+60 s. The session cookie is signed with a key in `data/state/web_secret` and lasts 30 days. Pages:
+
+- **Status**: current stove photo, hob/oven on, since when, level per knob, camera state
+- **History**: sessions per day (on → off with every setting change) and all events
+- **Cooking photos**: photos from `captures/cooking/`, label them (`ok`, `smoke`, `burnt`, `boiling_over`; keys 1-4)
+  for training; labels go to `captures/cooking/<day>/labels.json`
+- **Diagnostics**: detection overlay (knob circles, painted line, level), lamp values, storage use
+
+Frontend: React + Vite + Tailwind in `web/`, German and English (`web/src/i18n/locales`).
+
+```bash
+cd web && npm install
+npm run dev        # http://localhost:5173, /api goes to 127.0.0.1:8080 (STOVEWATCH_API to change)
+npm test           # translation keys, formatting
+```
+
 ## Docker
 
 `ghcr.io/niclas3332/stovewatch:latest` (built by GitHub Actions on every push to `main`). Default command:
-`watch --save`. Settings come from environment variables (`USERNAME_CAM`, `PASSWORD_CAM`, `IP_ADDR`, `MQTT_*`, `TZ`).
+`watch --save`. The web UI listens on 8080. Settings come from environment variables (`USERNAME_CAM`, `PASSWORD_CAM`, `IP_ADDR`, `MQTT_*`, `TZ`).
 Mounts:
 
 | Path | Content |

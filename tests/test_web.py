@@ -1,0 +1,140 @@
+"""Web API: login, status, history, cooking photos with labels."""
+
+import json
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from stovewatch.layout import Calibration, Knob, Layout
+from stovewatch.web import LiveState, check_token, create_app, make_token, sessions
+
+USER, PASSWORD = "cam", "s3cret$pw"
+
+
+@pytest.fixture
+def setup(tmp_path):
+    layout = Layout(
+        panel=(10, 10, 50, 30),
+        lamps={"hob": (20, 20)},
+        oven_window=(10, 40, 50, 60),
+        knobs=[Knob("hob_4", "hob", 30, 20, 5, mark_deg=0.0)],
+    )
+    calib = Calibration(layout=layout)
+    live = LiveState()
+    state, captures = tmp_path / "state", tmp_path / "captures"
+    app = create_app(live, calib, USER, PASSWORD, state, captures, None)
+    return TestClient(app), live, state, captures
+
+
+def login(client):
+    r = client.post("/api/login", json={"username": USER, "password": PASSWORD})
+    assert r.status_code == 200
+    return client
+
+
+def test_api_needs_login(setup):
+    client, *_ = setup
+    assert client.get("/api/status").status_code == 401
+    assert client.get("/api/photo").status_code == 401
+    assert client.get("/api/session").status_code == 401
+
+
+def test_wrong_password_and_lockout(setup):
+    client, *_ = setup
+    for _ in range(5):
+        assert client.post("/api/login", json={"username": USER, "password": "x"}).status_code == 401
+    # locked now, even with the right password
+    assert client.post("/api/login", json={"username": USER, "password": PASSWORD}).status_code == 429
+
+
+def test_token_is_signed_and_expires():
+    secret = b"k" * 32
+    token = make_token(secret, "cam", now=1000)
+    assert check_token(secret, token, now=1001) == "cam"
+    assert check_token(secret, token, now=1000 + 31 * 86400) is None
+    assert check_token(b"other" * 7, token, now=1001) is None
+    assert check_token(secret, token[:-4] + "AAAA", now=1001) is None
+
+
+def test_status_and_photo(setup):
+    client, live, *_ = setup
+    login(client)
+    assert client.get("/api/status").status_code == 503
+    live.update(out={"time": "t", "hob": {"on": True}}, photo=b"\xff\xd8jpeg")
+    assert client.get("/api/status").json()["hob"]["on"] is True
+    r = client.get("/api/photo")
+    assert r.headers["content-type"] == "image/jpeg" and r.content == b"\xff\xd8jpeg"
+
+
+def test_history_sessions(setup):
+    client, _, state, _ = setup
+    state.mkdir(parents=True, exist_ok=True)
+    events = [
+        {"time": "2026-12-20T18:00:00+01:00", "event": "hob_on"},
+        {"time": "2026-12-20T18:05:00+01:00", "event": "level", "knob": "hob_4", "from": "5", "to": "3"},
+        {
+            "time": "2026-12-20T18:30:00+01:00",
+            "event": "hob_off",
+            "since": "2026-12-20T18:00:00+01:00",
+            "minutes": 30,
+        },
+    ]
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    login(client)
+    r = client.get("/api/history", params={"day": "2026-12-20"}).json()
+    assert r["days"] == ["2026-12-20"]
+    assert len(r["sessions"]) == 1
+    s = r["sessions"][0]
+    assert (s["part"], s["minutes"], len(s["changes"])) == ("hob", 30, 1)
+    assert client.get("/api/history", params={"day": "../x"}).status_code == 400
+
+
+def test_open_session_counts_minutes_until_now():
+    s = sessions([{"time": "2026-12-20T18:00:00+01:00", "event": "oven_on"}], now="2026-12-20T18:45:00+01:00")
+    assert s[0]["end"] is None and s[0]["minutes"] == 45
+
+
+def test_cooking_photos_and_labels(setup):
+    client, _, _, captures = setup
+    day = captures / "cooking" / "20261220"
+    day.mkdir(parents=True)
+    import cv2
+
+    cv2.imwrite(str(day / "20261220-180000.jpg"), np.zeros((100, 80, 3), np.uint8))
+    (day / "log.jsonl").write_text(
+        json.dumps({"file": "20261220-180000.jpg", "hob_levels": {"hob_4": "7"}}) + "\n"
+    )
+    login(client)
+    assert client.get("/api/cooking").json()["days"] == [{"day": "20261220", "count": 1, "labeled": 0}]
+    photos = client.get("/api/cooking/20261220").json()["photos"]
+    assert photos[0]["label"] is None and photos[0]["hob_levels"] == {"hob_4": "7"}
+    thumb = client.get("/api/cooking/20261220/20261220-180000.jpg", params={"w": 64})
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/jpeg"
+
+    url = "/api/cooking/20261220/20261220-180000.jpg/label"
+    assert client.put(url, json={"label": "burnt"}).status_code == 200
+    assert client.get("/api/cooking/20261220").json()["photos"][0]["label"] == "burnt"
+    assert client.put(url, json={"label": "nonsense"}).status_code == 400
+    assert client.put(url, json={"label": None}).status_code == 200
+    assert client.get("/api/cooking/20261220").json()["photos"][0]["label"] is None
+
+    # no way out of the captures folder
+    assert client.get("/api/cooking/..%2F..%2Fstate/x.jpg").status_code in (400, 404)
+    assert client.get("/api/cooking/20261220/..%2Flog.jsonl").status_code in (400, 404)
+
+
+def test_diagnostics(setup):
+    client, live, *_ = setup
+    login(client)
+    live.update(
+        out={
+            "mode": "color",
+            "shift": [0, 0],
+            "knobs": {"hob_4": {"state": "zero", "angle": 0, "level": "0"}},
+        },
+        frame=np.zeros((80, 80, 3), np.uint8),
+    )
+    d = client.get("/api/diagnostics").json()
+    assert d["check"]["mode"] == "color" and "captures_bytes" in d["storage"]
+    assert client.get("/api/diagnostics/overlay").headers["content-type"] == "image/jpeg"

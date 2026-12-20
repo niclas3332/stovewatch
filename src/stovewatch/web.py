@@ -1,0 +1,482 @@
+"""Web UI: JSON API + the built React app (web/dist). Runs in a thread inside `watch`.
+
+Login with the camera user and password (USERNAME_CAM / PASSWORD_CAM). After a login the browser gets a signed
+session cookie (HMAC, secret in <state>/web_secret). Everything under /api except login needs that cookie.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from stovewatch import vision
+from stovewatch.layout import Calibration
+
+COOKIE = "stovewatch_session"
+SESSION_DAYS = 30
+LABELS = ("ok", "smoke", "burnt", "boiling_over")
+DAY_RE = re.compile(r"^\d{8}$")
+FILE_RE = re.compile(r"^\d{8}-\d{6}\.jpg$")
+MAX_FAILURES = 5  # failed logins per client before a pause
+LOCKOUT_S = 60
+
+
+@dataclass
+class LiveState:
+    """What the watch loop knows right now; written by the loop, read by the web thread."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    out: dict | None = None  # last full result (status + sessions)
+    photo: bytes = b""  # last stove photo (JPEG)
+    frame: np.ndarray | None = None  # last frame, for the diagnostics overlay
+    started: float = field(default_factory=time.time)
+
+    def update(self, out: dict | None = None, photo: bytes | None = None, frame: np.ndarray | None = None):
+        with self.lock:
+            if out is not None:
+                self.out = out
+            if photo:
+                self.photo = photo
+            if frame is not None:
+                self.frame = frame
+
+
+# -- sessions ------------------------------------------------------------------------------------------------
+
+
+def _secret(state_dir: Path) -> bytes:
+    path = state_dir / "web_secret"
+    if path.exists():
+        return bytes.fromhex(path.read_text().strip())
+    state_dir.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_bytes(32)
+    path.write_text(key.hex())
+    path.chmod(0o600)
+    return key
+
+
+def make_token(secret: bytes, user: str, now: float | None = None) -> str:
+    payload = json.dumps({"u": user, "exp": int((now or time.time()) + SESSION_DAYS * 86400)}).encode()
+    sig = hmac.new(secret, payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(payload).decode() + "." + base64.urlsafe_b64encode(sig).decode()
+
+
+def check_token(secret: bytes, token: str | None, now: float | None = None) -> str | None:
+    """User name if the token is valid and not expired."""
+    if not token or "." not in token:
+        return None
+    try:
+        p, s = token.split(".", 1)
+        payload, sig = base64.urlsafe_b64decode(p), base64.urlsafe_b64decode(s)
+    except ValueError:
+        return None
+    if not hmac.compare_digest(sig, hmac.new(secret, payload, hashlib.sha256).digest()):
+        return None
+    data = json.loads(payload)
+    return data["u"] if data.get("exp", 0) > (now or time.time()) else None
+
+
+# -- history -------------------------------------------------------------------------------------------------
+
+
+def read_events(state_dir: Path) -> list[dict]:
+    path = state_dir / "events.jsonl"
+    if not path.exists():
+        return []
+    events = []
+    for line in path.read_text().splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    return events
+
+
+def sessions(events: list[dict], now: str | None = None) -> list[dict]:
+    """Hob and oven sessions from the events: start, end (None = still on), minutes, level changes."""
+    out: list[dict] = []
+    open_: dict[str, dict] = {}
+    for e in events:
+        kind = e["event"]
+        if kind in ("hob_on", "oven_on"):
+            part = kind.split("_")[0]
+            open_[part] = {"part": part, "start": e["time"], "end": None, "minutes": None, "changes": []}
+            out.append(open_[part])
+        elif kind in ("hob_off", "oven_off"):
+            part = kind.split("_")[0]
+            s = open_.pop(part, None)
+            if s is None:  # session started before the log
+                s = {"part": part, "start": e.get("since"), "end": None, "minutes": None, "changes": []}
+                out.append(s)
+            s["end"], s["minutes"] = e["time"], e.get("minutes")
+        else:
+            part = "hob" if kind == "level" else "oven"
+            if part in open_:
+                open_[part]["changes"].append(e)
+    if now:
+        for s in open_.values():
+            s["minutes"] = int(
+                (datetime.fromisoformat(now) - datetime.fromisoformat(s["start"])).total_seconds() // 60
+            )
+    return out
+
+
+# -- cooking photos ------------------------------------------------------------------------------------------
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text().splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def _labels(day_dir: Path) -> dict[str, str]:
+    path = day_dir / "labels.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def cooking_days(captures: Path) -> list[dict]:
+    root = captures / "cooking"
+    if not root.exists():
+        return []
+    days = []
+    for d in sorted((p for p in root.iterdir() if p.is_dir() and DAY_RE.match(p.name)), reverse=True):
+        count = sum(1 for f in d.iterdir() if FILE_RE.match(f.name))
+        days.append({"day": d.name, "count": count, "labeled": len(_labels(d))})
+    return days
+
+
+def cooking_day(captures: Path, day: str) -> list[dict]:
+    d = captures / "cooking" / day
+    labels = _labels(d)
+    rows = [r for r in _read_jsonl(d / "log.jsonl") if (d / r.get("file", "")).exists()]
+    for r in rows:
+        r["label"] = labels.get(r["file"])
+    return rows
+
+
+def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
+    d = captures / "cooking" / day
+    labels = _labels(d)
+    if label is None:
+        labels.pop(file, None)
+    else:
+        labels[file] = label
+    tmp = d / "labels.json.tmp"
+    tmp.write_text(json.dumps(labels, indent=1, sort_keys=True))
+    tmp.replace(d / "labels.json")
+
+
+# -- diagnostics ---------------------------------------------------------------------------------------------
+
+
+class StorageCache:
+    """Walking all captures takes a while; refresh at most every 10 minutes."""
+
+    def __init__(self, captures: Path):
+        self.captures = captures
+        self.value: dict | None = None
+        self.at = 0.0
+        self.lock = threading.Lock()
+
+    def get(self) -> dict:
+        with self.lock:
+            if self.value is None or time.time() - self.at > 600:
+                files, size = 0, 0
+                parts: dict[str, int] = defaultdict(int)
+                if self.captures.exists():
+                    for root, _, names in os.walk(self.captures):
+                        top = Path(root).relative_to(self.captures).parts[:1]
+                        group = top[0] if top else "."
+                        group = "cooking" if group == "cooking" else "knobs" if group == "knobs" else "frames"
+                        for n in names:
+                            try:
+                                s = (Path(root) / n).stat().st_size
+                            except OSError:
+                                continue
+                            files += 1
+                            size += s
+                            parts[group] += s
+                disk = shutil.disk_usage(self.captures if self.captures.exists() else "/")
+                self.value = {
+                    "captures_bytes": size,
+                    "captures_files": files,
+                    "by_kind": dict(parts),
+                    "disk_free_bytes": disk.free,
+                    "disk_total_bytes": disk.total,
+                    "measured": datetime.now().astimezone().isoformat(timespec="seconds"),
+                }
+                self.at = time.time()
+            return self.value
+
+
+def overlay_jpeg(frame: np.ndarray, calib: Calibration, out: dict) -> bytes:
+    """Panel area of the last frame with what the analysis found: knob circles, painted-line direction, lamps."""
+    img = frame.copy()
+    dx, dy = out.get("shift") or (0, 0)
+    knobs = out.get("knobs") or {}
+    for k in calib.layout.knobs:
+        info = knobs.get(k.name, {})
+        state = info.get("state", "unknown")
+        color = {"zero": (0, 200, 0), "turned": (0, 0, 255)}.get(state, (0, 200, 255))
+        vision.knob_overlay(img, k, dx, dy, color)
+        if info.get("angle") is not None and k.mark_deg is not None:
+            t = math.radians((info["angle"] + k.mark_deg) % 360)
+            cx, cy = k.cx + dx, k.cy + dy
+            tip = (round(cx + 1.4 * k.r * math.sin(t)), round(cy - 1.4 * k.r * math.cos(t)))
+            cv2.line(img, (round(cx), round(cy)), tip, (255, 0, 255), 2)
+            cv2.putText(
+                img,
+                str(info.get("level")),
+                (round(cx - 8), round(cy + k.r + 22)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 0, 255),
+                2,
+            )
+    for name, (x, y) in calib.layout.lamps.items():
+        on = (out.get("lamps") or {}).get(name, {}).get("on")
+        cv2.circle(img, (x + dx, y + dy), 14, (0, 0, 255) if on else (160, 160, 160), 2)
+    x0, y0, x1, y1 = calib.layout.panel
+    h, w = img.shape[:2]
+    crop = img[max(0, y0 + dy - 60) : min(h, y1 + dy + 60), max(0, x0 + dx - 60) : min(w, x1 + dx + 60)]
+    ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return jpeg.tobytes() if ok else b""
+
+
+# -- app -----------------------------------------------------------------------------------------------------
+
+
+def create_app(
+    live: LiveState,
+    calib: Calibration,
+    user: str,
+    password: str,
+    state_dir: Path,
+    captures: Path,
+    web_dir: Path | None,
+) -> FastAPI:
+    app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
+    secret = _secret(state_dir)
+    failures: dict[str, list[float]] = defaultdict(list)
+    storage = StorageCache(captures)
+
+    def client(request: Request) -> str:
+        # Behind NPM the peer is the proxy; it passes the real address.
+        return request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        protected = path.startswith("/api/") and path not in ("/api/login", "/api/logout")
+        if protected and not check_token(secret, request.cookies.get(COOKIE)):
+            return JSONResponse({"error": "login required"}, status_code=401)
+        return await call_next(request)
+
+    @app.post("/api/login")
+    async def login(request: Request):
+        ip = client(request)
+        now = time.time()
+        failures[ip] = [t for t in failures[ip] if now - t < LOCKOUT_S]
+        if len(failures[ip]) >= MAX_FAILURES:
+            raise HTTPException(429, "too many attempts, wait a minute")
+        body = await request.json()
+        ok_user = hmac.compare_digest(str(body.get("username", "")).encode(), user.encode())
+        ok_pw = hmac.compare_digest(str(body.get("password", "")).encode(), password.encode())
+        if not (ok_user and ok_pw):
+            failures[ip].append(now)
+            raise HTTPException(401, "wrong user or password")
+        failures.pop(ip, None)
+        resp = JSONResponse({"user": user})
+        https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+        resp.set_cookie(
+            COOKIE,
+            make_token(secret, user),
+            max_age=SESSION_DAYS * 86400,
+            httponly=True,
+            samesite="strict",
+            secure=https,
+        )
+        return resp
+
+    @app.post("/api/logout")
+    async def logout():
+        resp = JSONResponse({})
+        resp.delete_cookie(COOKIE)
+        return resp
+
+    @app.get("/api/session")
+    def session(request: Request):
+        return {"user": check_token(secret, request.cookies.get(COOKIE))}
+
+    @app.get("/api/status")
+    def status():
+        with live.lock:
+            out = live.out
+        if out is None:
+            return JSONResponse({"error": "no check yet"}, status_code=503)
+        return out
+
+    @app.get("/api/photo")
+    def photo():
+        with live.lock:
+            data = live.photo
+        if not data:
+            raise HTTPException(503, "no photo yet")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/history")
+    def history(day: str | None = None):
+        events = read_events(state_dir)
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        days = sorted({e["time"][:10] for e in events}, reverse=True)
+        if day:
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                raise HTTPException(400, "day must be YYYY-MM-DD")
+            all_sessions = sessions(events, now)
+            day_sessions = [
+                s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day
+            ]
+            return {
+                "day": day,
+                "days": days,
+                "sessions": day_sessions,
+                "events": [e for e in events if e["time"][:10] == day],
+            }
+        return {"days": days}
+
+    @app.get("/api/cooking")
+    def cooking():
+        return {"days": cooking_days(captures), "labels": LABELS}
+
+    def _day_dir(day: str) -> Path:
+        if not DAY_RE.match(day):
+            raise HTTPException(400, "bad day")
+        d = captures / "cooking" / day
+        if not d.is_dir():
+            raise HTTPException(404, "no pictures for this day")
+        return d
+
+    @app.get("/api/cooking/{day}")
+    def cooking_list(day: str):
+        _day_dir(day)
+        return {"day": day, "photos": cooking_day(captures, day), "labels": LABELS}
+
+    @app.get("/api/cooking/{day}/{file}")
+    def cooking_photo(day: str, file: str, w: int | None = None):
+        d = _day_dir(day)
+        if not FILE_RE.match(file) or not (d / file).exists():
+            raise HTTPException(404, "no such picture")
+        if not w:
+            return FileResponse(d / file, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        img = cv2.imread(str(d / file))
+        w = max(64, min(w, img.shape[1]))
+        small = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
+        _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return Response(jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+    @app.put("/api/cooking/{day}/{file}/label")
+    async def cooking_label(day: str, file: str, request: Request):
+        d = _day_dir(day)
+        if not FILE_RE.match(file) or not (d / file).exists():
+            raise HTTPException(404, "no such picture")
+        label = (await request.json()).get("label")
+        if label is not None and label not in LABELS:
+            raise HTTPException(400, f"label must be one of {', '.join(LABELS)} or null")
+        set_label(captures, day, file, label)
+        return {"file": file, "label": label}
+
+    @app.get("/api/diagnostics")
+    def diagnostics():
+        with live.lock:
+            out = dict(live.out or {})
+        return {
+            "uptime_s": int(time.time() - live.started),
+            "check": {
+                k: out.get(k)
+                for k in (
+                    "time",
+                    "mode",
+                    "camera",
+                    "camera_offline",
+                    "stove_visible",
+                    "panel_score",
+                    "shift",
+                    "issues",
+                    "lamps",
+                    "oven_window",
+                    "knobs",
+                    "person",
+                    "fast",
+                    "failures",
+                    "error",
+                )
+            },
+            "calibration": {
+                "layout_shift": list(calib.layout_shift),
+                "knobs": [
+                    {"name": k.name, "kind": k.kind, "mark_deg": k.mark_deg} for k in calib.layout.knobs
+                ],
+            },
+            "storage": storage.get(),
+        }
+
+    @app.get("/api/diagnostics/overlay")
+    def diagnostics_overlay():
+        with live.lock:
+            frame, out = live.frame, dict(live.out or {})
+        if frame is None:
+            raise HTTPException(503, "no frame yet")
+        return Response(
+            overlay_jpeg(frame, calib, out), media_type="image/jpeg", headers={"Cache-Control": "no-store"}
+        )
+
+    # The React app: files from web/dist, every other path gets index.html (client-side routes).
+    if web_dir and (web_dir / "index.html").exists():
+        if (web_dir / "assets").exists():
+            app.mount("/assets", StaticFiles(directory=web_dir / "assets"), name="assets")
+
+        @app.get("/{path:path}")
+        def spa(path: str):
+            target = (web_dir / path).resolve()
+            if path and target.is_file() and web_dir.resolve() in target.parents:
+                return FileResponse(target)
+            return FileResponse(web_dir / "index.html", headers={"Cache-Control": "no-cache"})
+
+    return app
+
+
+def start(app: FastAPI, port: int) -> threading.Thread:
+    """Serve in a daemon thread (uvicorn skips signal handlers outside the main thread)."""
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", access_log=False)
+    )
+    thread = threading.Thread(target=server.run, name="web", daemon=True)
+    thread.start()
+    return thread

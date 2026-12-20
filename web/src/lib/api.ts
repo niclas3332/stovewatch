@@ -1,0 +1,143 @@
+// Small fetch wrapper for the stovewatch API. A 401 means the session is gone: the app shows the login.
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const UNAUTHORIZED_EVENT = "stovewatch:unauthorized";
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (res.status === 401 && path !== "/api/login") window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (!res.ok) {
+    let message = res.statusText;
+    try {
+      const body = await res.json();
+      message = body.detail ?? body.error ?? message;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, message);
+  }
+  return (await res.json()) as T;
+}
+
+export type KnobInfo = {
+  state?: string;
+  level?: string | null;
+  angle?: number | null;
+  mark_depth?: number | null;
+};
+
+export type HobSummary = {
+  on: boolean | null;
+  since: string | null;
+  minutes: number | null;
+  held: boolean;
+  last_seen: string | null;
+  level: string | null;
+  levels: Record<string, string | null>;
+  level_since: Record<string, string>;
+};
+
+export type OvenSummary = {
+  on: boolean | null;
+  since: string | null;
+  minutes: number | null;
+  held: boolean;
+  last_seen: string | null;
+  temp: string | null;
+  mode: string | null;
+  temp_since: string | null;
+  mode_since: string | null;
+};
+
+export type Status = {
+  time: string;
+  mode: string | null;
+  camera: string;
+  camera_offline: boolean;
+  stove_visible: boolean | null;
+  person: boolean | null;
+  issues: string[];
+  fast?: boolean;
+  hob: HobSummary;
+  oven: OvenSummary;
+  knobs?: Record<string, KnobInfo>;
+};
+
+export type HistoryEvent = {
+  time: string;
+  event: string;
+  knob?: string;
+  from?: string;
+  to?: string;
+  since?: string;
+  minutes?: number;
+};
+
+export type Session = {
+  part: "hob" | "oven";
+  start: string | null;
+  end: string | null;
+  minutes: number | null;
+  changes: HistoryEvent[];
+};
+
+export type History = { day?: string; days: string[]; sessions?: Session[]; events?: HistoryEvent[] };
+
+export type CookingDay = { day: string; count: number; labeled: number };
+
+export type CookingPhoto = {
+  file: string;
+  time: string;
+  mode: string | null;
+  hob_on: boolean | null;
+  hob_levels: Record<string, string | null>;
+  oven_on: boolean | null;
+  oven_temp: string | null;
+  oven_mode: string | null;
+  held: boolean;
+  person: boolean | null;
+  issues: string[];
+  label: string | null;
+};
+
+export type Diagnostics = {
+  uptime_s: number;
+  check: {
+    time?: string;
+    mode?: string | null;
+    camera?: string;
+    camera_offline?: boolean;
+    stove_visible?: boolean | null;
+    panel_score?: number;
+    shift?: [number, number];
+    issues?: string[];
+    lamps?: Record<string, { on: boolean | null; peak?: number; contrast?: number }>;
+    oven_window?: { lit: boolean; brightness: number; ratio: number };
+    knobs?: Record<string, KnobInfo>;
+    person?: boolean | null;
+    fast?: boolean;
+    failures?: number;
+    error?: string;
+  };
+  calibration: { layout_shift: [number, number]; knobs: { name: string; kind: string; mark_deg: number | null }[] };
+  storage: {
+    captures_bytes: number;
+    captures_files: number;
+    by_kind: Record<string, number>;
+    disk_free_bytes: number;
+    disk_total_bytes: number;
+    measured: string;
+  };
+};
