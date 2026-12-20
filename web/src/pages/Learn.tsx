@@ -1,10 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Check, ChevronLeft, ImageOff, SkipForward, Sun, X } from "lucide-react";
+import { Check, ChevronLeft, Database, ImageOff, SkipForward, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { ErrorText, Loading } from "../components/ui";
-import { api, type LearnKnob, type LearnLight, type LearnRun, type LearnState, type RunLight } from "../lib/api";
+import {
+  api,
+  type LearnKnob,
+  type LearnLight,
+  type LearnedData,
+  type LearnedRun,
+  type LearnRun,
+  type LearnState,
+  type RunLight,
+} from "../lib/api";
 import { clock, dateLabel } from "../lib/format";
 
 const dateTime = (iso: string) => `${dateLabel(iso.slice(0, 10))} ${clock(iso)}`;
@@ -65,11 +75,21 @@ export default function Learn() {
   });
   const knobName = useKnobName(q.data);
   const lightText = useLightText();
+  const [params, setParams] = useSearchParams();
+  const viewing = params.get("data");
 
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
   const { run, knobs } = q.data;
   const knob = run ? knobs.find((k) => k.name === run.knob) : undefined;
+  const viewed = !run && viewing ? knobs.find((k) => k.name === viewing) : undefined;
+  if (viewed) {
+    return (
+      <div className="mx-auto max-w-md">
+        <LearnedView knob={viewed} name={knobName(viewed, viewed.name)} onBack={() => setParams({})} />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-md space-y-4">
@@ -119,6 +139,12 @@ export default function Learn() {
                   {k.runs.length ? t("learn.learnMore") : t("learn.start")}
                 </button>
                 {k.runs.length > 0 && <p className="text-xs leading-relaxed text-faint">{t("learn.moreHint")}</p>}
+                {k.saved_runs > 0 && (
+                  <button onClick={() => setParams({ data: k.name })}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm text-ink hover:bg-raised">
+                    <Database className="size-4 text-muted" />{t("learn.showData")}
+                  </button>
+                )}
                 {k.learned && (
                   <button onClick={() => act.mutate({ action: "reset", knob: k.name })} disabled={act.isPending}
                     className="w-full py-1 text-sm text-muted hover:text-ink">
@@ -327,5 +353,109 @@ function Finished({ run, knob, name, busy, onAction }: {
         <p className="text-xs leading-relaxed text-faint">{t("learn.discardHint")}</p>
       </div>
     </section>
+  );
+}
+
+/** Everything learned for one knob: per run the saved angle of every position, its light and the knob pictures. */
+function LearnedView({ knob, name, onBack }: { knob: LearnKnob; name: string; onBack: () => void }) {
+  const { t } = useTranslation();
+  const q = useQuery({
+    queryKey: ["learn-data", knob.name],
+    queryFn: () => api<LearnedData>(`/api/learn/data?knob=${encodeURIComponent(knob.name)}`),
+  });
+  const [big, setBig] = useState<string | null>(null);
+  useEffect(() => {
+    if (!big) return;
+    const close = (e: KeyboardEvent) => e.key === "Escape" && setBig(null);
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [big]);
+
+  return (
+    <section className="space-y-4">
+      <button onClick={onBack} className="-ml-2 flex h-10 items-center gap-1 rounded-lg px-2 text-sm text-muted hover:text-ink">
+        <ChevronLeft className="size-4" />{t("learn.back")}
+      </button>
+      <div className="space-y-1.5">
+        <h1 className="font-display text-xl font-semibold">{name}</h1>
+        <p className="text-sm leading-relaxed text-muted">{t("learn.dataIntro")}</p>
+      </div>
+      {q.isPending && <Loading />}
+      {q.isError && <ErrorText error={q.error} />}
+      {q.data && q.data.runs.length === 0 && <p className="text-sm text-muted">{t("learn.noData")}</p>}
+      {q.data?.runs.map((r) => (
+        <LearnedRunCard key={r.run} run={r} data={q.data} type={knob.type} onPicture={setBig} />
+      ))}
+      {big && (
+        <div role="dialog" aria-modal="true" onClick={() => setBig(null)}
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/85 p-4">
+          <img src={big} alt="" className="w-full max-w-sm rounded-xl object-contain [image-rendering:pixelated]" />
+          <button onClick={() => setBig(null)} className="flex h-11 items-center gap-1.5 rounded-xl border border-white/30 px-4 text-sm text-white">
+            <X className="size-4" />{t("learn.close")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function LearnedRunCard({ run, data, type, onPicture }: {
+  run: LearnedRun;
+  data: LearnedData;
+  type: LearnKnob["type"];
+  onPicture: (url: string) => void;
+}) {
+  const { t } = useTranslation();
+  const text = usePositionText();
+  const lightText = useLightText();
+  const deg = (v: number | null | undefined) => (v != null ? `${Math.round(v)}°` : "–");
+  const status = run.in_table ? "inTable" : run.applied === false ? "discarded" : run.applied ? "appliedNotInTable" : "oldRun";
+  return (
+    <article className="overflow-hidden rounded-xl border border-line bg-panel">
+      <header className="space-y-1 border-b border-line px-4 py-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-medium">{run.time ? dateTime(run.time) : run.run}</span>
+          <span className={clsx("shrink-0 rounded-full px-2 py-0.5 text-xs",
+            status === "inTable" ? "bg-good/15 text-good" : status === "discarded" ? "bg-heat/15 text-heat" : "bg-raised text-muted")}>
+            {t(`learn.${status}`)}
+          </span>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-muted"><Sun className="size-3.5 shrink-0" />{lightText(run.light)}</p>
+        {!run.fits && <p className="text-xs text-warm">{t("learn.notFits")}</p>}
+      </header>
+      <ul>
+        {run.steps.map((s) => {
+          const inUse = run.fits ? data.table[s.index] : null;
+          return (
+            <li key={s.index} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-0">
+              <div className="w-20 shrink-0">
+                <div className={clsx("text-base font-semibold", s.skipped && "text-faint line-through")}>{text(type, s.label)}</div>
+                <div className="text-xs tabular-nums text-muted">
+                  {s.skipped ? t("learn.skippedShort") : `${t("learn.saved")} ${deg(s.angle)}`}
+                </div>
+                {run.fits && <div className="text-xs tabular-nums text-faint">{t("learn.inUse")} {deg(inUse)}</div>}
+              </div>
+              <div className="min-w-0 flex-1">
+                {s.images.length > 0 && s.step ? (
+                  <div className="flex gap-1.5">
+                    {s.images.slice(0, 3).map((f) => {
+                      const url = `/api/learn/image/${run.run}/${s.step}/${f}`;
+                      return (
+                        <button key={f} onClick={() => onPicture(url)} className="overflow-hidden rounded-lg bg-raised">
+                          <img src={url} alt={text(type, s.label)} loading="lazy" className="block size-16 object-cover" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="text-xs text-faint">{t("learn.noPictures")}</span>
+                )}
+                {s.light && <div className="mt-1 truncate text-[11px] text-faint">{lightText(s.light)}</div>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </article>
   );
 }

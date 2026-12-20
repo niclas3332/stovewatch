@@ -194,6 +194,28 @@ def find_notch(gray: np.ndarray, knob: Knob, search_deg: int = 45) -> float:
 
 
 KNOB_PATCH_FACTOR = 1.5  # knob reference patch: half size = factor * r
+# A hand on or next to a knob: skin-coloured pixels on the knob and its recess (circle of SKIN_RADIUS * r).
+# 2026-12-20, 435 colour frames of one day (daylight, kitchen light, overexposed): 2421 of 2494 knobs that
+# passed circle and edge test had no skin pixel at all; every knob from 0.2 % up had a hand, finger or arm on or
+# right next to it, among them hob_3 at 18:21:07 that was read as "9" by the edge of the hand.
+SKIN_RADIUS = 1.3
+SKIN_MAX_SHARE = 0.002
+
+
+def skin_share(frame: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0) -> float:
+    """Share of skin-coloured pixels on the knob and its recess (0 on a free knob in any light)."""
+    h = math.ceil(knob.r * SKIN_RADIUS)
+    cx, cy = round(knob.cx) + dx, round(knob.cy) + dy
+    patch = frame[max(cy - h, 0) : cy + h, max(cx - h, 0) : cx + h]
+    if not patch.size:
+        return 0.0
+    ycc = cv2.cvtColor(patch, cv2.COLOR_BGR2YCrCb)
+    sat = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1]
+    cr, cb = ycc[:, :, 1], ycc[:, :, 2]
+    skin = (cr >= 138) & (cr <= 178) & (cb >= 77) & (cb <= 127) & (sat >= 40)
+    ys, xs = np.mgrid[: patch.shape[0], : patch.shape[1]]
+    inside = np.hypot(xs + max(cx - h, 0) - cx + 0.5, ys + max(cy - h, 0) - cy + 0.5) <= SKIN_RADIUS * knob.r
+    return float(skin[inside].mean()) if inside.any() else 0.0
 
 
 def edge_map(gray: np.ndarray) -> np.ndarray:
@@ -216,12 +238,13 @@ def knobs_present(
     dy: int = 0,
     slack: int = 10,
     min_edge_score: float = 0.3,
-) -> list[tuple[bool, float]]:
-    """Is each knob actually visible (not covered by a person)? Returns (present, edge score).
+) -> list[tuple[bool, float, float]]:
+    """Is each knob actually visible (not covered by a person)? Returns (present, edge score, skin share).
 
-    Two tests must both pass:
+    Three tests must all pass:
     - a circle of the knob's size near the expected centre (a knob stays round in any light),
-    - the edge pattern matches the knob in the reference frame (fabric folds can look round).
+    - the edge pattern matches the knob in the reference frame (fabric folds can look round),
+    - no hand on it: skin share below SKIN_MAX_SHARE (circle and edge pattern still pass with a hand on one side).
     Unreliable in IR mode (low contrast); there the panel template match is used instead.
     """
     gray = to_gray(frame)
@@ -246,7 +269,9 @@ def knobs_present(
         round_found = circles is not None and any(
             math.hypot(x - h, y - h) <= 0.45 * k.r + slack for x, y, _ in circles[0]
         )
-        result.append((bool(round_found and score >= min_edge_score), round(score, 2)))
+        skin = skin_share(frame, k, dx, dy)
+        seen = round_found and score >= min_edge_score and skin < SKIN_MAX_SHARE
+        result.append((bool(seen), round(score, 2), round(skin, 4)))
     return result
 
 

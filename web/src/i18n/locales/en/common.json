@@ -362,6 +362,19 @@
     "table": "so far",
     "mean": "Mean of {{count}} runs",
     "spread": "Runs differ by up to {{deg}}°",
-    "discardHint": "Discarded runs keep their knob pictures as training data too."
+    "discardHint": "Discarded runs keep their knob pictures as training data too.",
+    "showData": "View learned data",
+    "dataIntro": "All runs of this knob with the saved angles and the knob pictures kept as training data.",
+    "noData": "There are no saved runs for this knob yet.",
+    "inTable": "in the table",
+    "appliedNotInTable": "applied, removed",
+    "discarded": "discarded",
+    "oldRun": "older run",
+    "saved": "saved",
+    "inUse": "table",
+    "noPictures": "no pictures",
+    "notFits": "The positions have changed since, this run no longer fits the table.",
+    "close": "Close",
+    "skippedShort": "skipped"
   }
 }

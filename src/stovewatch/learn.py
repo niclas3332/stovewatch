@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 import statistics
 import threading
 from collections.abc import Callable
@@ -91,6 +92,116 @@ def light_summary(steps: list[dict | None]) -> dict | None:
     modes = sorted({s["mode"] for s in seen})
     irs = sorted({s["ir"] for s in seen if s.get("ir")})
     return {"panel": panel, "text": light_text(panel), "modes": modes, "ir": irs}
+
+
+RUN_RE = re.compile(r"^\d{8}-\d{6}_[a-z0-9_]+$")  # captures/learn/<run>
+STEP_RE = re.compile(r"^(\d{2})_([A-Za-z0-9_]+)$")  # <run>/<step>_<label>
+CROP_RE = re.compile(r"^\d{6}_\d+\.png$")  # <step>/<time>_<n>.png
+
+
+def _run_knob(run_id: str, saved: dict | None, name: str) -> bool:
+    """Is this run directory a run of knob `name`? run.json knows it; older runs only by their name."""
+    if saved:
+        return saved.get("knob") == name
+    rest = run_id.split("_", 1)[1] if "_" in run_id else ""
+    return rest == name or re.fullmatch(re.escape(name) + r"_\d+", rest) is not None
+
+
+def _run_time(run_id: str) -> str | None:
+    try:
+        return datetime.strptime(run_id[:15], "%Y%m%d-%H%M%S").astimezone().isoformat(timespec="seconds")
+    except ValueError:
+        return None
+
+
+def learned_data(
+    captures: Path | None, state_dir: Path, name: str, positions: list[str], table: list
+) -> dict:
+    """Everything learned for one knob, newest run first: per run its steps with the saved angle, the light and the
+    crop pictures (captures/learn/<run>/<step>_<label>/*.png), applied or discarded, and whether the table in use
+    contains it. Runs without run.json (older ones) are listed from their step folders, angles from the table file.
+    """
+    t = read_tables(state_dir).get(name) or {}
+    in_table = {r["run"]: r for r in t.get("runs", []) if r.get("run")}
+    root = captures / "learn" if captures else None
+    runs = []
+    for d in sorted(root.iterdir(), reverse=True) if root and root.is_dir() else []:
+        if not d.is_dir() or not RUN_RE.match(d.name):
+            continue
+        saved = None
+        if (d / "run.json").is_file():
+            try:
+                saved = json.loads((d / "run.json").read_text())
+            except ValueError:
+                saved = None
+        if not _run_knob(d.name, saved, name):
+            continue
+        dirs = {}
+        for step in d.iterdir():
+            m = STEP_RE.match(step.name)
+            if step.is_dir() and m:
+                dirs[int(m.group(1))] = step
+        table_run = in_table.get(d.name)
+        if saved:
+            labels = saved.get("positions") or []
+            angles = saved.get("angles") or [None] * len(labels)
+            skipped = saved.get("skipped") or [False] * len(labels)
+            lights = saved.get("light") or [None] * len(labels)
+        else:
+            labels = [STEP_RE.match(dirs[i].name).group(2) for i in sorted(dirs)]  # type: ignore[union-attr]
+            same = t.get("labels") == labels
+            angles = list(table_run["angles"]) if table_run and same else [None] * len(labels)
+            skipped = [False] * len(labels)
+            lights = [None] * len(labels)
+        steps = []
+        for i, label in enumerate(labels):
+            folder = dirs.get(i) if saved else dirs[sorted(dirs)[i]]
+            steps.append(
+                {
+                    "index": i,
+                    "label": label,
+                    "angle": angles[i] if i < len(angles) else None,
+                    "skipped": bool(skipped[i]) if i < len(skipped) else False,
+                    "light": lights[i] if i < len(lights) else None,
+                    "step": folder.name if folder else None,
+                    "images": sorted(f.name for f in folder.iterdir() if CROP_RE.match(f.name))
+                    if folder
+                    else [],
+                }
+            )
+        runs.append(
+            {
+                "run": d.name,
+                "time": (saved or {}).get("started") or (table_run or {}).get("time") or _run_time(d.name),
+                "applied": saved.get("applied") if saved else (True if table_run else None),
+                "in_table": table_run is not None,
+                "light": light_summary(lights) or (table_run or {}).get("light"),
+                "fits": labels == positions,  # positions changed in layout.toml since: not comparable
+                "steps": steps,
+            }
+        )
+    return {"knob": name, "positions": positions, "table": table, "runs": runs}
+
+
+def learned_counts(captures: Path | None, names: list[str]) -> dict[str, int]:
+    """Number of saved runs (folders under captures/learn, also discarded ones) per knob."""
+    root = captures / "learn" if captures else None
+    counts = dict.fromkeys(names, 0)
+    for d in root.iterdir() if root and root.is_dir() else []:
+        if d.is_dir() and RUN_RE.match(d.name):
+            for name in names:
+                if _run_knob(d.name, None, name):
+                    counts[name] += 1
+    return counts
+
+
+def learned_image(captures: Path | None, run: str, step: str, file: str) -> Path | None:
+    """Path of one crop picture of a learning run, None if the name is not one or it is not there."""
+    if not captures or not (RUN_RE.match(run) and STEP_RE.match(step) and CROP_RE.match(file)):
+        return None
+    root = (captures / "learn").resolve()
+    path = (root / run / step / file).resolve()
+    return path if root in path.parents and path.is_file() else None
 
 
 def write_tables(state_dir: Path, tables: dict[str, dict]) -> None:
@@ -231,6 +342,14 @@ class Learning:
                 }
             )
         return out
+
+    def data(self, name: str, captures: Path | None) -> dict:
+        """Learned runs of one knob with their pictures (see learned_data)."""
+        k = self._knob(name)
+        lay = self.calib.layout
+        table = dict((label, a) for a, label in lay.scales.get(k.scale or "", []))
+        positions = knob_positions(k, lay)
+        return learned_data(captures, self.state_dir, name, positions, [table.get(p) for p in positions])
 
     def _layout_table(self, name: str, positions: list[str]) -> list[float | None]:
         """Angles of the table from layout.toml (what the knob falls back to without learned runs)."""

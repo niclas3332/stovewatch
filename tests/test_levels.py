@@ -113,3 +113,43 @@ def test_temperature_alone_does_not_switch_the_oven_on(calibrated, name):
     assert s.knobs["oven_temp"]["state"] == "turned"
     assert s.oven_mode == "off"
     assert s.oven_on is False
+
+
+def test_hand_in_the_knob_row_reads_no_level(calibrated):
+    """2026-12-20 18:21:06-07: a hand covered hob_1 and hob_2 and reached for hob_3 (at 0). The edge of the hand
+    was read as the painted line of hob_3: "9" twice in a row, so the history showed "hob_3 0 -> 9". A knob of the
+    same row that is not seen means something is in front of the row: no level from that row."""
+    s = run(calibrated, "f6_hand_on_hob3.jpg")
+    assert s.knobs["hob_1"]["present"] is False
+    assert "level" not in s.knobs["hob_3"]
+    assert s.hob_level is None
+    assert s.oven_mode == "off"  # the oven knobs of the other row are still read
+
+
+def test_free_row_is_read(calibrated):
+    """Same evening, 18:21:30, nobody in front: hob_3 at 5 (158 deg; the level itself depends on the learned table,
+    the test uses the one from layout.toml)."""
+    s = run(calibrated, "f6_hob3_level5.jpg")
+    assert abs(s.knobs["hob_3"]["angle"] - 158) <= 4
+    assert "level" in s.knobs["hob_3"]
+    assert s.hob_level is not None
+
+
+def test_arm_over_a_knob_is_covered(calibrated):
+    """2026-12-20 15:56:46: an arm reaches across hob_1 to hob_2. Circle and edge pattern of hob_1 still passed
+    (old check: present); the skin-coloured pixels on it show that it is covered."""
+    s = run(calibrated, "f6_arm_over_hob1.jpg")
+    assert s.knobs["hob_1"]["present"] is False
+    assert s.knobs["hob_1"]["skin"] >= 0.002
+    assert "level" not in s.knobs["hob_1"]
+    assert s.knobs["oven_function"]["skin"] == 0  # free knobs: no skin pixel at all
+    # hob_1 and hob_2 covered: then fewer than 5 knobs are seen and the whole panel counts as hidden
+    assert {"knobs_covered", "stove_not_visible"} & set(s.issues)
+    assert s.hob_level is None
+
+
+@pytest.mark.parametrize("name", ["f4_off_color_marked.jpg", "f4_hob4_level5.jpg", "f5_off_daylight.jpg"])
+def test_free_knobs_have_no_skin(calibrated, name):
+    s = run(calibrated, name)
+    assert all(k["skin"] < 0.002 for k in s.knobs.values())
+    assert "knobs_covered" not in s.issues

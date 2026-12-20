@@ -229,6 +229,7 @@ export type LearnKnob = {
   angles: number[]; // current table
   learned: string | null; // time of the last applied run, null: table from layout.toml
   runs: { run: string; time: string; light: RunLight | null }[]; // applied runs, the table is their mean
+  saved_runs: number; // run folders with pictures (also discarded runs): "view learned data"
   readable: boolean; // painted line found at calibration
 };
 
@@ -252,6 +253,28 @@ export type LearnRun = {
     problems: ("missing" | "order" | "close")[];
   } | null;
 };
+
+/** Everything learned for one knob (GET /api/learn/data?knob=): runs newest first with their crop pictures
+ * (GET /api/learn/image/<run>/<step>/<file>). */
+export type LearnedStep = {
+  index: number;
+  label: string;
+  angle: number | null; // angle saved in this run (null: skipped or unknown)
+  skipped: boolean;
+  light: LearnLight | null;
+  step: string | null; // folder of the crops
+  images: string[];
+};
+export type LearnedRun = {
+  run: string;
+  time: string | null;
+  applied: boolean | null; // false: discarded; null: older run without run.json
+  in_table: boolean; // part of the table in use
+  light: RunLight | null;
+  fits: boolean; // positions match the knob's positions today
+  steps: LearnedStep[];
+};
+export type LearnedData = { knob: string; positions: string[]; table: (number | null)[]; runs: LearnedRun[] };
 
 export type LearnState = {
   knobs: LearnKnob[];

@@ -362,6 +362,19 @@
     "table": "bisher",
     "mean": "Mittel aus {{count}} Läufen",
     "spread": "Läufe weichen bis {{deg}}° voneinander ab",
-    "discardHint": "Auch verworfene Läufe behalten ihre Knopf-Bilder als Trainingsdaten."
+    "discardHint": "Auch verworfene Läufe behalten ihre Knopf-Bilder als Trainingsdaten.",
+    "showData": "Eingelernte Daten ansehen",
+    "dataIntro": "Alle Läufe dieses Knopfs mit den gespeicherten Winkeln und den Knopf-Bildern, die als Trainingsdaten gespeichert sind.",
+    "noData": "Für diesen Knopf gibt es noch keine gespeicherten Läufe.",
+    "inTable": "in der Tabelle",
+    "appliedNotInTable": "übernommen, entfernt",
+    "discarded": "verworfen",
+    "oldRun": "älterer Lauf",
+    "saved": "gespeichert",
+    "inUse": "Tabelle",
+    "noPictures": "keine Bilder",
+    "notFits": "Die Stellungen wurden seitdem geändert, der Lauf passt nicht mehr zur Tabelle.",
+    "close": "Schließen",
+    "skippedShort": "übersprungen"
   }
 }

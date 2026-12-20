@@ -34,7 +34,7 @@ from stovewatch import vision
 from stovewatch.analyze import why
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.layout import PLATES, Calibration, Rect, switches
-from stovewatch.learn import Learning
+from stovewatch.learn import Learning, learned_counts, learned_image
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
@@ -647,7 +647,7 @@ def set_plates(captures: Path, day: str, files: list[str], plates: dict[str, dic
 MOMENT_GAP_S = 2
 MAX_LISTENERS = 3  # /api/audio streams at the same time
 MAX_LISTEN_S = 3600  # a stream ends after this (a connection a proxy forgot to close must not run for ever)
-PHOTO_WINDOW_S = 600  # look for a clear picture this long after a moment (or until the next one)
+PHOTO_WINDOW_S = 600  # look for a clear picture this long after a moment (at most until the next one)
 SHAKY = {"person_in_front", "knobs_covered", "camera_moved", "stove_not_visible", "stove_covered"}
 
 
@@ -793,16 +793,14 @@ def picture_candidates(captures: Path, day: str) -> list[dict]:
 
 
 def best_picture(candidates: list[dict], start: datetime, end: datetime | None) -> dict | None:
-    """The first clear picture before the next moment; else the first clear one within PHOTO_WINDOW_S (nobody in
-    front matters more than a later state); else the first without a person; else the first one."""
+    """A picture of this moment only (up to the next moment, at most PHOTO_WINDOW_S): the first clear one; else the
+    first without a person; else the first one (the check itself, hand in front and all). Never one after the next
+    moment: that shows a later state than the moment says (2026-12-20 "hob_3 0 -> 9" showed hob_3 at 5)."""
     stop = start + timedelta(seconds=PHOTO_WINDOW_S)
     near = min(stop, end) if end else stop
-    window = [c for c in candidates if start - timedelta(seconds=1) <= c["time"] < stop]
-    inside = [c for c in window if c["time"] < near]
-    pick = (
-        next((c for c in inside if c["clear"]), None)
-        or next((c for c in window if c["clear"]), None)
-        or next((c for c in inside if c["person"] is False), None)
+    inside = [c for c in candidates if start - timedelta(seconds=1) <= c["time"] < near]
+    pick = next((c for c in inside if c["clear"]), None) or next(
+        (c for c in inside if c["person"] is False), None
     )
     pick = pick or (inside[0] if inside else None)
     if not pick:
@@ -1262,7 +1260,12 @@ def create_app(
     # -- learning phase (see learn.py) ------------------------------------------------------------------------
 
     def learn_state() -> dict:
-        return learning.snapshot() | {"knobs": learning.knobs(), "plates": PLATES}
+        knobs = learning.knobs()
+        saved = learned_counts(captures, [k["name"] for k in knobs])
+        return learning.snapshot() | {
+            "knobs": [k | {"saved_runs": saved[k["name"]]} for k in knobs],
+            "plates": PLATES,
+        }
 
     @app.get("/api/learn")
     def learn():
@@ -1288,6 +1291,21 @@ def create_app(
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         return learn_state()
+
+    @app.get("/api/learn/data")
+    def learn_data(knob: str):
+        """Learned runs of a knob: per step the saved angle, the light and the crop pictures."""
+        try:
+            return learning.data(knob, captures)
+        except KeyError:
+            raise HTTPException(404, "no such knob") from None
+
+    @app.get("/api/learn/image/{run}/{step}/{file}")
+    def learn_image(run: str, step: str, file: str):
+        path = learned_image(captures, run, step, file)
+        if not path:
+            raise HTTPException(404, "no such picture")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/learn/picture")
     def learn_picture():

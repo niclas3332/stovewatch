@@ -696,7 +696,9 @@ def test_moment_picture_skips_the_person(setup):
     assert moments[0]["picture"] is None  # 15:50: nothing after it
 
 
-def test_moment_picture_after_the_next_change_beats_a_person():
+def test_moment_picture_stays_inside_the_moment():
+    """The picture shows the stove as the moment says, never a later state (user 2026-12-20: "hob_3 0 -> 9" showed
+    the picture of 18:21:29 with hob_3 already at 5). Inside the moment: clear, else no person, else the first."""
     t0 = datetime(2026, 12, 20, 15, 39, 37).astimezone()
 
     def pic(sec, person, clear=False):
@@ -704,7 +706,10 @@ def test_moment_picture_after_the_next_change_beats_a_person():
 
     end = t0 + timedelta(seconds=11)
     busy = [pic(-1, True), pic(5, True), pic(24, False, clear=True)]
-    assert best_picture(busy, t0, end)["file"] == "24.jpg"
+    assert (
+        best_picture(busy, t0, end)["file"] == "-1.jpg"
+    )  # the check itself, not the clear one after the next
+    assert best_picture([pic(3, True), pic(8, False, clear=True)], t0, end)["file"] == "8.jpg"
     assert best_picture([pic(5, True), pic(9, False)], t0, end)["file"] == "9.jpg"  # no clear one: no person
     assert best_picture([pic(5, True), pic(30, True)], t0, end)["file"] == "5.jpg"
     assert best_picture([pic(700, False, clear=True)], t0, None) is None  # too late

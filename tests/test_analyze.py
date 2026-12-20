@@ -10,9 +10,10 @@ import cv2
 import numpy as np
 import pytest
 
+from stovewatch import vision
 from stovewatch.analyze import analyze
 from stovewatch.calibrate import calibrate, load_references
-from stovewatch.layout import load_layout
+from stovewatch.layout import Knob, load_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "data" / "samples"
@@ -158,3 +159,13 @@ def test_black_frame(calibrated):
     assert s.camera == "no_picture"
     assert s.hob_on is False
     assert s.oven_on is False
+
+
+def test_skin_share_on_a_knob():
+    """Grey panel and knob: no skin. A skin-coloured finger on the knob: clearly above the limit."""
+    k = Knob(name="hob_1", kind="hob", cx=100, cy=100, r=30)
+    frame = np.full((200, 200, 3), 120, np.uint8)
+    cv2.circle(frame, (100, 100), 30, (200, 200, 200), -1)
+    assert vision.skin_share(frame, k) == 0
+    cv2.rectangle(frame, (70, 90), (110, 105), (110, 140, 200), -1)  # BGR: a finger
+    assert vision.skin_share(frame, k) > vision.SKIN_MAX_SHARE

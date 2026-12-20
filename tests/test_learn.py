@@ -276,3 +276,80 @@ def test_live_light(learning):
         "text": "dark",
         "ir": "AUTO",
     }
+
+
+def test_learned_data_with_pictures(tmp_path):
+    """The learning page shows every run of a knob: steps with saved angle, light and crop pictures."""
+    c = calib()
+    learning = Learning(c, tmp_path / "state", tmp_path / "cap")
+    client = TestClient(
+        create_app(LiveState(), c, "u", "p", tmp_path / "state", tmp_path / "cap", None, learning=learning)
+    )
+    assert client.post("/api/login", json={"username": "u", "password": "p"}).status_code == 200
+    assert client.get("/api/learn/data", params={"knob": "hob_2"}).json()["runs"] == []
+
+    learn_run(learning, TRUE, ir="OFF", brightness=45)
+    learning.apply()
+    learning.start("hob_2")
+    for a in TRUE[:2]:
+        for _ in range(HOLD_READS):
+            learning.feed(status(a + 3), np.full((200, 400, 3), 90, np.uint8))
+    learning.cancel()  # discarded: its crops stay
+    old = tmp_path / "cap" / "learn" / "20261219-100000_hob_2" / "00_0"  # older run without run.json
+    old.mkdir(parents=True)
+    (old / "100001_0.png").write_bytes(b"png")
+    (tmp_path / "cap" / "learn" / "20261219-110000_hob_x").mkdir()  # other knob
+
+    knobs = client.get("/api/learn").json()["knobs"]
+    assert [k["saved_runs"] for k in knobs] == [3, 1]
+    data = client.get("/api/learn/data", params={"knob": "hob_2"}).json()
+    assert data["positions"] == [str(i) for i in range(10)]
+    assert data["table"] == pytest.approx(TRUE, abs=1.0)
+    newest, applied, oldest = data["runs"]
+    assert newest["applied"] is False and newest["in_table"] is False
+    assert [s["angle"] for s in newest["steps"][:3]] == pytest.approx([TRUE[0] + 3, TRUE[1] + 3, None])
+    assert newest["light"]["text"] == "bright" and newest["steps"][2]["images"] == []
+    assert applied["applied"] is True and applied["in_table"] is True and applied["fits"] is True
+    step = applied["steps"][5]
+    assert step["label"] == "5" and step["angle"] == pytest.approx(TRUE[5], abs=1.0)
+    assert step["light"]["text"] == "medium" and len(step["images"]) == HOLD_READS
+    assert oldest["run"] == "20261219-100000_hob_2" and oldest["applied"] is None
+    assert oldest["steps"] == [
+        {
+            "index": 0,
+            "label": "0",
+            "angle": None,
+            "skipped": False,
+            "light": None,
+            "step": "00_0",
+            "images": ["100001_0.png"],
+        }
+    ]
+
+    url = f"/api/learn/image/{applied['run']}/{step['step']}/{step['images'][0]}"
+    r = client.get(url)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert client.get("/api/learn/data", params={"knob": "nope"}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/learn/image/20261219-100000_hob_2/00_0/..%2F..%2Fweb_secret",
+        "/api/learn/image/..%2F..%2Fstate/00_0/100001_0.png",
+        "/api/learn/image/20261219-100000_hob_2/..%2F00_0/100001_0.png",
+        "/api/learn/image/20261219-100000_hob_2/00_0/missing_0.png",
+        "/api/learn/image/20261219-100000_hob_2/00_0/100001_0.jpg",
+    ],
+)
+def test_learned_image_rejects_other_paths(tmp_path, path):
+    c = calib()
+    step = tmp_path / "cap" / "learn" / "20261219-100000_hob_2" / "00_0"
+    step.mkdir(parents=True)
+    (step / "100001_0.png").write_bytes(b"png")
+    (step / "100001_0.jpg").write_bytes(b"jpg")
+    client = TestClient(create_app(LiveState(), c, "u", "p", tmp_path / "state", tmp_path / "cap", None))
+    assert client.get("/api/learn/image/20261219-100000_hob_2/00_0/100001_0.png").status_code == 401
+    assert client.post("/api/login", json={"username": "u", "password": "p"}).status_code == 200
+    assert client.get("/api/learn/image/20261219-100000_hob_2/00_0/100001_0.png").status_code == 200
+    assert client.get(path).status_code == 404

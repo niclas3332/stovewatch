@@ -262,7 +262,7 @@ def _analyze(
         # Second opinion: are the knobs where they should be? Search the shift only nearby.
         dx, dy, _ = vision.align_panel(frame, lay.panel, refs.panels, margin=th.fallback_margin)
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
-        if sum(p for p, _ in present) < th.knobs_visible_min:
+        if sum(p for p, _, _ in present) < th.knobs_visible_min:
             # Stove (mostly) hidden. A lamp that is still seen glowing counts anyway: the lamps are the
             # most important signal. Stricter limits here, because whatever covers the panel is unknown.
             lamps = {}
@@ -281,8 +281,8 @@ def _analyze(
                 oven_on=lights_only("oven", lay, lamps, None, allow_off=False),
                 lamps=lamps,
                 knobs={
-                    k.name: {"state": "unknown", "present": p, "edge": e}
-                    for k, (p, e) in zip(lay.knobs, present, strict=True)
+                    k.name: {"state": "unknown", "present": p, "edge": e, "skin": sk}
+                    for k, (p, e, sk) in zip(lay.knobs, present, strict=True)
                 },
                 # Camera in place but stove not visible: something (someone) stands in front of it.
                 issues=[
@@ -324,11 +324,11 @@ def _analyze(
     # A knob is only read if it is actually seen as a round knob (a person may cover some of them).
     # In IR mode the circle search is unreliable, but the knobs are not read there anyway.
     if mode == "ir":
-        present = [(None, None)] * len(lay.knobs)
+        present = [(None, None, None)] * len(lay.knobs)
     elif present is None:
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
     knobs = {}
-    for k, (seen, edge) in zip(lay.knobs, present, strict=True):
+    for k, (seen, edge, skin) in zip(lay.knobs, present, strict=True):
         ratio = vision.notch_ratio(gray, k, dx, dy)
         # A knob inside a person's box is not read: fabric or a hand can look like a turned notch.
         by_person = behind_person(k.cx + dx, k.cy + dy)
@@ -343,6 +343,7 @@ def _analyze(
             "ratio": round(ratio, 2),
             "present": seen,
             "edge": edge,
+            "skin": skin,
             "person": by_person,
         }
         if k.mark_deg is not None and mode == "color" and seen and not by_person:
@@ -354,8 +355,17 @@ def _analyze(
                 knobs[k.name]["mark_depth"] = round(depth, 2)
                 if k.scale in lay.scales:
                     knobs[k.name]["level"] = nearest_label(lay.scales[k.scale], angle)
-    if any(p is False for p, _ in present):
+    if any(p is False for p, _, _ in present):
         issues.append("knobs_covered")
+    # A hand reaching for one knob passes over its neighbours: one knob of a row covered means something is in
+    # front of that row, so no level is read from it (the notch decision does the same, see part_on).
+    # 2026-12-20 18:21:06-07: hob_1 and hob_2 covered by a hand, hob_3 (at 0) read "9" twice from the hand's edge.
+    for kind in {k.kind for k in lay.knobs}:
+        row = [k for k in lay.knobs if k.kind == kind]
+        if any(knobs[k.name]["present"] is False for k in row):
+            for k in row:
+                if knobs[k.name].pop("level", None) is not None:
+                    knobs[k.name]["row_covered"] = True
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
 
