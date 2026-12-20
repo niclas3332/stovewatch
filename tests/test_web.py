@@ -786,3 +786,33 @@ def test_on_and_off_of_one_part_are_separate_moments(setup):
     assert [[e["event"] for e in m["events"]] for m in moments] == [["hob_off"], ["hob_on"]]
     assert moments[1]["events"][0]["why"] == ["notch:hob_4"]
     assert moments[0]["events"][0]["why"] == ["lamp_off", "knobs_zero"]
+
+
+def test_saved_frame_shows_lamps_and_oven_light(setup):
+    """/frames draws the indicator lamps and the oven light of the check (hidden stove: no window reading)."""
+    client, _, _, captures = setup
+    d = captures / "20261220"
+    d.mkdir(parents=True)
+    for f in ("20261220-180000.jpg", "20261220-180100.jpg"):
+        (d / f).write_bytes(b"\xff\xd8jpeg")
+    lines = [
+        {
+            "stamp": "20261220-180000",
+            "full_frame": True,
+            "time": "2026-12-20T18:00:00+01:00",
+            "lamps": {"hob": {"on": True, "peak": 255, "contrast": 203}, "oven": {"on": False}},
+            "oven_window": {"lit": False, "brightness": 25.4, "ratio": 0.48},
+        },
+        {
+            "stamp": "20261220-180100",
+            "full_frame": True,
+            "time": "2026-12-20T18:01:00+01:00",
+            "oven_window": {},
+        },
+    ]
+    (d / "log.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    login(client)
+    first, second = client.get("/api/frames/20261220").json()
+    assert first["lamps"] == {"hob": True, "oven": False}
+    assert first["oven_window"] == {"lit": False, "ratio": 0.48}
+    assert second["lamps"] == {} and second["oven_window"] is None
