@@ -591,12 +591,41 @@ def cooking_days(captures: Path) -> list[dict]:
     return days
 
 
-def cooking_day(captures: Path, day: str, moments: list[dict] | None = None) -> list[dict]:
-    """Photos of a day with their labels; values labelled in the history fill in (from_history: True)."""
+PICTURE_KEYS = ("hob_on", "hob_levels", "oven_on", "oven_temp", "oven_mode")
+
+
+def picture_values(row: dict, lay: Layout | None) -> dict | None:
+    """What was read in this very picture. The tracker values of a log line lag behind the picture: a change counts
+    only once the next check confirms it, and a knob that cannot be read keeps its last value (2026-12-20 23:48:20:
+    the picture shows the temperature knob at 0, the line said 100). Photos from before "read" was logged: the levels
+    from their knob details; older ones have nothing per picture (None)."""
+    if isinstance(row.get("read"), dict):
+        return {k: v for k, v in row["read"].items() if k in PICTURE_KEYS}
+    knobs = row.get("knobs")
+    if not knobs or lay is None:
+        return None
+    out: dict = {"hob_levels": {n: (knobs.get(n) or {}).get("level") for n in (row.get("hob_levels") or {})}}
+    for key, kind in (("oven_temp", "temperature"), ("oven_mode", "mode")):
+        k = knob_of_type(lay, kind)
+        out[key] = (knobs.get(k.name) or {}).get("level") if k else None
+    return out
+
+
+def cooking_day(
+    captures: Path, day: str, moments: list[dict] | None = None, lay: Layout | None = None
+) -> list[dict]:
+    """Photos of a day with their labels; values labelled in the history fill in (from_history: True). The values
+    of a photo are the ones read in that picture (values: "picture"); the tracker's are kept as "tracked". Photos
+    without values per picture keep the tracker's (values: "history": they can differ from the picture)."""
     d = captures / "cooking" / day
     labels = _labels(d)
     rows = [r for r in _read_jsonl(d / "log.jsonl") if (d / r.get("file", "")).exists()]
     for r in rows:
+        pic = picture_values(r, lay)
+        r["tracked"] = {k: r.get(k) for k in PICTURE_KEYS}
+        r["values"] = "history" if pic is None else "picture"
+        if pic is not None:
+            r.update(pic)
         entry = labels.get(r["file"], {})
         r["label"] = entry.get("label")
         r["plates"] = entry.get("plates", {})
@@ -1858,7 +1887,7 @@ def create_app(
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         wrong = read_wrong(state_dir)
         all_sessions, moments = history_state(read_events(state_dir), wrong, now)
-        photos = cooking_day(captures, day, moments)
+        photos = cooking_day(captures, day, moments, calib.layout)
         all_runs = runs(all_sessions)
         return {"day": day, "photos": photos, "sessions": photo_sessions(photos, all_runs), "labels": LABELS}
 
@@ -2039,7 +2068,9 @@ def create_app(
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         _, moments = history_state(read_events(state_dir), read_wrong(state_dir), now)
         # the values the page shows for this photo (labels of its history moment fill in, as in /api/cooking/{day})
-        photo = next((p for p in cooking_day(captures, day, moments) if p.get("file") == file), None)
+        photo = next(
+            (p for p in cooking_day(captures, day, moments, calib.layout) if p.get("file") == file), None
+        )
         if photo is None:
             raise HTTPException(404, "no log line for this picture")
         wanted = photo_knobs(calib.layout, photo, plate_map())

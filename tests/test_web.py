@@ -120,6 +120,54 @@ def test_history_sessions(setup):
     assert client.get("/api/history", params={"day": "../x"}).status_code == 400
 
 
+def test_cooking_photo_values_are_the_ones_read_in_that_picture(setup):
+    """2026-12-20 23:48:20: the picture shows the temperature knob at 0, the log line said 100 (the tracker still
+    held it, the change waited for the next check). A photo shows what was read in it; the tracker's values stay
+    as "tracked"; photos without readings per picture say their values come from the history."""
+    import cv2
+
+    client, _, _, captures = setup
+    day = captures / "cooking" / "20261220"
+    day.mkdir(parents=True)
+    tracked = {
+        "hob_on": False,
+        "hob_levels": {"hob_4": "0"},
+        "oven_on": False,
+        "oven_temp": "100",
+        "oven_mode": "off",
+    }
+    rows = [
+        # logged since 2026-12-21: the values of the picture itself
+        {
+            "file": "20261220-234830.jpg",
+            **tracked,
+            "read": {**tracked, "oven_temp": "0", "hob_levels": {"hob_4": None}},
+        },
+        # 2026-12-20 evening: the knob details of the picture only
+        {
+            "file": "20261220-234820.jpg",
+            **tracked,
+            "knobs": {"oven_temp": {"state": "zero", "level": "0"}, "hob_4": {}},
+        },
+        # older: nothing per picture
+        {"file": "20261220-180000.jpg", **tracked},
+    ]
+    for r in rows:
+        cv2.imwrite(str(day / r["file"]), np.zeros((100, 80, 3), np.uint8))
+    (day / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    login(client)
+    photos = {p["file"]: p for p in client.get("/api/cooking/20261220").json()["photos"]}
+    new, evening, old = (photos[r["file"]] for r in rows)
+    assert (new["values"], new["oven_temp"], new["hob_levels"]) == ("picture", "0", {"hob_4": None})
+    assert new["tracked"]["oven_temp"] == "100"
+    assert (evening["values"], evening["oven_temp"], evening["hob_levels"]) == (
+        "picture",
+        "0",
+        {"hob_4": None},
+    )
+    assert (old["values"], old["oven_temp"]) == ("history", "100")
+
+
 def test_open_session_counts_minutes_until_now():
     s = sessions([{"time": "2026-12-20T18:00:00+01:00", "event": "oven_on"}], now="2026-12-20T18:45:00+01:00")
     assert s[0]["end"] is None and s[0]["minutes"] == 45

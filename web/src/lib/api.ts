@@ -213,6 +213,8 @@ export type CookingPhoto = {
   plates: Plates;
   fix: Fix;
   from_history?: boolean; // values labelled in the history fill in
+  values?: "picture" | "history"; // picture: the values were read in this photo; history: the tracker's (may differ)
+  tracked?: Pick<CookingPhoto, "hob_on" | "hob_levels" | "oven_on" | "oven_temp" | "oven_mode">;
 };
 
 /** Corrected settings of one photo; missing keys = the detected value is right. */

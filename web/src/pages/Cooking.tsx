@@ -351,6 +351,7 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, fixOpen
                 )}
                 {photo.person && <Badge>{t("status.person")}</Badge>}
               </div>
+              {photo.values === "history" && <p className="mt-1.5 max-w-xs text-xs text-warm">{t("cooking.valuesFromHistory")}</p>}
             </div>
             <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink xl:hidden"><X /></button>
           </div>

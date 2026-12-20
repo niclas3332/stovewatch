@@ -147,6 +147,15 @@ def save_cooking_photo(
         "knobs": {
             n: {k: v for k, v in i.items() if k in COOKING_KNOB_KEYS} for n, i in (status.knobs or {}).items()
         },
+        # what this very picture shows; the values above are the tracker's, which lag: a change counts only once
+        # the next check confirms it, and an unreadable knob keeps its last value
+        "read": {
+            "hob_on": status.hob_on,
+            "oven_on": status.oven_on,
+            "hob_levels": {n: ((status.knobs or {}).get(n) or {}).get("level") for n in hob["levels"]},
+            "oven_temp": status.oven_temp,
+            "oven_mode": status.oven_mode,
+        },
     }
     with (day / "log.jsonl").open("a") as log:
         log.write(json.dumps(line) + "\n")

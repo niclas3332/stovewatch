@@ -829,7 +829,7 @@ def test_a_cooking_photo_becomes_training_pictures(api, tmp_path):
     client, _, store, models = api
     captures = tmp_path / "captures"
     day, file = cooking_photo(
-        captures, "20261220-100003", 180, {"hob_1": {"state": "turned", "present": True}}
+        captures, "20261220-100003", 180, {"hob_1": {"state": "turned", "present": True, "level": "3"}}
     )
     r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
     assert r["saved"] == [{"element": "knob:hob_1", "label": "3"}] and r["frame"] == f"cooking/{day}/{file}"
@@ -845,10 +845,16 @@ def test_a_cooking_photo_becomes_training_pictures(api, tmp_path):
     assert r["saved"] == [{"element": "knob:hob_1", "label": "4"}]
     assert client.get(f"/api/cooking/{day}").json()["photos"][0]["fix"] == {"levels": {"front_left": "4"}}
     day, file = cooking_photo(
-        captures, "20261220-100013", 180, {"hob_1": {"state": "turned", "present": False}}
+        captures, "20261220-100013", 180, {"hob_1": {"state": "turned", "present": False, "level": "3"}}
     )
     r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
     assert r["saved"] == [] and r["skipped"] == [{"element": "knob:hob_1", "label": "3", "why": "not_clear"}]
+    # only the tracker knew "3" (the picture itself was not read): "correct" has nothing to save for that knob
+    day, file = cooking_photo(
+        captures, "20261220-100023", 180, {"hob_1": {"state": "unknown", "present": True}}
+    )
+    r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
+    assert r["saved"] == []
     assert client.post(f"/api/cooking/{day}/{file}/train", json={"source": "x"}).status_code == 400
 
 

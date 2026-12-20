@@ -233,7 +233,8 @@
       "hintFixed": "Die korrigierten Stellungen dieses Fotos werden als Trainingsbilder gespeichert.",
       "save": "Stimmt, fürs Training speichern",
       "saveFixed": "Korrektur fürs Training speichern"
-    }
+    },
+    "valuesFromHistory": "Ältere Aufnahme: Die Werte stammen aus dem Verlauf, nicht aus diesem Bild. Sie können vom Bild abweichen."
   },
   "diag": {
     "overlay": "Erkennung",

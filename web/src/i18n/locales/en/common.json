@@ -233,7 +233,8 @@
       "hintFixed": "The corrected positions of this photo are saved as training pictures.",
       "save": "Correct, save for training",
       "saveFixed": "Save the correction for training"
-    }
+    },
+    "valuesFromHistory": "Older photo: the values come from the history, not from this picture. They can differ from it."
   },
   "diag": {
     "overlay": "Detection",
