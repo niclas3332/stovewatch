@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -9,7 +10,7 @@ import numpy as np
 
 from stovewatch import vision
 from stovewatch.calibrate import References
-from stovewatch.layout import Calibration, Layout, knob_switches
+from stovewatch.layout import Calibration, Layout, knob_positions, knob_switches
 from stovewatch.person import Person, covers
 
 
@@ -34,6 +35,9 @@ class Thresholds:
     background_score: float = 0.35  # background area recognised (same place: >= 0.46, moved: <= 0.16)
     background_max_shift: int = 20  # px; a recognised area further away than this counts as moved
     background_min_areas: int = 2  # this many areas in place: the camera has not moved
+    # Panel brightness below this: the painted line is not read any more (too dim to tell the line from noise);
+    # only a knob model that was tested in this light (ml.py) or the lamps decide. Evening kitchen light ~45.
+    line_min_light: float = 35.0
 
 
 @dataclass
@@ -57,6 +61,7 @@ class Status:
     person: bool | None = None  # None: person detection did not run
     people: list = field(default_factory=list)  # [{"box": [x0, y0, x1, y1], "score": ...}]
     why: dict = field(default_factory=dict)  # part -> signals behind hob_on / oven_on (see `why`)
+    light: float | None = None  # mean brightness of the panel (learn.light_text: dark < 35 < medium < 65 ...)
 
 
 def why(part: str, on: bool | None, calib: Calibration, lamps: dict, window: dict, knobs: dict) -> list[str]:
@@ -169,6 +174,63 @@ def part_on(
     return None
 
 
+def use_ml(
+    lay: Layout, knobs: dict, lamps: dict, window: dict, found: dict, light: float | None, th: Thresholds
+) -> None:
+    """Final readings from the classic detection and the trained models (ml.py), in place:
+
+    - a knob model reading counts if it is reliable (tested in this light, confident): level and zero/turned come
+      from it ("level_by": "ml"; the painted-line reading stays as "line_level", the notch as "notch_state");
+    - else the painted line, if the panel is bright enough (line_min_light);
+    - else no level (darkness: only lights decide).
+    A reliable "covered" model that sees the knob covered makes it unreadable. Lamp and oven window models replace
+    the brightness rule where they are reliable. Every model reading is kept as "ml" for the UI and the logs.
+    """
+    by_name = {k.name: k for k in lay.knobs}
+    for name, r in (found.get("knobs") or {}).items():
+        knob = knobs.get(name)
+        if knob is None or name not in by_name:
+            continue
+        knob["ml"] = r
+        covered = r.get("covered") or {}
+        if covered.get("reliable") and covered.get("label") == "yes":
+            knob["notch_state"] = knob["state"]
+            knob["state"] = "unknown"
+            if knob.get("level") is not None:
+                knob["line_level"] = knob.pop("level")
+            knob["covered_by"] = "ml"
+            continue
+        if r.get("reliable") and r.get("level") is not None:
+            if knob.get("level") is not None:
+                knob["line_level"] = knob["level"]
+            knob["level"] = r["level"]
+            knob["level_by"] = "ml"
+            positions = knob_positions(by_name[name], lay)
+            off = positions[0] if positions else "0"
+            knob["notch_state"] = knob["state"]
+            knob["state"] = "zero" if r["level"] == off else "turned"
+    for knob in knobs.values():
+        if knob.get("level") is None or knob.get("level_by"):
+            continue
+        if light is not None and light < th.line_min_light:
+            knob["line_level"] = knob.pop("level")
+            knob["too_dark"] = True
+        else:
+            knob["level_by"] = "line"
+    for name, r in (found.get("lamps") or {}).items():
+        if name in lamps:
+            lamps[name]["ml"] = r
+            if r.get("reliable"):
+                lamps[name]["classic"] = lamps[name]["on"]
+                lamps[name]["on"] = r["label"] == "on"
+    r = found.get("window")
+    if r and window:
+        window["ml"] = r
+        if r.get("reliable"):
+            window["classic"] = window["lit"]
+            window["lit"] = r["label"] == "on"
+
+
 def camera_position(
     frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds
 ) -> tuple[str, dict]:
@@ -187,6 +249,10 @@ def camera_position(
     return position, {"structure": round(structure, 1), "areas": areas}
 
 
+# ml(frame, layout, knobs, mode, shift, light) -> {"knobs": {name: {...}}, "lamps": {...}, "window": {...}}
+MlReader = Callable[..., dict]
+
+
 def analyze(
     frame: np.ndarray,
     calib: Calibration,
@@ -194,9 +260,11 @@ def analyze(
     th: Thresholds | None = None,
     last_shift: tuple[int, int] = (0, 0),
     people: list[Person] | None = None,
+    ml: MlReader | None = None,
 ) -> Status:
-    """Status of one frame, with the signals behind the on/off decisions (Status.why)."""
-    s = _analyze(frame, calib, refs, th, last_shift, people)
+    """Status of one frame, with the signals behind the on/off decisions (Status.why).
+    ml: trained models (ml.Reader.read); their reliable readings replace the classic ones (see use_ml)."""
+    s = _analyze(frame, calib, refs, th, last_shift, people, ml)
     s.why = {
         part: why(part, getattr(s, f"{part}_on"), calib, s.lamps, s.oven_window, s.knobs)
         for part in ("hob", "oven")
@@ -211,6 +279,7 @@ def _analyze(
     th: Thresholds | None = None,
     last_shift: tuple[int, int] = (0, 0),
     people: list[Person] | None = None,
+    ml: MlReader | None = None,
 ) -> Status:
     """last_shift: panel shift of the last frame where the stove was visible (used while it is hidden).
     people: result of the person detection, None if it did not run.
@@ -309,10 +378,11 @@ def _analyze(
             on = None
         lamps[name] = {"on": on, "peak": round(peak), "contrast": round(contrast)}
 
+    light = vision.mean_brightness(frame, lay.panel, dx, dy)
     window: dict = {}
     if lay.oven_window:
         win = vision.mean_brightness(frame, lay.oven_window, dx, dy)
-        panel = max(vision.mean_brightness(frame, lay.panel, dx, dy), 1.0)
+        panel = max(light, 1.0)
         lit_ratio = th.window_lit_ratio_ir if mode == "ir" else th.window_lit_ratio
         lit: bool | None = win / panel >= lit_ratio
         wx0, wy0, wx1, wy1 = lay.oven_window
@@ -368,6 +438,8 @@ def _analyze(
                     knobs[k.name]["row_covered"] = True
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
+    found = ml(frame, lay, knobs, mode, (dx, dy), light) if ml else {}
+    use_ml(lay, knobs, lamps, window, found, light, th)
 
     hob_levels = [knobs[k.name]["level"] for k in lay.knobs if k.kind == "hob" and "level" in knobs[k.name]]
     return Status(
@@ -387,5 +459,6 @@ def _analyze(
         issues=issues,
         camera=camera,
         background=background,
+        light=round(light, 1),
         **person_info,
     )

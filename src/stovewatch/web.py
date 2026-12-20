@@ -29,14 +29,15 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from stovewatch import ml as mlmod
 from stovewatch import stove as setups
 from stovewatch import vision
 from stovewatch.analyze import why
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.files import KINDS, FileIndex, select, summary
 from stovewatch.files import resolve as files_resolve
-from stovewatch.layout import PLATES, Calibration, Rect, knob_positions, knob_type, plates, switches
-from stovewatch.learn import Learning, learned_counts, learned_image, read_tables
+from stovewatch.layout import PLATES, Calibration, Layout, Rect, knob_positions, knob_type, plates, switches
+from stovewatch.learn import Learning, learned_counts, learned_image, light_text, read_tables
 from stovewatch.store import Store
 
 COOKIE = "stovewatch_session"
@@ -836,6 +837,106 @@ def best_picture(candidates: list[dict], start: datetime, end: datetime | None) 
     return {k: v for k, v in pick.items() if k != "time"} | {"time": pick["time"].isoformat()}
 
 
+def confirmed_frame(events: list[dict]) -> tuple[str, str] | None:
+    """(day, file) of the full frame saved of the check that confirmed these events (tracker: "frame")."""
+    rel = next((e["frame"] for e in events if e.get("frame")), None)
+    day, _, file = (rel or "").partition("/")
+    return (day, file) if DAY_RE.match(day) and FILE_RE.match(file) else None
+
+
+def confirm_picture(candidates: list[dict], events: list[dict], captures: Path) -> dict | None:
+    """The picture of a moment: the frame of the check that confirmed it, the very picture the decision was made on
+    (its knobs were seen clearly, see tracker and analyze). None for events from before it was saved."""
+    found = confirmed_frame(events)
+    if not found or not (captures / found[0] / found[1]).is_file():
+        return None
+    day, file = found
+    c = next((c for c in candidates if c["kind"] == "frame" and c["day"] == day and c["file"] == file), None)
+    c = c or {
+        "kind": "frame",
+        "day": day,
+        "file": file,
+        "time": datetime.strptime(file[:15], "%Y%m%d-%H%M%S").astimezone(),
+        "person": None,
+        "clear": False,
+    }
+    return {k: v for k, v in c.items() if k != "time"} | {"time": c["time"].isoformat(), "confirm": True}
+
+
+def log_row(captures: Path, day: str, stamp: str) -> dict | None:
+    """The status line of the check that saved this full frame."""
+    return next(
+        (
+            r
+            for r in _read_jsonl(captures / day / "log.jsonl")
+            if r.get("stamp") == stamp and r.get("full_frame")
+        ),
+        None,
+    )
+
+
+def fix_knobs(lay: Layout, fix: dict, plate_map: dict[str, str]) -> dict[str, str]:
+    """Knob name -> position from a correction of the settings (levels per plate, oven temperature and mode)."""
+    by_place = {place: name for name, place in plate_map.items()}
+    out = {by_place[place]: level for place, level in (fix.get("levels") or {}).items() if place in by_place}
+    for key, kind in (("oven_temp", "temperature"), ("oven_mode", "mode")):
+        k = next((k for k in lay.knobs if knob_type(k) == kind), None)
+        if k and fix.get(key) is not None:
+            out[k.name] = fix[key]
+    return out
+
+
+def frame_light(row: dict, frame: np.ndarray, lay: Layout) -> dict:
+    """Light of a saved check (older log lines have no panel brightness: measured on the frame)."""
+    panel = row.get("light")
+    if panel is None:
+        dx, dy = row.get("shift") or (0, 0)
+        panel = round(vision.mean_brightness(frame, lay.panel, dx, dy), 1)
+    return {"mode": row.get("mode"), "panel": panel, "text": light_text(panel), "ir": row.get("ir_mode")}
+
+
+def corrections_from_frame(
+    store: Store, captures: Path, lay: Layout, rel: str, wanted: dict[str, str], since: str | None
+) -> dict:
+    """Training pictures from a corrected history moment: the crop of every corrected knob in the frame of that
+    check, if the knob was seen clearly there (no hand, no person, row free) in a colour picture. Knobs no longer in
+    the correction lose their picture of this frame. since: time of the active setup (older frames: other
+    positions, not cut)."""
+    day, _, file = rel.partition("/")
+    row = log_row(captures, day, file[:15])
+    out: dict = {"frame": rel, "added": [], "skipped": {}}
+    if row is None:
+        out["skipped"] = dict.fromkeys(wanted, "no_log")
+        return out
+    taken = _t(row["time"]) if row.get("time") else datetime.strptime(file[:15], "%Y%m%d-%H%M%S").astimezone()
+    if since and taken < _t(since):
+        out["skipped"] = dict.fromkeys(wanted, "older_setup")
+        return out
+    frame = cv2.imread(str(captures / rel))
+    if frame is None or row.get("mode") != "color":
+        out["skipped"] = dict.fromkeys(wanted, "no_colour_picture")
+        return out
+    light = frame_light(row, frame, lay)
+    shift = tuple(row.get("shift") or (0, 0))
+    kept = set()
+    for name, label in wanted.items():
+        k = mlmod.find_knob(lay, name)
+        info = (row.get("knobs") or {}).get(name) or {}
+        if k is None or label not in knob_positions(k, lay):
+            out["skipped"][name] = "unknown"
+        elif not mlmod.knob_clear(info):
+            out["skipped"][name] = "not_clear"
+        else:
+            element = f"knob:{name}"
+            mlmod.save_correction(store, captures, frame, lay, element, label, shift, light, rel, file[:15])
+            kept.add(element)
+            out["added"].append(name)
+    for old in store.corrections(rel):
+        if old["element"].startswith("knob:") and old["element"] not in kept and not old["excluded"]:
+            store.exclude(old["id"])
+    return out
+
+
 # -- diagnostics ---------------------------------------------------------------------------------------------
 
 
@@ -964,9 +1065,10 @@ def create_app(
     store: Store | None = None,
     calib_dir: Path | None = None,
     plugins=None,
+    ml: mlmod.Ml | None = None,
 ) -> FastAPI:
     """camera: for the live sound (/api/audio); None: no sound. store + calib_dir: setup page (/api/setup).
-    plugins: stovewatch.plugins.Plugins, for /api/plugins (None: no plugins)."""
+    plugins: stovewatch.plugins.Plugins, for /api/plugins (None: no plugins). ml: models (/api/ml, corrections)."""
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
     listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     learning = learning or Learning(calib, state_dir, None)
@@ -1106,14 +1208,24 @@ def create_app(
             pictures = picture_candidates(captures, day.replace("-", ""))
             compact = day.replace("-", "")
             log_rows = {r["time"]: r for r in _read_jsonl(captures / compact / "log.jsonl") if r.get("time")}
+
+            def moment_frame(m: dict) -> str | None:
+                """Full frame for the detection crop: of the confirming check, else of the first sighting."""
+                found = confirmed_frame(m["events"])
+                if found and found[0] == compact and (captures / found[0] / found[1]).is_file():
+                    return found[1]
+                return photo_at(frames, m["start"])
+
             day_moments = [
                 m
                 | {
                     "events": attach_why(
                         [e | {"wrong": event_key(e) in wrong} for e in m["events"]], log_rows, calib
                     ),
-                    "picture": best_picture(pictures, _t(m["start"]), _t(m["end"]) if m["end"] else None),
-                    "frame": photo_at(frames, m["start"]),  # full frame of the check itself (detection crop)
+                    # the picture the change was decided on; older events: the best one of the moment
+                    "picture": confirm_picture(pictures, m["events"], captures)
+                    or best_picture(pictures, _t(m["start"]), _t(m["end"]) if m["end"] else None),
+                    "frame": moment_frame(m),
                 }
                 for m in moments
                 if m["start"][:10] == day
@@ -1167,7 +1279,28 @@ def create_app(
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         set_moment_label(captures, start, fix, plates)
-        return {"start": start, "fix": fix, "plates": plates}
+        learned = None
+        if ml and store:
+            # the corrected (or confirmed) knob positions become training pictures, cut from the check's frame
+            at = [e for e in read_events(state_dir) if e["time"] == start]
+            found = confirmed_frame(at)
+            if not found:
+                day = _t(start).strftime("%Y%m%d")
+                name = photo_at(frame_times(captures, day), start)
+                found = (day, name) if name else None
+            if found:
+                active = store.active_setup()
+                learned = corrections_from_frame(
+                    store,
+                    captures,
+                    calib.layout,
+                    f"{found[0]}/{found[1]}",
+                    fix_knobs(calib.layout, fix, plate_map()),
+                    active["created"] if active else None,
+                )
+                if learned["added"] or fix == {}:
+                    ml.trainer.request("correction")
+        return {"start": start, "fix": fix, "plates": plates, "learned": learned}
 
     @app.get("/api/run")
     def run():
@@ -1389,6 +1522,69 @@ def create_app(
             raise HTTPException(400, str(e)) from None
         set_plates(captures, day, files, plates)
         return {"files": files, "plates": plates}
+
+    # -- ML models (ml.py) -------------------------------------------------------------------------------------
+
+    @app.get("/api/ml")
+    def ml_state():
+        """Backbone, training, and per element the pictures, the active model with its test results per light."""
+        if ml is None:
+            return {"enabled": False}
+        return {"enabled": True} | ml.status(calib.layout)
+
+    @app.post("/api/ml/train")
+    def ml_train():
+        """Train now (elements with new pictures)."""
+        if ml is None:
+            raise HTTPException(404, "ML is switched off")
+        ml.trainer.request("manual", delay=0)
+        return ml.trainer.state()
+
+    @app.post("/api/ml/correct")
+    async def ml_correct(request: Request):
+        """The live picture is read wrong: {"element": "knob:hob_1" | "lamp:<name>" | "window" | "covered:<knob>",
+        "label": the true value}. Its crop of the current frame becomes a training picture; training follows."""
+        if ml is None or store is None:
+            raise HTTPException(404, "ML is switched off")
+        body = await request.json()
+        element, label = str(body.get("element") or ""), str(body.get("label") or "")
+        spec = mlmod.element_spec(calib.layout, element)
+        if spec is None:
+            raise HTTPException(404, "no such element in this setup")
+        if label not in spec["labels"]:
+            raise HTTPException(400, f"label must be one of {', '.join(spec['labels'])}")
+        with live.lock:
+            frame = None if live.frame is None else live.frame.copy()
+            out = dict(live.out or {})
+        if frame is None or not out:
+            raise HTTPException(409, "no picture from the camera yet")
+        if out.get("mode") != "color":
+            raise HTTPException(409, "corrections need a colour picture (not IR or dark)")
+        kind, _, name = element.partition(":")
+        if kind == "knob" and not mlmod.knob_clear((out.get("knobs") or {}).get(name) or {}):
+            raise HTTPException(409, "the knob is not seen clearly right now (hand, person or covered)")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        d = captures / mlmod.CORRECTIONS / stamp[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        full = d / f"{stamp}.jpg"
+        if not full.exists():
+            cv2.imwrite(str(full), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        panel = out.get("light")
+        light = {"mode": out.get("mode"), "panel": panel, "text": light_text(panel), "ir": out.get("ir_mode")}
+        sample = mlmod.save_correction(
+            store,
+            captures,
+            frame,
+            calib.layout,
+            element,
+            label,
+            tuple(out.get("shift") or (0, 0)),
+            light,
+            str(full.relative_to(captures)),
+            stamp,
+        )
+        ml.trainer.request("correction")
+        return {"sample": sample, "element": element, "label": label, "training": ml.trainer.state()}
 
     @app.get("/api/plugins")
     def plugin_list():
@@ -1616,6 +1812,8 @@ def create_app(
                 learning.drop(str(body.get("knob")), str(body.get("run")))
             elif action in ("back", "skip", "cancel", "apply"):
                 getattr(learning, action)()
+                if action == "apply" and ml:
+                    ml.trainer.request("learning")  # the new pictures of this run
             else:
                 raise HTTPException(404, "unknown action")
         except KeyError:

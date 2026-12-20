@@ -1,9 +1,10 @@
-"""Command line: calibrate, check (one frame), watch (loop), snapshot."""
+"""Command line: calibrate, check (one frame), watch (loop), snapshot, train / evaluate (ML models)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -14,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from stovewatch import ml as mlmod
 from stovewatch import stove, vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
@@ -25,7 +27,7 @@ from stovewatch.camera import (
     load_settings,
 )
 from stovewatch.layout import Calibration, load_layout, plates
-from stovewatch.learn import Learning, import_learn_runs
+from stovewatch.learn import Learning, import_learn_runs, read_tables, use_tables
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 from stovewatch.plugins import load_plugins
 from stovewatch.store import Store
@@ -39,18 +41,21 @@ DEFAULT_CALIB = Path("config/calibration")
 DEFAULT_CAPTURES = Path("data/captures")
 DEFAULT_STATE = Path("data/state")
 DEFAULT_WEB = Path("web/dist")
+DEFAULT_MODELS = Path("models")
+STARTUP_TRAINING_S = 120.0  # pictures without a model at start: train after this (the loop settles first)
 
 
 def save_capture(
-    frame: np.ndarray, status: Status, calib: Calibration, root: Path, full: bool
+    frame: np.ndarray, status: Status, calib: Calibration, root: Path, full: bool, stamp: str | None = None
 ) -> Path | None:
     """Collect training data.
 
     Always: one crop per knob (~15 KB each) and one status line in <day>/log.jsonl.
     With full=True also the whole frame (~1.7 MB) and an annotated crop of the panel.
+    stamp: time in the file names (YYYYMMDD-HHMMSS), default now.
     Returns the path of the full frame, if one was written.
     """
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     day = root / stamp[:8]
     day.mkdir(parents=True, exist_ok=True)
     with (day / "log.jsonl").open("a") as log:
@@ -150,6 +155,7 @@ def _detector(args: argparse.Namespace) -> PersonDetector | None:
 
 
 def _analyze(frame: np.ndarray, calib, refs, detector: PersonDetector | None, **kw) -> Status:
+    """kw: see analyze (last_shift, ml)."""
     # A black frame shows no people; skip the model there.
     people = None
     if detector is not None and vision.lighting_mode(frame) != "dark":
@@ -274,6 +280,29 @@ def cmd_watch(args: argparse.Namespace) -> None:
     # learned knob tables (data/state/knob_tables.json) replace the ones from layout.toml from here on
     learning = Learning(calib, args.state, args.captures if args.save else None, store=store)
     learning.wake = plugins.motion.wake  # starting a learning phase: check at once, in fast mode
+    ml = None
+    if not args.no_ml:
+        # trained models read knobs (and lamps, oven light) where they were tested; training in its own process
+        train_cmd = [
+            sys.executable,
+            "-m",
+            "stovewatch.cli",
+            "--calibration",
+            str(args.calibration),
+            "--captures",
+            str(args.captures),
+            "--models",
+            str(args.models),
+            "train",
+            "--state",
+            str(args.state),
+        ]
+        ml = mlmod.Ml(store, args.state, args.models, train_cmd)
+        ml.trainer.start()
+        todo = mlmod.needs_training(store, calib.layout)
+        if todo:
+            print(f"ml: new pictures for {', '.join(todo)}, training soon", file=sys.stderr, flush=True)
+            ml.trainer.request("start", delay=STARTUP_TRAINING_S)
     if args.web_port:
         app = create_app(
             live,
@@ -288,6 +317,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
             store=store,  # setup page
             calib_dir=args.calibration,
             plugins=plugins,
+            ml=ml,
         )
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
@@ -321,6 +351,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     learning.relayout()
                     tracker.relayout(list(plates(calib.layout)))
                     plugins.relayout(calib.layout)  # e.g. Home Assistant entities of the new stove
+                    if ml:
+                        ml.reader.dirty.set()  # models of knobs that are gone are not read any more
                     last_shift = (0, 0)
                     print("new setup loaded", file=sys.stderr, flush=True)
             # ---------------------------------------------------------------------------------------------------
@@ -334,10 +366,16 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     stream.stop()
                     frame = grab_frame(cam)
                 failures = 0
-                status = _analyze(frame, calib, refs, detector, last_shift=last_shift)
+                status = _analyze(
+                    frame, calib, refs, detector, last_shift=last_shift, ml=ml.read if ml else None
+                )
                 if status.stove_visible:
                     last_shift = status.shift
-                summary, events = tracker.update(status)
+                # A check that confirms a change is saved as a full frame: the history shows exactly that picture.
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                summary, events = tracker.update(
+                    status, frame=f"{stamp[:8]}/{stamp}.jpg" if args.save else None
+                )
                 extra = plugins.values()  # e.g. ir_mode from the onvif plugin
                 learning.feed(status, frame, extra.get("ir_mode"))
                 out = (
@@ -348,12 +386,21 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 )
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
                 key = _report_key(status, summary)
-                report = key != last_report_key or time.monotonic() - last_report >= args.interval
+                report = (
+                    key != last_report_key or bool(events) or time.monotonic() - last_report >= args.interval
+                )
                 if report:
                     last_report_key, last_report = key, time.monotonic()
                     if args.save:
                         state_key = _state_key(status)
-                        saved = save_capture(frame, status, calib, args.captures, full=state_key != last_key)
+                        saved = save_capture(
+                            frame,
+                            status,
+                            calib,
+                            args.captures,
+                            full=state_key != last_key or bool(events),
+                            stamp=stamp,
+                        )
                         last_key = state_key
                         if saved:
                             out["saved"] = str(saved)
@@ -419,6 +466,65 @@ def cmd_watch(args: argparse.Namespace) -> None:
         plugins.stop()
 
 
+def _ml_parts(args: argparse.Namespace) -> tuple[Calibration, Store, mlmod.Features]:
+    """Layout with the learned knob tables, the database and the feature source for train / evaluate."""
+    path = args.calibration / "calibration.json"
+    if not path.exists():
+        sys.exit(f"no calibration in {args.calibration}")
+    calib = Calibration.load(path)
+    use_tables(calib, read_tables(args.state), {k.name: k.scale for k in calib.layout.knobs})
+    store = Store(args.state)
+    backbone = mlmod.Backbone(args.models)
+    backbone.ensure()
+    cache = mlmod.FeatureCache(args.state / mlmod.ML_DIR / "features.db")
+    feats = mlmod.Features(
+        backbone, cache, args.captures, log=lambda m: print(m, file=sys.stderr, flush=True)
+    )
+    return calib, store, feats
+
+
+def cmd_train(args: argparse.Namespace) -> None:
+    """Train the models of every element with new pictures; prints the reports as one JSON line at the end."""
+    if args.nice:
+        os.nice(args.nice)  # the watch loop comes first
+    calib, store, feats = _ml_parts(args)
+    reports = mlmod.train_all(
+        store,
+        calib.layout,
+        feats,
+        args.state,
+        only=args.element or None,
+        force=args.all,
+        log=lambda m: print(m, file=sys.stderr, flush=True),
+    )
+    for r in reports:
+        state = (
+            "skipped: " + r["skipped"] if r.get("skipped") else ("active" if r.get("active") else "kept old")
+        )
+        print(f"{r['element']}: {state} {r.get('reason') or ''}", file=sys.stderr, flush=True)
+    print(json.dumps(reports), flush=True)
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    """Cross validation of every element (nothing is saved): accuracy overall and per light."""
+    calib, store, feats = _ml_parts(args)
+    reports = mlmod.train_all(store, calib.layout, feats, args.state, only=args.element or None, save=False)
+    if args.json:
+        print(json.dumps(reports, indent=1))
+        return
+    for r in reports:
+        if r.get("skipped"):
+            print(f"{r['element']:24s} skipped: {r['skipped']}")
+            continue
+        m = r["metrics"]
+        lights = "  ".join(
+            f"{name}: {b['accuracy']:.3f} (n={b['n']}{', reliable' if b['reliable'] else ''})"
+            for name, b in m["buckets"].items()
+        )
+        flag = " (optimistic: one learning run)" if m["optimistic"] else ""
+        print(f"{r['element']:24s} n={m['n']:4d} exact={m['accuracy']:.3f} ±1={m['pm1']:.3f}{flag}  {lights}")
+
+
 def cmd_snapshot(args: argparse.Namespace) -> None:
     frame = grab_frame(load_camera_config(args.env))
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -438,6 +544,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--captures", type=Path, default=DEFAULT_CAPTURES)
     p.add_argument("--person-model", type=Path, default=DEFAULT_MODEL, help="YOLOX ONNX file")
     p.add_argument("--no-person", action="store_true", help="skip person detection")
+    p.add_argument(
+        "--models", type=Path, default=DEFAULT_MODELS, help="model files (downloaded on first use)"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("calibrate", help="refine layout from reference frames (everything off)")
@@ -479,10 +588,31 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--web-dir", type=Path, default=DEFAULT_WEB, help="built React app (web/dist)")
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")
+    c.add_argument("--no-ml", action="store_true", help="no trained models (classic detection only)")
     c.add_argument(
         "--state", type=Path, default=DEFAULT_STATE, help="hob/oven sessions (tracker.json) and events.jsonl"
     )
     c.set_defaults(func=cmd_watch)
+
+    for name, func, text in (
+        (
+            "train",
+            cmd_train,
+            "train the ML models of elements with new pictures (the watch loop does this itself)",
+        ),
+        ("evaluate", cmd_evaluate, "test the ML models on the pictures in the database, nothing is saved"),
+    ):
+        c = sub.add_parser(name, help=text)
+        c.add_argument("--state", type=Path, default=DEFAULT_STATE)
+        c.add_argument("--element", action="append", help="only this element (e.g. knob:hob_1), repeatable")
+        if name == "train":
+            c.add_argument("--all", action="store_true", help="also elements without new pictures")
+            c.add_argument(
+                "--nice", type=int, default=10, help="lower CPU priority by this much (0 = no change)"
+            )
+        else:
+            c.add_argument("--json", action="store_true")
+        c.set_defaults(func=func)
 
     c = sub.add_parser("snapshot", help="save one live frame")
     c.add_argument("out", type=Path)

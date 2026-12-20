@@ -107,8 +107,17 @@ export type Session = {
 /** Corrected values and cookware of one history moment (applies until the next one). */
 export type MomentLabel = { fix: Fix; plates: Plates };
 
-/** Picture for a history moment: a cooking photo or a saved full frame. */
-export type MomentPicture = { kind: "cooking" | "frame"; day: string; file: string; time: string; person: boolean | null; clear: boolean };
+/** Picture for a history moment: a cooking photo or a saved full frame. confirm: the frame of the check that
+ * confirmed the change (the picture the decision was made on). */
+export type MomentPicture = {
+  kind: "cooking" | "frame";
+  day: string;
+  file: string;
+  time: string;
+  person: boolean | null;
+  clear: boolean;
+  confirm?: boolean;
+};
 
 /** The events of one check and how the stove stood afterwards. */
 export type HistoryMoment = {

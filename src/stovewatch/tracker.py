@@ -16,7 +16,8 @@ once (fast mode). Only the very first value (nothing known yet) counts at once.
 (2026-12-20: single frames read hob 5 as 6 and 7 with a person in front; and three times a single overexposed
 frame right after the kitchen light went on gave "hob on, oven on" followed by "off" two seconds later.)
 
-on/off events carry "why": the signals of the first sighting (see analyze.why).
+on/off events carry "why": the signals of the first sighting (see analyze.why). With `frame` every event of a
+check names the full frame saved of that check (the one that confirmed the change), for the history picture.
 """
 
 from __future__ import annotations
@@ -73,8 +74,11 @@ class Tracker:
 
     # -- observation -------------------------------------------------------------------------------------
 
-    def update(self, status: Status | None, now: str | None = None) -> tuple[dict, list[dict]]:
-        """Feed one check (None: camera offline). Returns the summary for publishing and new events."""
+    def update(
+        self, status: Status | None, now: str | None = None, frame: str | None = None
+    ) -> tuple[dict, list[dict]]:
+        """Feed one check (None: camera offline). Returns the summary for publishing and new events.
+        frame: the full frame that will be saved of this check (captures-relative), added to its events."""
         now = now or (status.time if status else datetime.now().astimezone().isoformat(timespec="seconds"))
         events: list[dict] = []
         hob, oven = self.state["hob"], self.state["oven"]
@@ -105,6 +109,9 @@ class Tracker:
                 if old is not None:
                     events.append({"time": at, "event": f"oven_{key}", "from": old, "to": value})
 
+        if frame:
+            for e in events:
+                e["frame"] = frame
         self._save(events)
         return self.summary(now), events
 

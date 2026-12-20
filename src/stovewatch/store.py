@@ -153,6 +153,33 @@ class Store:
                 "UPDATE samples SET label = ?, source = 'correction' WHERE id = ?", (str(label), sample_id)
             )
 
+    def set_correction(
+        self, element: str, label: str, image: str, frame: str | None = None, light: dict | None = None
+    ) -> int:
+        """A picture the user labelled (a detection was wrong, or confirmed): new, or the new label for it."""
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO samples (element, label, source, created, image, frame, light) "
+                "VALUES (?, ?, 'correction', ?, ?, ?, ?) "
+                "ON CONFLICT (element, image) DO UPDATE SET label = excluded.label, source = 'correction', "
+                "created = excluded.created, frame = excluded.frame, light = excluded.light, excluded = 0",
+                (element, str(label), _now(), image, frame, json.dumps(light)),
+            )
+            row = db.execute(
+                "SELECT id FROM samples WHERE element = ? AND image = ?", (element, image)
+            ).fetchone()
+            return int(row["id"])
+
+    def corrections(self, frame: str) -> list[dict]:
+        """Correction samples cut from this full frame (relative to the captures dir)."""
+        with self._db() as db:
+            return [
+                _sample(r)
+                for r in db.execute(
+                    "SELECT * FROM samples WHERE frame = ? AND source = 'correction' ORDER BY id", (frame,)
+                )
+            ]
+
     def counts(self) -> dict[str, dict[str, int]]:
         """element -> label -> number of samples in use."""
         out: dict[str, dict[str, int]] = {}
