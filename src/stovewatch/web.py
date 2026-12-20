@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from stovewatch import vision
 from stovewatch.analyze import why
 from stovewatch.camera import CameraConfig, audio_cmd
-from stovewatch.layout import PLATES, Calibration, Rect, switches
+from stovewatch.layout import PLATES, Calibration, Rect, knob_positions, knob_type, plates, switches
 from stovewatch.learn import Learning, learned_counts, learned_image
 
 COOKIE = "stovewatch_session"
@@ -328,9 +328,29 @@ SCALE_NAMES = {"hob": "hob", "oven_temp": "oven_temp", "oven_mode": "oven_functi
 
 
 def dials(calib: Calibration) -> dict[str, list[tuple[float, str]]]:
-    """Knob positions as (clockwise angle from 0, label), from the tables in layout.toml."""
-    scales = calib.layout.scales
-    return {k: [(a, label) for a, label in scales[s]] for k, s in SCALE_NAMES.items() if s in scales}
+    """Knob positions as (clockwise angle from 0, label) per setting (hob, oven_temp, oven_mode).
+
+    Older layouts have one table per setting (layout.toml: hob, oven_temp, oven_function). Otherwise the table of
+    the knob that sets it (hob: the plate knob with the most positions); settings the stove has no knob for are left
+    out."""
+    lay = calib.layout
+    scales = lay.scales
+    out = {k: [(a, label) for a, label in scales[s]] for k, s in SCALE_NAMES.items() if s in scales}
+    by_type = {"hob": "plate", "oven_temp": "temperature", "oven_mode": "mode"}
+    for setting, kind in by_type.items():
+        if setting in out:
+            continue
+        knobs = [k for k in lay.knobs if knob_type(k) == kind]
+        if not knobs:
+            continue
+        k = max(knobs, key=lambda k: len(knob_positions(k, lay)))
+        positions = knob_positions(k, lay)
+        table = scales.get(k.scale or "")
+        if not table or [label for _, label in table] != positions:
+            n = len(positions)
+            table = [(round(270 * i / max(n - 1, 1), 1), p) for i, p in enumerate(positions)]
+        out[setting] = [(a, label) for a, label in table]
+    return out
 
 
 def settings_choices(calib: Calibration) -> dict[str, list[str]]:
@@ -338,8 +358,10 @@ def settings_choices(calib: Calibration) -> dict[str, list[str]]:
     return {k: [label for _, label in v] for k, v in dials(calib).items()}
 
 
-def check_fix(fix: object, choices: dict[str, list[str]]) -> dict:
-    """Validated correction of the detected settings; raises ValueError with a readable reason."""
+def check_fix(fix: object, choices: dict[str, list[str]], places: set[str] | None = None) -> dict:
+    """Validated correction of the detected settings; raises ValueError with a readable reason.
+    places: plate places of the stove (default: the four of older installations)."""
+    places = set(PLATES.values()) if places is None else places
     if not isinstance(fix, dict):
         raise ValueError("fix must be an object")
     if set(fix) - {"levels", "oven_temp", "oven_mode"}:
@@ -349,7 +371,7 @@ def check_fix(fix: object, choices: dict[str, list[str]]) -> dict:
     if not isinstance(levels, dict):
         raise ValueError("levels must be an object")
     for plate, level in levels.items():
-        if plate not in PLATES.values():
+        if plate not in places:
             raise ValueError(f"unknown plate {plate!r}")
         if level not in choices.get("hob", []):
             raise ValueError(f"{plate}: level must be one of {', '.join(choices.get('hob', []))}")
@@ -363,13 +385,14 @@ def check_fix(fix: object, choices: dict[str, list[str]]) -> dict:
     return out
 
 
-def check_plates(plates: object) -> dict[str, dict]:
-    """Validated plate entries; raises ValueError with a readable reason."""
+def check_plates(plates: object, places: set[str] | None = None) -> dict[str, dict]:
+    """Validated plate entries; raises ValueError with a readable reason. places: as in check_fix."""
+    places = set(PLATES.values()) if places is None else places
     if not isinstance(plates, dict):
         raise ValueError("plates must be an object")
     out = {}
     for plate, entry in plates.items():
-        if plate not in PLATES.values():
+        if plate not in places:
             raise ValueError(f"unknown plate {plate!r}")
         if not isinstance(entry, dict) or set(entry) - {"vessel", "state"}:
             raise ValueError(f"{plate}: only vessel and state are allowed")
@@ -899,8 +922,10 @@ def create_app(
     web_dir: Path | None,
     camera: CameraConfig | None = None,
     learning: Learning | None = None,
+    plugins=None,
 ) -> FastAPI:
-    """camera: for the live sound (/api/audio); None: no sound."""
+    """camera: for the live sound (/api/audio); None: no sound. plugins: stovewatch.plugins.Plugins, for
+    /api/plugins (None: no plugins)."""
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
     listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     learning = learning or Learning(calib, state_dir, None)
@@ -909,6 +934,15 @@ def create_app(
     storage = StorageCache(captures)
     doubt: dict = {}  # finished session -> false detection (mark_doubtful)
     stove_rect = vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
+
+    def plate_map() -> dict[str, str]:
+        """knob -> plate place. Layouts from before setups (no knob knows its plate): the four plates of then."""
+        if not any(k.plate for k in calib.layout.knobs):
+            return dict(PLATES)
+        return plates(calib.layout)
+
+    def places() -> set[str]:
+        return set(plate_map().values())
 
     def history_state(events: list[dict], wrong: set[str], now: str) -> tuple[list[dict], list[dict]]:
         """Sessions (marked doubtful or not, without events marked wrong) and all history moments."""
@@ -1085,8 +1119,8 @@ def create_app(
         if start not in {e["time"] for e in read_events(state_dir)}:
             raise HTTPException(404, "no event at this time")
         try:
-            fix = check_fix(body.get("fix") or {}, settings_choices(calib))
-            plates = check_plates(body.get("plates") or {})
+            fix = check_fix(body.get("fix") or {}, settings_choices(calib), places())
+            plates = check_plates(body.get("plates") or {}, places())
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         set_moment_label(captures, start, fix, plates)
@@ -1104,7 +1138,7 @@ def create_app(
     def stove():
         """Fixed facts about the stove for the UI: knob -> plate, and the choices for the photo labels."""
         return {
-            "plates": PLATES,
+            "plates": plate_map(),
             "vessels": VESSELS,
             "labels": LABELS,
             "settings": settings_choices(calib),
@@ -1185,7 +1219,7 @@ def create_app(
         if not FILE_RE.match(file) or not (d / file).exists():
             raise HTTPException(404, "no such picture")
         try:
-            fix = check_fix((await request.json()).get("fix"), settings_choices(calib))
+            fix = check_fix((await request.json()).get("fix"), settings_choices(calib), places())
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         set_fix(captures, day, file, fix)
@@ -1206,11 +1240,16 @@ def create_app(
         if missing:
             raise HTTPException(404, f"no such picture: {missing[0]}")
         try:
-            plates = check_plates(body.get("plates"))
+            plates = check_plates(body.get("plates"), places())
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         set_plates(captures, day, files, plates)
         return {"files": files, "plates": plates}
+
+    @app.get("/api/plugins")
+    def plugin_list():
+        """Optional add-ons: name, enabled, ok and a short text (state or what is missing)."""
+        return {"plugins": plugins.info() if plugins else []}
 
     @app.get("/api/diagnostics")
     def diagnostics():
@@ -1264,7 +1303,7 @@ def create_app(
         saved = learned_counts(captures, [k["name"] for k in knobs])
         return learning.snapshot() | {
             "knobs": [k | {"saved_runs": saved[k["name"]]} for k in knobs],
-            "plates": PLATES,
+            "plates": plate_map(),
         }
 
     @app.get("/api/learn")

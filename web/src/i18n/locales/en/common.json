@@ -233,6 +233,10 @@
     "depth": "Line depth",
     "level": "Level",
     "storage": "Storage",
+    "plugins": "Plugins",
+    "pluginsHint": "Optional add-ons, switched on by their settings (see README).",
+    "pluginOff": "off",
+    "pluginError": "error",
     "captures": "Captures",
     "files": "{{count}} files",
     "kind": {
@@ -249,7 +253,12 @@
     "front_left": "front left",
     "back_left": "back left",
     "back_right": "back right",
-    "front_right": "front right"
+    "front_right": "front right",
+    "middle": "middle",
+    "front": "front",
+    "back": "back",
+    "left": "left",
+    "right": "right"
   },
   "vessel": {
     "none": "nothing",

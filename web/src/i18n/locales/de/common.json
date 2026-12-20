@@ -233,6 +233,10 @@
     "depth": "Strich-Tiefe",
     "level": "Stufe",
     "storage": "Speicher",
+    "plugins": "Plugins",
+    "pluginsHint": "Optionale Zusätze, eingeschaltet durch ihre Einstellungen (siehe README).",
+    "pluginOff": "aus",
+    "pluginError": "Fehler",
     "captures": "Aufnahmen",
     "files": "{{count}} Dateien",
     "kind": {
@@ -249,7 +253,12 @@
     "front_left": "vorne links",
     "back_left": "hinten links",
     "back_right": "hinten rechts",
-    "front_right": "vorne rechts"
+    "front_right": "vorne rechts",
+    "middle": "Mitte",
+    "front": "vorne",
+    "back": "hinten",
+    "left": "links",
+    "right": "rechts"
   },
   "vessel": {
     "none": "nichts",

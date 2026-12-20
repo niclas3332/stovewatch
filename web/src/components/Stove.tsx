@@ -4,7 +4,7 @@ import { type CSSProperties, type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { PlateName, Stove } from "../lib/api";
 import { clock } from "../lib/format";
-import { capitalize, PLATE_GRID } from "../lib/stove";
+import { capitalize, plateGrid, useStove } from "../lib/stove";
 
 /** Black glass of the hob, with a faint diagonal reflection. Shared with the plate editor (HobMap). */
 export const CERAN =
@@ -22,15 +22,18 @@ export function plateGlow(level: string | null | undefined): CSSProperties | und
   };
 }
 
-/** The hob from above: four round plates with the decor rings of a ceramic hob. */
+/** The hob from above: the round plates of this stove where they sit, with the decor rings of a ceramic hob. */
 export function Ceran({ levels, since }: {
   levels: Partial<Record<PlateName, string | null>>;
   since?: Partial<Record<PlateName, string | undefined>>; // switched to this level at (ISO), shown while on
 }) {
   const { t } = useTranslation();
+  const grid = plateGrid(useStove().data);
   return (
-    <div className={clsx(CERAN, "grid grid-cols-2 gap-x-8 gap-y-5 px-8 py-6")}>
-      {PLATE_GRID.flat().map((plate) => {
+    <div className={clsx(CERAN, "grid gap-x-8 gap-y-5 px-8 py-6")}
+      style={{ gridTemplateColumns: `repeat(${grid[0]?.length ?? 2}, minmax(0, 1fr))` }}>
+      {grid.flat().map((plate, i) => {
+        if (!plate) return <div key={`gap${i}`} />;
         const level = levels[plate];
         const n = Number(level);
         return (
@@ -76,12 +79,13 @@ export function OvenWindow({ lit, ratio }: { lit: boolean | null | undefined; ra
   );
 }
 
-/** Small 2×2 symbol like the one printed above each hob knob: the plate this knob switches is filled. */
-function PlateSymbol({ plate }: { plate: PlateName }) {
+/** Small symbol like the one printed above each hob knob (2×2 on a four-plate hob): the plate it switches is filled. */
+function PlateSymbol({ plate, grid }: { plate: PlateName; grid: (PlateName | null)[][] }) {
   return (
-    <span className="grid grid-cols-2 gap-[2px]" aria-hidden>
-      {PLATE_GRID.flat().map((p) => (
-        <span key={p} className={clsx("size-[5px] rounded-full", p === plate ? "bg-ink" : "border border-faint/70")} />
+    <span className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${grid[0]?.length ?? 2}, 5px)` }} aria-hidden>
+      {grid.flat().map((p, i) => (
+        <span key={p ?? `gap${i}`} className={clsx("size-[5px] rounded-full",
+          !p ? "" : p === plate ? "bg-ink" : "border border-faint/70")} />
       ))}
     </span>
   );
@@ -174,7 +178,7 @@ function LampRow({ lamps }: { lamps: PanelLamp[] }) {
   );
 }
 
-/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. The lamps
+/** The panel below the hob: oven function and temperature (if the stove has them), then the hob knobs. The lamps
  * the stove has sit above their knob group; a lamp for both parts sits above the hob knobs. */
 export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
   stove: Stove | undefined;
@@ -185,23 +189,34 @@ export function KnobPanel({ stove, levels, ovenTemp, ovenMode, lamps }: {
 }) {
   const { t } = useTranslation();
   const dials = stove?.dials;
+  const grid = plateGrid(stove);
   const ovenHot = !!ovenMode && ovenMode !== "off";
+  const hobKnobs = Object.entries(stove?.plates ?? {});
+  const ovenLamps = (lamps ?? []).filter((l) => !l.parts.includes("hob"));
+  // still loading: keep the place of the oven knobs; afterwards only the knobs the stove has
+  const ovenKnobs = stove ? [dials?.oven_mode && "mode", dials?.oven_temp && "temp"].filter(Boolean) : ["mode", "temp"];
   return (
     <div className="flex items-start gap-3 rounded-xl border-t border-white/15 bg-[linear-gradient(180deg,#3a3f47_0%,#2b2f36_55%,#24272d_100%)] px-3 py-3 shadow-inner">
-      <div className="relative flex flex-[2] gap-1">
-        <LampRow lamps={(lamps ?? []).filter((l) => !l.parts.includes("hob"))} />
-        <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
-          text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
-        <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
-          text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
-          hot={!!ovenTemp && ovenTemp !== "0"} />
-      </div>
-      <div className="relative flex flex-[4] gap-1">
+      {(ovenKnobs.length > 0 || ovenLamps.length > 0) && (
+        <div className="relative flex gap-1" style={{ flex: Math.max(ovenKnobs.length, 1) }}>
+          <LampRow lamps={ovenLamps} />
+          {ovenKnobs.includes("mode") && (
+            <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
+              text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
+          )}
+          {ovenKnobs.includes("temp") && (
+            <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
+              text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
+              hot={!!ovenTemp && ovenTemp !== "0"} />
+          )}
+        </div>
+      )}
+      <div className="relative flex gap-1" style={{ flex: Math.max(hobKnobs.length, 1) }}>
         <LampRow lamps={(lamps ?? []).filter((l) => l.parts.includes("hob"))} />
-        {Object.entries(stove?.plates ?? {}).map(([knob, plate]) => {
+        {hobKnobs.map(([knob, plate]) => {
           const level = levels[knob];
           return (
-            <KnobSlot key={knob} icon={<PlateSymbol plate={plate} />} dial={dials?.hob} value={level}
+            <KnobSlot key={knob} icon={<PlateSymbol plate={plate} grid={grid} />} dial={dials?.hob} value={level}
               text={level ?? "?"} hot={Number(level) > 0} />
           );
         })}

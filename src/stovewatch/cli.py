@@ -19,18 +19,15 @@ from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import (
     CameraOffline,
-    IrKeeper,
     KeyframeStream,
-    Onvif,
     grab_frame,
     load_camera_config,
-    load_onvif_config,
     load_settings,
 )
 from stovewatch.layout import Calibration, load_layout, plates
 from stovewatch.learn import Learning, import_learn_runs
-from stovewatch.mqtt import Publisher, mqtt_config
 from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
+from stovewatch.plugins import load_plugins
 from stovewatch.store import Store
 from stovewatch.tracker import Tracker
 from stovewatch.web import LiveState, create_app
@@ -257,8 +254,6 @@ def cmd_watch(args: argparse.Namespace) -> None:
     calib, refs = _load_calibration(args.calibration)
     settings = load_settings(args.env)
     cam = load_camera_config(args.env)
-    onvif = load_onvif_config(args.env)  # optional: IR mode of the camera (read, and kept with IR_MODE)
-    ir = IrKeeper(Onvif(onvif)) if onvif else None
     detector = _detector(args)
     store = Store(args.state)
     if store.active_setup() is None:
@@ -269,15 +264,16 @@ def cmd_watch(args: argparse.Namespace) -> None:
         if added:
             print(f"{added} learning pictures added as training samples", file=sys.stderr, flush=True)
     tracker = Tracker(args.state, list(plates(calib.layout)))
-    mq = None if args.no_mqtt else mqtt_config(settings)
-    publisher = Publisher(mq) if mq else None
-    if publisher:
-        publisher.start()
+    # optional add-ons (MQTT/Home Assistant, motion sensor, ONVIF), each switched on by its settings
+    plugins = load_plugins(settings, args.env, calib.layout, no_mqtt=args.no_mqtt)
+    plugins.start()
+    for info in plugins.info():
+        state = "on" if info["enabled"] else "off"
+        print(f"plugin {info['name']}: {state} ({info['text']})", file=sys.stderr, flush=True)
     live = LiveState()
     # learned knob tables (data/state/knob_tables.json) replace the ones from layout.toml from here on
     learning = Learning(calib, args.state, args.captures if args.save else None, store=store)
-    if publisher:
-        learning.wake = publisher.motion.set  # starting a learning phase: check at once, in fast mode
+    learning.wake = plugins.motion.wake  # starting a learning phase: check at once, in fast mode
     if args.web_port:
         app = create_app(
             live,
@@ -289,6 +285,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
             args.web_dir,
             camera=cam,
             learning=learning,
+            plugins=plugins,
         )
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
@@ -322,9 +319,14 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 if status.stove_visible:
                     last_shift = status.shift
                 summary, events = tracker.update(status)
-                ir_mode = ir.check() if ir else None
-                learning.feed(status, frame, ir_mode)
-                out = asdict(status) | {"camera_offline": False, "fast": fast, "ir_mode": ir_mode} | summary
+                extra = plugins.values()  # e.g. ir_mode from the onvif plugin
+                learning.feed(status, frame, extra.get("ir_mode"))
+                out = (
+                    asdict(status)
+                    | {"camera_offline": False, "fast": fast, "ir_mode": None}
+                    | extra
+                    | summary
+                )
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
                 key = _report_key(status, summary)
                 report = key != last_report_key or time.monotonic() - last_report >= args.interval
@@ -336,8 +338,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
                         last_key = state_key
                         if saved:
                             out["saved"] = str(saved)
-                    if publisher:
-                        publisher.publish(out)
+                    plugins.status(out)
                 # Training data while hob or oven are on (no idle pictures): every --cooking-interval and on
                 # every change.
                 cooking = summary["hob"]["on"] or summary["oven"]["on"]
@@ -360,8 +361,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     )
                     if photo:
                         live.update(photo=photo)
-                        if publisher:
-                            publisher.publish_photo(photo)
+                        plugins.photo(photo)
                         last_photo = time.monotonic()
             except CameraOffline as exc:
                 report = True
@@ -373,19 +373,17 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     summary, events = tracker.update(None)
                     out |= summary
                     live.update(out=out)
-                    if publisher:
-                        publisher.publish(out)
+                    plugins.status(out)
             for event in events:
                 print(json.dumps({"event": event}), flush=True)
-                if publisher:
-                    publisher.publish_event(event)
+            plugins.events(events)
             if report:
                 print(json.dumps(out), flush=True)
             fast = (
                 fast_mode(
                     summary,
-                    publisher.occupied if publisher else False,
-                    publisher.last_motion if publisher else None,
+                    plugins.motion.occupied,
+                    plugins.motion.last,
                     time.monotonic(),
                     args.fast_after_motion * 60,
                 )
@@ -394,17 +392,12 @@ def cmd_watch(args: argparse.Namespace) -> None:
             )
             interval = args.fast_interval if fast else args.interval
             wait = max(0.0, interval - (time.monotonic() - started))
-            if publisher:
-                # Motion in the kitchen: check right away instead of waiting for the next interval.
-                if publisher.motion.wait(wait):
-                    publisher.motion.clear()
-                    fast = True  # someone just came in: open the stream right away
-            else:
-                time.sleep(wait)
+            # Motion in the kitchen (or a learning phase started): check right away, not after the interval.
+            if plugins.motion.wait(wait):
+                fast = True  # someone just came in: open the stream right away
     finally:
         stream.stop()
-        if publisher:
-            publisher.stop()
+        plugins.stop()
 
 
 def cmd_snapshot(args: argparse.Namespace) -> None:

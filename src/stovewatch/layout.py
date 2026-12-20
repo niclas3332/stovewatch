@@ -41,6 +41,11 @@ PLATE_NAMES = {  # plate -> (english, german)
     "back_left": ("back left", "hinten links"),
     "back_right": ("back right", "hinten rechts"),
     "front_right": ("front right", "vorne rechts"),
+    "middle": ("middle", "Mitte"),
+    "front": ("front", "vorne"),
+    "back": ("back", "hinten"),
+    "left": ("left", "links"),
+    "right": ("right", "rechts"),
 }
 
 

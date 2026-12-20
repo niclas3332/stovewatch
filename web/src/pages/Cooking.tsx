@@ -8,7 +8,7 @@ import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import { api, type CookingDay, type CookingPhoto, type CookingSession, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
 import { clock, clockSeconds, dateLabel, dayToIso, duration } from "../lib/format";
-import { capitalize, knobOf, PLATE_KEYS, useStove } from "../lib/stove";
+import { capitalize, knobOf, plateKeys, useStove } from "../lib/stove";
 
 type DayData = { day: string; photos: CookingPhoto[]; sessions: CookingSession[]; labels: string[] };
 type Group = CookingSession & { photos: CookingPhoto[] };
@@ -288,13 +288,13 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, fixOpen
       else if (/^[1-9]$/.test(e.key) && labels[Number(e.key) - 1]) {
         onLabel(file, labels[Number(e.key) - 1]);
         step(1);
-      } else if (PLATE_KEYS[key]) onPlate(PLATE_KEYS[key]);
+      } else if (plateKeys(stove)[key]) onPlate(plateKeys(stove)[key]);
       else if (VESSEL_KEYS[key] && plate) setEntry(plate, { vessel: VESSEL_KEYS[key] });
       else if (key === "v" && previous) onPlates([file], previous.plates);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [file, photo, labels, plate, previous, onClose, onLabel, onPlate, onPlates, setEntry, step]);
+  }, [file, photo, labels, plate, previous, stove, onClose, onLabel, onPlate, onPlates, setEntry, step]);
 
   if (!photo) return null;
   const entry = plate ? photo.plates?.[plate] : undefined;
