@@ -108,7 +108,7 @@
     "labeled": "{{count}} labelled",
     "onlyUnlabeled": "Only unlabelled",
     "back": "Back",
-    "keys": "Keys: Q W A S pick plate · N T D P O vessel · 1–4 whole photo, 0 remove · V like previous · ← → browse · Esc",
+    "keys": "Keys: Q W A S pick plate · N T D P O G vessel · 1–4 whole photo, 0 remove · V like previous · ← → browse · Esc",
     "clear": "Remove label",
     "label": {
       "ok": "All good",
@@ -130,7 +130,15 @@
     "applyHint": "up to the next photo with its own entries or a break of more than 5 min",
     "level": "Level {{n}}",
     "oven": "Oven",
-    "applyFollowing_zero": "No following photos without entries"
+    "applyFollowing_zero": "No following photos without entries",
+    "levelFix": "Level",
+    "detected": "detected",
+    "corrected": "corrected",
+    "resetFix": "Remove correction",
+    "ovenFix": "Correct oven",
+    "temp": "Temperature",
+    "mode": "Mode",
+    "fixHint": "Only change this if the camera read it wrong. The detected value stays saved."
   },
   "diag": {
     "overlay": "Detection",
@@ -174,13 +182,15 @@
     "pot": "Pot",
     "pot_lid": "Pot with lid",
     "pan": "Pan",
-    "other": "Other"
+    "other": "Other cookware",
+    "object": "Object"
   },
   "vesselShort": {
     "none": "empty",
     "pot": "Pot",
     "pot_lid": "Pot + lid",
     "pan": "Pan",
-    "other": "Other"
+    "other": "Cookware",
+    "object": "Object"
   }
 }

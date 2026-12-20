@@ -35,7 +35,8 @@ from stovewatch.layout import PLATES, Calibration
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
 LABELS = ("ok", "smoke", "burnt", "boiling_over")  # state of the whole photo, or of one plate
-VESSELS = ("none", "pot", "pot_lid", "pan", "other")  # what stands on a plate (none = empty plate)
+# what is on a plate: none = empty, other = other cookware, object = no cookware (sponge, foil, packaging ...)
+VESSELS = ("none", "pot", "pot_lid", "pan", "other", "object")
 DAY_RE = re.compile(r"^\d{8}$")
 FILE_RE = re.compile(r"^\d{8}-\d{6}\.jpg$")
 MAX_FAILURES = 5  # failed logins per client before a pause
@@ -168,10 +169,42 @@ def _labels(day_dir: Path) -> dict[str, dict]:
 
 
 def _save_labels(day_dir: Path, labels: dict[str, dict]) -> None:
-    labels = {f: e for f, e in labels.items() if e.get("label") or e.get("plates")}
+    labels = {f: e for f, e in labels.items() if e.get("label") or e.get("plates") or e.get("fix")}
     tmp = day_dir / "labels.json.tmp"
     tmp.write_text(json.dumps(labels, indent=1, sort_keys=True))
     tmp.replace(day_dir / "labels.json")
+
+
+def settings_choices(calib: Calibration) -> dict[str, list[str]]:
+    """Possible knob positions (from the tables in layout.toml) for corrections."""
+    scales = calib.layout.scales
+    names = {"hob": "hob", "oven_temp": "oven_temp", "oven_mode": "oven_function"}
+    return {k: [label for _, label in scales[s]] for k, s in names.items() if s in scales}
+
+
+def check_fix(fix: object, choices: dict[str, list[str]]) -> dict:
+    """Validated correction of the detected settings; raises ValueError with a readable reason."""
+    if not isinstance(fix, dict):
+        raise ValueError("fix must be an object")
+    if set(fix) - {"levels", "oven_temp", "oven_mode"}:
+        raise ValueError("fix may only contain levels, oven_temp, oven_mode")
+    out: dict = {}
+    levels = fix.get("levels") or {}
+    if not isinstance(levels, dict):
+        raise ValueError("levels must be an object")
+    for plate, level in levels.items():
+        if plate not in PLATES.values():
+            raise ValueError(f"unknown plate {plate!r}")
+        if level not in choices.get("hob", []):
+            raise ValueError(f"{plate}: level must be one of {', '.join(choices.get('hob', []))}")
+    if levels:
+        out["levels"] = levels
+    for key in ("oven_temp", "oven_mode"):
+        if fix.get(key) is not None:
+            if fix[key] not in choices.get(key, []):
+                raise ValueError(f"{key} must be one of {', '.join(choices.get(key, []))}")
+            out[key] = fix[key]
+    return out
 
 
 def check_plates(plates: object) -> dict[str, dict]:
@@ -255,6 +288,7 @@ def cooking_day(captures: Path, day: str) -> list[dict]:
         entry = labels.get(r["file"], {})
         r["label"] = entry.get("label")
         r["plates"] = entry.get("plates", {})
+        r["fix"] = entry.get("fix", {})  # corrected settings (detected values stay in the row)
     return rows
 
 
@@ -262,6 +296,13 @@ def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
     d = captures / "cooking" / day
     labels = _labels(d)
     labels.setdefault(file, {})["label"] = label
+    _save_labels(d, labels)
+
+
+def set_fix(captures: Path, day: str, file: str, fix: dict) -> None:
+    d = captures / "cooking" / day
+    labels = _labels(d)
+    labels.setdefault(file, {})["fix"] = fix
     _save_labels(d, labels)
 
 
@@ -464,7 +505,7 @@ def create_app(
     @app.get("/api/stove")
     def stove():
         """Fixed facts about the stove for the UI: knob -> plate, and the choices for the photo labels."""
-        return {"plates": PLATES, "vessels": VESSELS, "labels": LABELS}
+        return {"plates": PLATES, "vessels": VESSELS, "labels": LABELS, "settings": settings_choices(calib)}
 
     @app.get("/api/cooking")
     def cooking():
@@ -510,6 +551,19 @@ def create_app(
             raise HTTPException(400, f"label must be one of {', '.join(LABELS)} or null")
         set_label(captures, day, file, label)
         return {"file": file, "label": label}
+
+    @app.put("/api/cooking/{day}/{file}/fix")
+    async def cooking_fix(day: str, file: str, request: Request):
+        """Correct what the camera read for this photo (hob levels per plate, oven temperature and mode)."""
+        d = _day_dir(day)
+        if not FILE_RE.match(file) or not (d / file).exists():
+            raise HTTPException(404, "no such picture")
+        try:
+            fix = check_fix((await request.json()).get("fix"), settings_choices(calib))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        set_fix(captures, day, file, fix)
+        return {"file": file, "fix": fix}
 
     @app.put("/api/cooking/{day}/plates")
     async def cooking_plates(day: str, request: Request):

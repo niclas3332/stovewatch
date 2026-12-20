@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
-import { api, type CookingDay, type CookingPhoto, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
+import { api, type CookingDay, type CookingPhoto, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
 import { clockSeconds, dateLabel, dayToIso } from "../lib/format";
 import { capitalize, knobOf, PLATE_KEYS, useStove } from "../lib/stove";
 
@@ -19,15 +19,44 @@ const LABEL_TONE: Record<string, "good" | "warm" | "heat" | "signal"> = {
   boiling_over: "signal",
 };
 
-const VESSEL_KEYS: Record<string, string> = { n: "none", t: "pot", d: "pot_lid", p: "pan", o: "other" };
+const VESSEL_KEYS: Record<string, string> = { n: "none", t: "pot", d: "pot_lid", p: "pan", o: "other", g: "object" };
 const SESSION_GAP_MS = 5 * 60 * 1000; // a longer break between photos = a new cooking session
 
 const hasPlates = (p: CookingPhoto) => Object.keys(p.plates ?? {}).length > 0;
 
+/** Level per plate: the correction if there is one, else what the camera read. */
 function levelsOf(photo: CookingPhoto, stove: Stove | undefined) {
   const out: Partial<Record<PlateName, string | null>> = {};
-  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) out[plate] = photo.hob_levels?.[knob] ?? null;
+  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) {
+    out[plate] = photo.fix?.levels?.[plate] ?? photo.hob_levels?.[knob] ?? null;
+  }
   return out;
+}
+
+const tempText = (v: string | null | undefined) => (!v || v === "0" ? "" : v === "max" ? "max" : `${v} °C`);
+
+/** Row of choices for one setting: the active one highlighted, the detected one marked with a dot. */
+function Choices({ values, detected, value, label, onPick }: {
+  values: string[];
+  detected: string | null | undefined;
+  value: string | null | undefined;
+  label: (v: string) => string;
+  onPick: (v: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap gap-1">
+      {values.map((v) => (
+        <button key={v} onClick={() => onPick(v)} title={v === detected ? t("cooking.detected") : undefined}
+          className={clsx("relative min-w-8 rounded-md border px-2 py-1 text-sm",
+            v === value ? (value !== detected ? "border-warm bg-warm/15 text-ink" : "border-signal bg-signal/15 text-ink")
+              : "border-line text-muted hover:border-muted hover:text-ink")}>
+          {label(v)}
+          {v === detected && <span className="absolute -top-1 left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-signal" />}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** Photos after `index` that still have no plates of their own, within the same cooking session. */
@@ -102,6 +131,12 @@ function DayView({ day }: { day: string }) {
     onSuccess: (_, { files, value }) => patch(files, { plates: value }),
   });
 
+  const fix = useMutation({
+    mutationFn: ({ file, value }: { file: string; value: Fix }) =>
+      api(`/api/cooking/${day}/${file}/fix`, { method: "PUT", body: JSON.stringify({ fix: value }) }),
+    onSuccess: (_, { file, value }) => patch([file], { fix: value }),
+  });
+
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
 
@@ -137,13 +172,14 @@ function DayView({ day }: { day: string }) {
         <Viewer day={day} all={all} photos={photos} file={open} labels={q.data.labels} stove={stove}
           plate={plate} onPlate={setPlate} onClose={() => setOpen(null)} onMove={setOpen}
           onLabel={(file, value) => label.mutate({ file, value })}
-          onPlates={(files, value) => plates.mutate({ files, value })} />
+          onPlates={(files, value) => plates.mutate({ files, value })}
+          onFix={(file, value) => fix.mutate({ file, value })} />
       )}
     </div>
   );
 }
 
-function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose, onMove, onLabel, onPlates }: {
+function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose, onMove, onLabel, onPlates, onFix }: {
   day: string;
   all: CookingPhoto[];
   photos: CookingPhoto[];
@@ -156,6 +192,7 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
   onMove: (file: string) => void;
   onLabel: (file: string, value: string | null) => void;
   onPlates: (files: string[], value: Plates) => void;
+  onFix: (file: string, value: Fix) => void;
 }) {
   const { t } = useTranslation();
   const index = photos.findIndex((p) => p.file === file);
@@ -202,7 +239,24 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
   if (!photo) return null;
   const entry = plate ? photo.plates?.[plate] : undefined;
   const knob = plate ? knobOf(stove, plate) : undefined;
-  const plateLevel = knob ? photo.hob_levels?.[knob] : undefined;
+  const detectedLevel = knob ? photo.hob_levels?.[knob] : undefined;
+  const plateLevel = (plate && photo.fix?.levels?.[plate]) ?? detectedLevel;
+  const ovenTemp = photo.fix?.oven_temp ?? photo.oven_temp;
+  const ovenMode = photo.fix?.oven_mode ?? photo.oven_mode;
+  const ovenFixed = photo.fix?.oven_temp != null || photo.fix?.oven_mode != null;
+
+  /** Set one corrected value; picking the detected value again removes the correction. */
+  const setFix = (key: "oven_temp" | "oven_mode" | PlateName, value: string | null, detected: string | null | undefined) => {
+    const next: Fix = { ...photo.fix, levels: { ...photo.fix?.levels } };
+    const remove = value == null || value === detected;
+    if (key === "oven_temp" || key === "oven_mode") {
+      if (remove) delete next[key];
+      else next[key] = value;
+    } else if (remove) delete next.levels![key];
+    else next.levels![key] = value;
+    if (!Object.keys(next.levels!).length) delete next.levels;
+    onFix(photo.file, next);
+  };
   const choice = (active: boolean) =>
     clsx("rounded-lg border px-2.5 py-1.5 text-sm", active ? "border-signal bg-signal/15 text-ink" : "border-line text-muted hover:border-muted hover:text-ink");
 
@@ -223,10 +277,10 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
             <div>
               <div className="font-display text-xl font-semibold">{clockSeconds(photo.time)}</div>
               <div className="mt-1 flex flex-wrap gap-1">
-                {photo.oven_on && (
+                {(photo.oven_on || ovenFixed) && (
                   <Badge tone="warm">
-                    {t("cooking.oven")} {photo.oven_temp && photo.oven_temp !== "0" ? `${photo.oven_temp}${photo.oven_temp === "max" ? "" : " °C"}` : ""}
-                    {photo.oven_mode && photo.oven_mode !== "off" ? `, ${t(`ovenMode.${photo.oven_mode}`)}` : ""}
+                    {t("cooking.oven")} {tempText(ovenTemp)}
+                    {ovenMode && ovenMode !== "off" ? `, ${t(`ovenMode.${ovenMode}`)}` : ""}
                   </Badge>
                 )}
                 {photo.person && <Badge>{t("status.person")}</Badge>}
@@ -245,6 +299,20 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
                   <span className="font-semibold">{capitalize(t(`plate.${plate}`))}</span>
                   {Number(plateLevel) > 0 && <span className="text-sm text-heat">{t("cooking.level", { n: plateLevel })}</span>}
                 </div>
+                {stove?.settings.hob && (
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between text-xs text-muted">
+                      <span>{t("cooking.levelFix")}</span>
+                      {photo.fix?.levels?.[plate] != null && (
+                        <button className="text-warm hover:text-ink" onClick={() => setFix(plate, null, detectedLevel)}>
+                          {t("cooking.corrected")} · {t("cooking.resetFix")}
+                        </button>
+                      )}
+                    </div>
+                    <Choices values={stove.settings.hob} detected={detectedLevel} value={plateLevel} label={(v) => v}
+                      onPick={(v) => setFix(plate, v, detectedLevel)} />
+                  </div>
+                )}
                 <div>
                   <div className="mb-1.5 text-xs text-muted">{t("cooking.vessel")}</div>
                   <div className="flex flex-wrap gap-1.5">
@@ -290,6 +358,31 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
               </button>
             </div>
           </section>
+
+          <details className="group rounded-lg border border-line px-3 py-2" open={ovenFixed || undefined}>
+            <summary className="flex cursor-pointer items-center justify-between text-sm text-muted">
+              <span>{t("cooking.ovenFix")}</span>
+              {ovenFixed && <Badge tone="warm">{t("cooking.corrected")}</Badge>}
+            </summary>
+            <div className="mt-3 space-y-3">
+              <p className="text-xs text-faint">{t("cooking.fixHint")}</p>
+              {stove?.settings.oven_temp && (
+                <div>
+                  <div className="mb-1.5 text-xs text-muted">{t("cooking.temp")}</div>
+                  <Choices values={stove.settings.oven_temp} detected={photo.oven_temp} value={ovenTemp}
+                    label={(v) => (v === "0" ? "0" : v === "max" ? "max" : `${v}°`)}
+                    onPick={(v) => setFix("oven_temp", v, photo.oven_temp)} />
+                </div>
+              )}
+              {stove?.settings.oven_mode && (
+                <div>
+                  <div className="mb-1.5 text-xs text-muted">{t("cooking.mode")}</div>
+                  <Choices values={stove.settings.oven_mode} detected={photo.oven_mode} value={ovenMode}
+                    label={(v) => t(`ovenMode.${v}`)} onPick={(v) => setFix("oven_mode", v, photo.oven_mode)} />
+                </div>
+              )}
+            </div>
+          </details>
 
           <section className="space-y-2">
             <h2 className="text-sm text-muted">{t("cooking.photoLabel")}</h2>

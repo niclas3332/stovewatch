@@ -131,13 +131,17 @@ Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 w
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
 - **Cooking photos**: photos from `captures/cooking/`, labelled for training in `captures/cooking/<day>/labels.json`:
-  - per plate (front/back, left/right; knob → plate in `PLATES`, `layout.py`): what stands on it (`none`, `pot`,
-    `pot_lid`, `pan`, `other`) and its state (`ok`, `smoke`, `burnt`, `boiling_over`), also for plates that are off
+  - per plate (front/back, left/right; knob → plate in `PLATES`, `layout.py`): what is on it (`none`, `pot`,
+    `pot_lid`, `pan`, `other` = other cookware, `object` = no cookware, e.g. sponge or foil) and its state (`ok`,
+    `smoke`, `burnt`, `boiling_over`), also for plates that are off
+  - corrections when the camera read a setting wrong: level per plate, oven temperature and mode (`fix`; the
+    detected values stay in `log.jsonl`)
   - for the whole photo: the same four states (keys 1-4)
   - "like previous photo" (V) and "copy to the next photos" (up to the next photo with own entries or a break of more
     than 5 min), so only the moments where something changes need entries
-  - keys: Q W A S pick the plate (they sit like the plates), N T D P O pick the vessel
-  - format: `{"<file>": {"label": "smoke", "plates": {"front_right": {"vessel": "pan", "state": "burnt"}}}}`
+  - keys: Q W A S pick the plate (they sit like the plates), N T D P O G pick the vessel
+  - format: `{"<file>": {"label": "smoke", "plates": {"front_right": {"vessel": "pan", "state": "burnt"}},
+    "fix": {"levels": {"front_right": "8"}, "oven_temp": "200", "oven_mode": "fan"}}}`
 - **Diagnostics**: detection overlay (knob circles, painted line, level), lamp values, storage use
 
 Frontend: React + Vite + Tailwind in `web/`, German and English (`web/src/i18n/locales`).

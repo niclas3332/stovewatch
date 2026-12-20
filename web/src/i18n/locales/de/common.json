@@ -108,7 +108,7 @@
     "labeled": "{{count}} markiert",
     "onlyUnlabeled": "Nur unmarkierte",
     "back": "Zurück",
-    "keys": "Tasten: Q W A S Platte wählen · N T D P O Gefäß · 1–4 ganzes Bild, 0 entfernen · V wie vorheriges · ← → blättern · Esc",
+    "keys": "Tasten: Q W A S Platte wählen · N T D P O G Gefäß · 1–4 ganzes Bild, 0 entfernen · V wie vorheriges · ← → blättern · Esc",
     "clear": "Markierung entfernen",
     "label": {
       "ok": "Alles gut",
@@ -130,7 +130,15 @@
     "applyHint": "bis zum nächsten Bild mit eigenen Angaben oder einer Pause über 5 min",
     "level": "Stufe {{n}}",
     "oven": "Backofen",
-    "applyFollowing_zero": "Keine folgenden Bilder ohne Angaben"
+    "applyFollowing_zero": "Keine folgenden Bilder ohne Angaben",
+    "levelFix": "Stufe",
+    "detected": "erkannt",
+    "corrected": "korrigiert",
+    "resetFix": "Korrektur entfernen",
+    "ovenFix": "Backofen korrigieren",
+    "temp": "Temperatur",
+    "mode": "Modus",
+    "fixHint": "Nur ändern, wenn die Kamera falsch gelesen hat. Der erkannte Wert bleibt gespeichert."
   },
   "diag": {
     "overlay": "Erkennung",
@@ -174,13 +182,15 @@
     "pot": "Topf",
     "pot_lid": "Topf mit Deckel",
     "pan": "Pfanne",
-    "other": "Sonstiges"
+    "other": "anderes Geschirr",
+    "object": "Gegenstand"
   },
   "vesselShort": {
     "none": "leer",
     "pot": "Topf",
     "pot_lid": "Topf + Deckel",
     "pan": "Pfanne",
-    "other": "Sonstiges"
+    "other": "Geschirr",
+    "object": "Gegenstand"
   }
 }

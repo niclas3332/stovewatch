@@ -196,7 +196,7 @@ def test_stove_layout(setup):
         "hob_3": "back_right",
         "hob_4": "front_right",
     }
-    assert s["vessels"] == ["none", "pot", "pot_lid", "pan", "other"]
+    assert s["vessels"] == ["none", "pot", "pot_lid", "pan", "other", "object"]
     assert s["labels"] == ["ok", "smoke", "burnt", "boiling_over"]
 
 
@@ -258,3 +258,88 @@ def test_old_string_labels_still_load(setup):
     login(client)
     p = client.get("/api/cooking/20261220").json()["photos"][0]
     assert p["label"] == "burnt" and p["plates"] == {}
+
+
+@pytest.fixture
+def scaled(tmp_path):
+    """App whose layout has the knob tables, for corrections."""
+    layout = Layout(
+        panel=(10, 10, 50, 30),
+        lamps={},
+        oven_window=(10, 40, 50, 60),
+        knobs=[],
+        scales={
+            "hob": [
+                (0, "0"),
+                (46, "1"),
+                (74, "2"),
+                (98, "3"),
+                (120, "4"),
+                (143, "5"),
+                (171, "6"),
+                (198, "7"),
+                (233, "8"),
+                (272, "9"),
+            ],
+            "oven_temp": [
+                (0, "0"),
+                (45, "50"),
+                (93, "100"),
+                (133, "150"),
+                (174, "200"),
+                (227, "250"),
+                (304, "max"),
+            ],
+            "oven_function": [
+                (0, "off"),
+                (72, "top_bottom_heat"),
+                (140, "fan"),
+                (196, "grill"),
+                (274, "grill_fan"),
+            ],
+        },
+    )
+    captures = tmp_path / "captures"
+    app = create_app(LiveState(), Calibration(layout=layout), USER, PASSWORD, tmp_path / "s", captures, None)
+    return login(TestClient(app)), captures
+
+
+def test_stove_lists_vessels_and_settings(scaled):
+    client, _ = scaled
+    s = client.get("/api/stove").json()
+    assert s["vessels"] == ["none", "pot", "pot_lid", "pan", "other", "object"]
+    assert s["settings"] == {
+        "hob": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+        "oven_temp": ["0", "50", "100", "150", "200", "250", "max"],
+        "oven_mode": ["off", "top_bottom_heat", "fan", "grill", "grill_fan"],
+    }
+
+
+def test_object_is_a_vessel(scaled):
+    client, captures = scaled
+    _cooking_day(captures, ["20261220-180000.jpg"])
+    body = {"files": ["20261220-180000.jpg"], "plates": {"back_right": {"vessel": "object"}}}
+    assert client.put("/api/cooking/20261220/plates", json=body).status_code == 200
+
+
+def test_correct_detected_settings(scaled):
+    client, captures = scaled
+    _cooking_day(captures, ["20261220-180000.jpg", "20261220-180010.jpg"])
+    url = "/api/cooking/20261220/20261220-180000.jpg/fix"
+    fix = {"levels": {"front_right": "8"}, "oven_temp": "200", "oven_mode": "fan"}
+    assert client.put(url, json={"fix": fix}).status_code == 200
+    photos = client.get("/api/cooking/20261220").json()["photos"]
+    assert photos[0]["fix"] == fix and photos[1]["fix"] == {}
+    assert client.get("/api/cooking").json()["days"][0]["labeled"] == 1
+
+    for bad in (
+        {"levels": {"front_right": "10"}},
+        {"levels": {"middle": "3"}},
+        {"oven_temp": "180"},
+        {"oven_mode": "steam"},
+        {"weather": "sunny"},
+    ):
+        assert client.put(url, json={"fix": bad}).status_code == 400, bad
+
+    assert client.put(url, json={"fix": {}}).status_code == 200
+    assert client.get("/api/cooking/20261220").json()["photos"][0]["fix"] == {}

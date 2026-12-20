@@ -114,7 +114,11 @@ export type CookingPhoto = {
   issues: string[];
   label: string | null;
   plates: Plates;
+  fix: Fix;
 };
+
+/** Corrected settings of one photo; missing keys = the detected value is right. */
+export type Fix = { levels?: Partial<Record<PlateName, string>>; oven_temp?: string; oven_mode?: string };
 
 /** What stands on a plate and how it looks; both optional. */
 export type PlateEntry = { vessel?: string; state?: string };
@@ -122,7 +126,12 @@ export type Plates = Partial<Record<PlateName, PlateEntry>>;
 export type PlateName = "front_left" | "back_left" | "back_right" | "front_right";
 
 /** Fixed facts about the stove (GET /api/stove). */
-export type Stove = { plates: Record<string, PlateName>; vessels: string[]; labels: string[] };
+export type Stove = {
+  plates: Record<string, PlateName>;
+  vessels: string[];
+  labels: string[];
+  settings: { hob?: string[]; oven_temp?: string[]; oven_mode?: string[] }; // possible knob positions
+};
 
 export type Diagnostics = {
   uptime_s: number;
