@@ -233,7 +233,10 @@ def analyze(
         """On if any signal or knob says so. Off if every light signal was seen off, or every knob
         of this kind is seen at 0. Otherwise (something hidden behind a person): unknown."""
         states = [knobs[k.name]["state"] for k in lay.knobs if k.kind == kind]
-        if any(signals) or "turned" in states:
+        # One knob of the row hidden (an arm or body passing close to the camera) blurs its neighbours too:
+        # then "turned" of this row does not count, the lamps decide.
+        knobs_trusted = "unknown" not in states
+        if any(signals) or ("turned" in states and knobs_trusted):
             return True
         if all(sig is False for sig in signals) or all(st == "zero" for st in states):
             return False

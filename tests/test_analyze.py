@@ -115,6 +115,23 @@ def test_lamp_counts_when_knobs_are_covered(calibrated):
     assert s.oven_on is None
 
 
+def test_person_passing_close_is_not_hob_on(calibrated):
+    """2026-12-20 03:29: someone walks close past the camera, not detected as a person. hob_4 is hidden,
+    hob_3 blurred and read as turned; all lamps off. Must not report the hob on."""
+    calib_dir = ROOT / "config" / "calibration"
+    if not (calib_dir / "calibration.json").exists():
+        pytest.skip("live calibration not available")
+    from stovewatch.cli import _load_calibration
+
+    calib, refs = _load_calibration(calib_dir)
+    s = analyze(cv2.imread(str(SAMPLES / "f3_person_passing_close.jpg")), calib, refs)
+    assert s.knobs["hob_4"]["state"] == "unknown"
+    assert s.knobs["hob_3"]["state"] == "turned"  # the misread that caused the false "hob on"
+    assert s.lamps["hob"]["on"] is False
+    assert s.hob_on is False
+    assert s.oven_on is False
+
+
 def test_camera_moved(calibrated):
     """Frame from the earlier camera position: the stove is elsewhere in the picture."""
     for name in ["f2_on_color_light.jpg", "f2_on_color_dark.jpg", "f2_on_ir_dark.jpg"]:
