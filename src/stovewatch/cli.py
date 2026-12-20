@@ -262,7 +262,9 @@ def cmd_watch(args: argparse.Namespace) -> None:
     setup_needed = not (args.calibration / "calibration.json").exists()
     if setup_needed:
         calib, refs = stove.placeholder_calibration(), None
-        print("no calibration yet: mark the stove on the setup page of the web UI", file=sys.stderr, flush=True)
+        print(
+            "no calibration yet: mark the stove on the setup page of the web UI", file=sys.stderr, flush=True
+        )
     else:
         calib, refs = _load_calibration(args.calibration)
     settings = load_settings(args.env)
@@ -371,7 +373,9 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     calib.frame_size = (frame.shape[1], frame.shape[0])
                     live.update(out={"setup_needed": True, "camera_offline": False, "time": now}, frame=frame)
                 except CameraOffline as exc:
-                    live.update(out={"setup_needed": True, "camera_offline": True, "error": str(exc), "time": now})
+                    live.update(
+                        out={"setup_needed": True, "camera_offline": True, "error": str(exc), "time": now}
+                    )
                 live.reload.wait(args.interval)
                 continue
             # ---------------------------------------------------------------------------------------------------

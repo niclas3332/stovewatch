@@ -109,7 +109,16 @@ def test_summary_counts_every_file_like_the_diagnostics(app):
     d = client.get("/api/diagnostics").json()["storage"]
     assert s["total"] == n == d["captures_files"]
     assert s["bytes"] == d["captures_bytes"]
-    assert s["kinds"] == {"frame": 3, "stove": 1, "panel": 3, "knob": 4, "learn": 1, "data": 3, "other": 1}
+    assert s["kinds"] == {
+        "frame": 3,
+        "stove": 1,
+        "panel": 3,
+        "knob": 4,
+        "learn": 1,
+        "sample": 0,
+        "data": 3,
+        "other": 1,
+    }
     assert sum(s["kinds"].values()) == s["total"]
     assert s["knobs"] == {"hob_1": 1, "hob_3": 3}
     assert [d["day"] for d in s["days"]][:2] == ["20261220", "20261219"]

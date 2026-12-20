@@ -83,6 +83,7 @@ export type OvenSummary = {
 };
 
 export type Status = {
+  setup_needed?: boolean; // new installation: nothing marked yet, the service waits for the setup page
   time: string;
   mode: string | null;
   camera: string;

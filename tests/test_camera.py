@@ -22,11 +22,11 @@ def test_other_cameras_set_port_and_stream_paths(tmp_path, monkeypatch):
     for k in ("RTSP_PORT", "RTSP_PATH", "RTSP_AUDIO_PATH", "USERNAME_CAM", "PASSWORD_CAM", "IP_ADDR"):
         monkeypatch.delenv(k, raising=False)
     env = tmp_path / ".env"
-    env.write_text('USERNAME_CAM=u\nPASSWORD_CAM=p\nIP_ADDR=192.0.2.5\n')
+    env.write_text("USERNAME_CAM=u\nPASSWORD_CAM=p\nIP_ADDR=192.0.2.5\n")
     cfg = load_camera_config(env)
     assert cfg.rtsp_url() == "rtsp://u:p@192.0.2.5:554/h264Preview_01_main"
     env.write_text(
-        'USERNAME_CAM=u\nPASSWORD_CAM=p\nIP_ADDR=192.0.2.5\nRTSP_PORT=8554\nRTSP_PATH=/stream1\nRTSP_AUDIO_PATH=stream1\n'
+        "USERNAME_CAM=u\nPASSWORD_CAM=p\nIP_ADDR=192.0.2.5\nRTSP_PORT=8554\nRTSP_PATH=/stream1\nRTSP_AUDIO_PATH=stream1\n"
     )
     cfg = load_camera_config(env)
     assert cfg.rtsp_url() == "rtsp://u:p@192.0.2.5:8554/stream1"
