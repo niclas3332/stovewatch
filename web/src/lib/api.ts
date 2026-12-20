@@ -49,6 +49,7 @@ export type MlReading = {
   angle?: number | null;
   covered?: MlReading;
   tested?: number; // test pictures of the model in this light
+  why_not?: "few_tests" | "one_position" | "light_failed" | "low_confidence" | null; // backend: why it does not count
   tested_kinds?: number | null; // different true positions among them (one only: does not count)
   light_ok?: boolean; // tested often enough in this light and right often enough there
   threshold?: number | null; // confidence from which its readings count in this light

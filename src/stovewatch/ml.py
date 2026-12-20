@@ -597,10 +597,12 @@ def score(rows: list[dict], labels: list[str], optimistic: bool) -> dict:
             "n": len(br),
             "kinds": kinds,  # different true values among the test pictures
             "accuracy": round(sum(ok) / len(br), 3),
-            # every test reading of this light within the target: no evidence for a cut-off above CONF_FLOOR
-            "threshold": round(
-                min(br[-1]["conf"], CONF_FLOOR) if best == len(br) else br[best - 1]["conf"], 3
+            # every test reading of this light within the target: no evidence for a cut-off above CONF_FLOOR.
+            # Rounded down: 0.99952 must not become 1.000, which no reading ever reaches.
+            "threshold": math.floor(
+                (min(br[-1]["conf"], CONF_FLOOR) if best == len(br) else br[best - 1]["conf"]) * 1e5
             )
+            / 1e5
             if best
             else None,
             "coverage": round(best / len(br), 3),
@@ -899,10 +901,23 @@ class Reader:
             for element, (label, conf, angle) in m[2].items():
                 head = self.heads[element]
                 bucket = (head.metrics.get("buckets") or {}).get(text or "unknown") or {}
-                reliable = bool(bucket.get("reliable")) and conf >= (bucket.get("threshold") or 2.0)
+                threshold = bucket.get("threshold")
+                if threshold is not None and threshold >= 1.0:
+                    threshold = 0.99999  # models saved before the threshold was rounded down
+                reliable = bool(bucket.get("reliable")) and conf >= (threshold or 2.0)
                 r = {
                     "label": label,
-                    "confidence": round(conf, 3),
+                    "confidence": math.floor(conf * 1e5) / 1e5,
+                    # why it does not count (None: it counts), same order as the test: pictures, positions, light
+                    "why_not": None
+                    if reliable
+                    else "few_tests"
+                    if bucket.get("n", 0) < MIN_BUCKET_N
+                    else "one_position"
+                    if bucket.get("kinds") == 1
+                    else "light_failed"
+                    if not bucket.get("reliable")
+                    else "low_confidence",
                     "reliable": reliable,
                     "light": text,
                     "fresh": fresh,
@@ -912,7 +927,7 @@ class Reader:
                     "tested": bucket.get("n", 0),
                     "tested_kinds": bucket.get("kinds"),
                     "light_ok": bool(bucket.get("reliable")),
-                    "threshold": bucket.get("threshold"),
+                    "threshold": threshold,
                 }
                 kind, _, name = element.partition(":")
                 if kind == "knob":

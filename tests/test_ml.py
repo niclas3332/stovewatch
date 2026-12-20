@@ -225,6 +225,16 @@ def test_reliability_needs_enough_pictures_and_accuracy():
     assert m["buckets"]["dark"]["reliable"] is False  # three pictures say nothing
 
 
+def test_threshold_is_rounded_down_so_it_can_be_reached():
+    """2026-12-21 00:12: 14 right readings at 0.9995x and one wrong at 0.992 gave the threshold 1.000 (rounded): no
+    reading ever counted in that light."""
+    rows = [{"label": "0", "pred": "0", "conf": 0.99952 + i * 1e-6, "light": "dark"} for i in range(14)]
+    rows += [{"label": "1", "pred": "1", "conf": 0.9999, "light": "dark"}]
+    rows += [{"label": "0", "pred": "1", "conf": 0.992, "light": "dark"}]
+    b = ml.score(rows, ["0", "1"], False)["buckets"]["dark"]
+    assert b["reliable"] is True and 0.9995 <= b["threshold"] <= 0.99952
+
+
 def test_a_light_with_only_one_position_tested_does_not_count():
     """Only "off" pictures in the dark (taken while the stove was off): 100 % right, but a model that reads every
     dim knob as off would pass that test too."""

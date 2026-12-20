@@ -111,6 +111,7 @@ export function explainKnob(
     const tested = ml.tested ?? 0;
     let why: string | undefined;
     if (k?.covered_by === "ml") why = "covered";
+    else if (ml.why_not) why = ml.why_not; // the backend's own reason (no rounding in between)
     else if (!ml.light_ok) why = tested < minTested ? "few_tests" : ml.tested_kinds === 1 ? "one_position" : "light_failed";
     else if (ml.threshold == null || ml.confidence < ml.threshold) why = "low_confidence";
     model = {

@@ -24,7 +24,9 @@ export function ReadingDebug({ s }: { s: Status }) {
   if (!knobs.length) return null;
   const rules = s.rules;
   const bucket = lightBucket(s.light);
-  const pct = (v: number) => `${Math.round(v * 100)} %`;
+  // near 100 % whole numbers hide the difference that decides (99.94 % below a threshold of 99.95 %): rounded down,
+  // with two decimals there
+  const pct = (v: number) => (v >= 0.99 && v < 1 ? `${(Math.floor(v * 10000) / 100).toFixed(2)} %` : `${Math.round(v * 100)} %`);
   return (
     <section className="mt-4 rounded-xl border border-line bg-panel">
       <button onClick={toggle} aria-expanded={open}
