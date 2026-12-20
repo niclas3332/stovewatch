@@ -23,11 +23,17 @@ so its learned table, learning runs, training pictures and history carry on (`ca
 from __future__ import annotations
 
 import math
+import os
+import shutil
+from dataclasses import fields
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from stovewatch import vision
+from stovewatch.calibrate import calibrate, load_references
 from stovewatch.layout import (
     KNOB_TYPES,
     PARTS,
@@ -81,8 +87,11 @@ def _point(v, where: str) -> list[float]:
     return [_num(x, where) for x in v]
 
 
-def check_setup(data: dict) -> dict:
-    """The setup cleaned up; ValueError with a readable message if something is missing or wrong."""
+def check_setup(data: dict, reserved: set[str] | frozenset[str] = frozenset()) -> dict:
+    """The setup cleaned up; ValueError with a readable message if something is missing or wrong.
+
+    reserved: names a new plate knob must not get (knobs of earlier setups with learned data: a new knob at
+    another spot must not inherit their tables and pictures)."""
     if not isinstance(data, dict):
         raise ValueError("setup must be an object")
     out: dict = {"version": VERSION, "panel": _rect(data.get("panel"), "panel")}
@@ -162,13 +171,14 @@ def check_setup(data: dict) -> dict:
         }
     else:
         out["oven_window"] = None
-    give_names(out)
+    give_names(out, reserved)
     return out
 
 
-def give_names(setup: dict) -> None:
-    """Knobs without a name: plates hob_1, hob_2, ... (the next free number), oven knobs oven_temp/oven_function."""
-    used = {k["name"] for k in setup["knobs"] if k["name"]}
+def give_names(setup: dict, reserved: set[str] | frozenset[str] = frozenset()) -> None:
+    """Knobs without a name: plates hob_1, hob_2, ... (the next free number, not a reserved one), oven knobs
+    oven_temp/oven_function (fixed names: there is only one of each)."""
+    used = {k["name"] for k in setup["knobs"] if k["name"]} | set(reserved)
     n = 0
     for k in setup["knobs"]:
         if k["name"]:
@@ -382,3 +392,77 @@ def stove_area(layout: Layout) -> Rect:
 
 def reference_path(calib_dir: Path) -> Path:
     return calib_dir / "reference.jpg"
+
+
+def swap_in(target: Calibration, new: Calibration) -> None:
+    """Make `target` the new calibration in place: everything holding the object (watch loop, web UI, learning)
+    sees the new one."""
+    for f in fields(Calibration):
+        setattr(target, f.name, getattr(new, f.name))
+
+
+def _overlaps(a: Rect, b: Rect) -> bool:
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def apply_setup(
+    setup: dict, frame: np.ndarray, calib_dir: Path, old: Calibration | None, default_scales: dict
+) -> tuple[Calibration, str]:
+    """Calibration for a checked setup marked on `frame`; becomes the active calibration of calib_dir.
+
+    Returns (calibration, reference picture path relative to calib_dir). Everything new goes into a new folder
+    calib_dir/setup-<time>/; only calibration.json in calib_dir is replaced (atomically, the old one is kept as
+    calibration.json.bak-<time>). calib_dir may be a mount point (Docker), so it is never renamed. On any error the
+    old calibration stays as it was.
+
+    default_scales: knob name -> position table to use until the knob is learned (the tables of the previous layout
+    for carried knobs; learned tables in knob_tables.json are applied on top, by name).
+    """
+    if frame is None or frame.size == 0:
+        raise ValueError("no picture: take a new picture first")
+    if vision.lighting_mode(frame) != "color":
+        raise ValueError(
+            "the picture is too dark or in night mode: switch the kitchen light on and take a new one"
+        )
+    h, w = frame.shape[:2]
+    layout = to_layout(setup, (w, h), default_scales)
+    area = stove_area(layout)
+    # Background areas (camera moved?): the previous ones if the picture is the same size and they stay clear of
+    # the stove (they are proven); otherwise areas with much structure picked from this picture.
+    kept = {
+        n: r
+        for n, r in (old.layout.background.items() if old and tuple(old.frame_size) == (w, h) else [])
+        if not _overlaps(r, area)
+    }
+    layout.background = kept if len(kept) >= 2 else pick_background(vision.to_gray(frame), area)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    sub = f"setup-{stamp}"
+    work = calib_dir / sub
+    n = 1
+    while work.exists():
+        n += 1
+        sub = f"setup-{stamp}-{n}"
+        work = calib_dir / sub
+    work.mkdir(parents=True)
+    try:
+        ref = work / "reference.jpg"
+        if not cv2.imwrite(str(ref), frame, [cv2.IMWRITE_JPEG_QUALITY, 95]):
+            raise ValueError("cannot write the reference picture")
+        calib = calibrate(layout, [ref], work)  # empty folder: no shift against an older calibration
+        # file names relative to calib_dir
+        calib.templates = [f"{sub}/{t}" for t in calib.templates]
+        calib.knob_templates = {k: f"{sub}/{t}" for k, t in calib.knob_templates.items()}
+        calib.background_templates = {
+            a: [f"{sub}/{t}" for t in ts] for a, ts in calib.background_templates.items()
+        }
+        load_references(calib, calib_dir)  # every file is there
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    current = calib_dir / "calibration.json"
+    if current.exists():
+        shutil.copy2(current, calib_dir / f"calibration.json.bak-{stamp}")
+    tmp = calib_dir / "calibration.json.tmp"
+    calib.save(tmp)
+    os.replace(tmp, current)
+    return calib, f"{sub}/reference.jpg"

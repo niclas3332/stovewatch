@@ -283,3 +283,36 @@ export type LearnState = {
   live: { time?: string; angle?: number | null; level?: string | null; reason?: string | null; light?: LearnLight };
   hold: { reads: number; needed: number };
 };
+
+/** Setup (GET /api/setup): the stove marked on a still picture. Positions are fractions of the picture
+ * (x of the width, y of the height, radius of the width). */
+export type Rel = [number, number];
+export type RelRect = [number, number, number, number];
+export type KnobType = "plate" | "temperature" | "mode";
+export type LampShows = "on" | "heating" | "always";
+export type SetupKnob = { name: string | null; type: KnobType; positions: string[]; plate: string | null; center: Rel; r: number };
+export type SetupLamp = { name: string | null; pos: Rel; parts: ("hob" | "oven")[]; shows: LampShows };
+export type StoveSetup = {
+  version?: number;
+  panel: RelRect;
+  knobs: SetupKnob[];
+  lamps: SetupLamp[];
+  oven_window: { rect: RelRect; shows: "on" | "heating" } | null;
+};
+export type SetupState = {
+  setup: StoveSetup;
+  frame_size: [number, number];
+  knobs: Record<string, { learned: boolean; samples: number }>; // knobs with learned data, by name
+  learning: boolean; // a learning run is going on: applying waits
+  picture: { time: string; size: [number, number]; mode: string } | null;
+  choices: { knob_types: KnobType[]; plates: string[]; lamp_shows: LampShows[]; window_shows: string[]; parts: string[] };
+  can_apply: boolean;
+};
+export type SetupPicture = { time: string; size: [number, number]; mode: string };
+/** Dry run / apply: which knob keeps its learned data (same spot, same positions) and which is new. */
+export type SetupReport = {
+  setup: StoveSetup;
+  knobs: { name: string; carried: boolean; learned: boolean; samples: number }[];
+  dropped: string[];
+  reference?: string;
+};

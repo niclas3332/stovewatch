@@ -10,7 +10,8 @@
     "cooking": "Cooking photos",
     "diagnostics": "Diagnostics",
     "frames": "Recordings",
-    "learn": "Learn"
+    "learn": "Learn",
+    "setup": "Setup"
   },
   "login": {
     "title": "Log in",
@@ -376,5 +377,90 @@
     "notFits": "The positions have changed since, this run no longer fits the table.",
     "close": "Close",
     "skippedShort": "skipped"
+  },
+  "setup": {
+    "title": "Setup",
+    "intro": "Mark on a still picture where the control panel, knobs, indicator lamps and oven window are. Knobs at the same spot keep their learned data.",
+    "step": {
+      "picture": "Picture",
+      "panel": "Panel",
+      "knobs": "Knobs",
+      "lamps": "Lamps",
+      "window": "Oven window",
+      "summary": "Apply"
+    },
+    "hint": {
+      "picture": "Everything off, light on, nobody in front of the stove. This picture becomes the reference for detection.",
+      "panel": "Drag a rectangle around the control panel with all knobs and lamps.",
+      "knobs": "Tap the centre of a knob to add it. Drag to move it; set the radius below.",
+      "lamps": "Tap every indicator lamp. No lamp is fine too.",
+      "window": "Drag a rectangle over the glass through which the oven light can be seen.",
+      "summary": "Check the setup and apply it."
+    },
+    "newPicture": "New picture",
+    "pictureFrom": "Picture of {{time}}",
+    "dark": "The picture is too dark or in night mode. Switch the kitchen light on and take a new picture.",
+    "next": "Next",
+    "back": "Back",
+    "whole": "Whole picture",
+    "zoom": "Panel",
+    "delete": "Remove",
+    "noneYet": "None marked yet.",
+    "knob": "Knob {{n}}",
+    "newKnob": "new",
+    "type": {
+      "plate": "Hob plate",
+      "temperature": "Temperature",
+      "mode": "Function"
+    },
+    "levels": "Levels (without off)",
+    "positions": "Positions, off first",
+    "positionsHint": "Comma separated, e.g. 0, 50, 100, max",
+    "plate": "Which plate?",
+    "radius": "Radius",
+    "parts": {
+      "hob": "Hob",
+      "oven": "Oven",
+      "both": "both"
+    },
+    "shows": {
+      "on": "on",
+      "heating": "heating",
+      "always": "always on"
+    },
+    "showsHint": {
+      "on": "Lit exactly while it is on.",
+      "heating": "Lit only while heating (e.g. thermostat). Dark says nothing.",
+      "always": "Lit whenever the stove has power. Ignored."
+    },
+    "lamp": "Lamp {{n}}",
+    "windowVisible": "Oven light visible through the glass",
+    "windowShows": "The oven light is lit",
+    "windowShowsOpt": {
+      "on": "while the oven is on",
+      "heating": "only while it heats"
+    },
+    "checking": "Checking …",
+    "carried": "keeps learned data",
+    "learned": "table learned",
+    "samples_one": "{{count}} training picture",
+    "samples_other": "{{count}} training pictures",
+    "isNew": "new – please learn it in the Learning tab",
+    "dropped": "Dropped (no longer marked): {{names}}",
+    "lampsCount_one": "{{count}} indicator lamp",
+    "lampsCount_other": "{{count}} indicator lamps",
+    "windowYes": "Oven window marked",
+    "windowNo": "No oven window",
+    "apply": "Apply",
+    "applying": "Applying …",
+    "applied": "The new setup is active.",
+    "toLearn": "To learning",
+    "learningRunning": "A learning run is going on. Finish or discard it first.",
+    "noApply": "The setup cannot be changed here.",
+    "zoomIn": "Closer",
+    "zoomOut": "Farther",
+    "positionsCount_one": "{{count}} position",
+    "positionsCount_other": "{{count}} positions",
+    "sameKnob": "same knob, nothing learned yet"
   }
 }

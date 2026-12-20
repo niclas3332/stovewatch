@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, Camera, Flame, History as HistoryIcon, Images, LogOut, RotateCw, Stethoscope } from "lucide-react";
+import { Activity, Camera, Flame, History as HistoryIcon, Images, LogOut, RotateCw, SlidersHorizontal, Stethoscope } from "lucide-react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, Navigate, Route, Routes } from "react-router";
@@ -12,6 +12,7 @@ import Frames from "./pages/Frames";
 import History from "./pages/History";
 import Learn from "./pages/Learn";
 import Login from "./pages/Login";
+import Setup from "./pages/Setup";
 import StatusPage from "./pages/Status";
 
 export default function App() {
@@ -48,6 +49,7 @@ export default function App() {
     { to: "/cooking", label: t("nav.cooking"), icon: Camera },
     { to: "/learn", label: t("nav.learn"), icon: RotateCw },
     { to: "/diagnostics", label: t("nav.diagnostics"), icon: Stethoscope },
+    { to: "/setup", label: t("nav.setup"), icon: SlidersHorizontal },
   ];
 
   return (
@@ -90,6 +92,7 @@ export default function App() {
         <Route path="/cooking/:day" element={<Cooking />} />
         <Route path="/learn" element={<Learn />} />
         <Route path="/diagnostics" element={<Diagnostics />} />
+        <Route path="/setup" element={<Setup />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>

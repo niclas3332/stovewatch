@@ -289,6 +289,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
             args.web_dir,
             camera=cam,
             learning=learning,
+            store=store,  # setup page
+            calib_dir=args.calibration,
         )
         start_web(app, args.web_port)
         print(f"web UI on port {args.web_port}", file=sys.stderr, flush=True)
@@ -308,6 +310,22 @@ def cmd_watch(args: argparse.Namespace) -> None:
     try:
         while True:
             started = time.monotonic()
+            # -- new setup from the web UI (/api/setup/apply): load its calibration ------------------------
+            if live.reload.is_set():
+                live.reload.clear()
+                try:
+                    new_calib, refs = _load_calibration(args.calibration)
+                except (OSError, ValueError, SystemExit) as e:
+                    print(
+                        f"error: new setup not loaded, keeping the old one: {e}", file=sys.stderr, flush=True
+                    )
+                else:
+                    stove.swap_in(calib, new_calib)  # same object: web UI and learning see it too
+                    learning.relayout()
+                    tracker.relayout(list(plates(calib.layout)))
+                    last_shift = (0, 0)
+                    print("new setup loaded", file=sys.stderr, flush=True)
+            # ---------------------------------------------------------------------------------------------------
             try:
                 # Fast mode: keep the stream open and take every key frame (~1-2 s).
                 # Otherwise one short connection per check, so the camera WLAN link stays idle.

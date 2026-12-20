@@ -10,7 +10,8 @@
     "cooking": "Kochbilder",
     "diagnostics": "Diagnose",
     "frames": "Aufnahmen",
-    "learn": "Einlernen"
+    "learn": "Einlernen",
+    "setup": "Einrichten"
   },
   "login": {
     "title": "Anmelden",
@@ -376,5 +377,90 @@
     "notFits": "Die Stellungen wurden seitdem geändert, der Lauf passt nicht mehr zur Tabelle.",
     "close": "Schließen",
     "skippedShort": "übersprungen"
+  },
+  "setup": {
+    "title": "Einrichten",
+    "intro": "Markiere auf einem Standbild, wo Bedienfeld, Knöpfe, Kontrollleuchten und Backofenfenster sind. Knöpfe an derselben Stelle behalten ihre eingelernten Daten.",
+    "step": {
+      "picture": "Bild",
+      "panel": "Bedienfeld",
+      "knobs": "Knöpfe",
+      "lamps": "Leuchten",
+      "window": "Ofenfenster",
+      "summary": "Übernehmen"
+    },
+    "hint": {
+      "picture": "Alles aus, Licht an, niemand vor dem Herd. Dieses Bild wird die Referenz für die Erkennung.",
+      "panel": "Ziehe ein Rechteck um das Bedienfeld mit allen Knöpfen und Leuchten.",
+      "knobs": "Tippe auf die Mitte eines Knopfs, um ihn hinzuzufügen. Ziehen verschiebt ihn, den Radius stellst du unten ein.",
+      "lamps": "Tippe auf jede Kontrollleuchte. Keine Leuchte ist auch in Ordnung.",
+      "window": "Ziehe ein Rechteck über die Scheibe, durch die man das Backofenlicht sieht.",
+      "summary": "Prüfe die Einrichtung und übernimm sie."
+    },
+    "newPicture": "Neues Bild",
+    "pictureFrom": "Bild von {{time}}",
+    "dark": "Das Bild ist zu dunkel oder im Nachtmodus. Mach das Küchenlicht an und nimm ein neues Bild auf.",
+    "next": "Weiter",
+    "back": "Zurück",
+    "whole": "Ganzes Bild",
+    "zoom": "Bedienfeld",
+    "delete": "Entfernen",
+    "noneYet": "Noch keine markiert.",
+    "knob": "Knopf {{n}}",
+    "newKnob": "neu",
+    "type": {
+      "plate": "Kochplatte",
+      "temperature": "Temperatur",
+      "mode": "Funktion"
+    },
+    "levels": "Stufen (ohne Aus)",
+    "positions": "Stellungen, Aus zuerst",
+    "positionsHint": "Mit Komma getrennt, z. B. 0, 50, 100, max",
+    "plate": "Welche Platte?",
+    "radius": "Radius",
+    "parts": {
+      "hob": "Kochfeld",
+      "oven": "Backofen",
+      "both": "beide"
+    },
+    "shows": {
+      "on": "an",
+      "heating": "heizt",
+      "always": "immer an"
+    },
+    "showsHint": {
+      "on": "Leuchtet genau, solange es an ist.",
+      "heating": "Leuchtet nur, solange es heizt (z. B. Thermostat). Aus heißt nichts.",
+      "always": "Leuchtet immer, sobald der Herd Strom hat. Wird ignoriert."
+    },
+    "lamp": "Leuchte {{n}}",
+    "windowVisible": "Backofenlicht durch die Scheibe sichtbar",
+    "windowShows": "Das Backofenlicht leuchtet",
+    "windowShowsOpt": {
+      "on": "solange der Ofen an ist",
+      "heating": "nur solange er heizt"
+    },
+    "checking": "Prüfe …",
+    "carried": "behält eingelernte Daten",
+    "learned": "Tabelle eingelernt",
+    "samples_one": "{{count}} Trainingsbild",
+    "samples_other": "{{count}} Trainingsbilder",
+    "isNew": "neu – bitte im Tab Einlernen einlernen",
+    "dropped": "Entfällt (nicht mehr markiert): {{names}}",
+    "lampsCount_one": "{{count}} Kontrollleuchte",
+    "lampsCount_other": "{{count}} Kontrollleuchten",
+    "windowYes": "Backofenfenster markiert",
+    "windowNo": "Kein Backofenfenster",
+    "apply": "Übernehmen",
+    "applying": "Übernehme …",
+    "applied": "Die neue Einrichtung ist aktiv.",
+    "toLearn": "Zum Einlernen",
+    "learningRunning": "Gerade läuft ein Einlernlauf. Beende oder verwirf ihn zuerst.",
+    "noApply": "Hier kann die Einrichtung nicht geändert werden.",
+    "zoomIn": "Näher",
+    "zoomOut": "Weiter weg",
+    "positionsCount_one": "{{count}} Stellung",
+    "positionsCount_other": "{{count}} Stellungen",
+    "sameKnob": "gleicher Knopf, noch nichts eingelernt"
   }
 }

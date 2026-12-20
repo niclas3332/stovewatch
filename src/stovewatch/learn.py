@@ -353,6 +353,21 @@ class Learning:
         self.defaults = {k.name: k.scale for k in self.calib.layout.knobs}
         use_tables(self.calib, read_tables(self.state_dir), self.defaults)
 
+    def relayout(self) -> None:
+        """The calibration got a new layout (setup): default tables from it, learned tables on top again."""
+        with self.lock:
+            self.defaults = {k.name: k.scale for k in self.calib.layout.knobs}
+            use_tables(self.calib, read_tables(self.state_dir), self.defaults)
+
+    def default_scales(self) -> dict[str, list]:
+        """Knob name -> its table from the layout (not the learned one), for building a new layout."""
+        lay = self.calib.layout
+        return {
+            k.name: list(lay.scales[self.defaults[k.name]])
+            for k in lay.knobs
+            if self.defaults.get(k.name) in lay.scales
+        }
+
     @property
     def active(self) -> bool:
         return self.run is not None and not self.run["done"]

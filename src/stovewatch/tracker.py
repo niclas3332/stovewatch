@@ -61,6 +61,16 @@ class Tracker:
             for part in ("hob", "oven"):
                 self.state[part].update(saved.get(part, {}))
 
+    def relayout(self, hob_knobs: list[str]) -> None:
+        """A new setup: these are the plate knobs now (known levels of knobs that stay are kept)."""
+        self.hob_knobs = tuple(hob_knobs)
+        hob = self.state["hob"]
+        hob["levels"] = {n: hob["levels"].get(n) for n in self.hob_knobs}
+        hob["level_since"] = {n: v for n, v in hob["level_since"].items() if n in self.hob_knobs}
+        for key in list(self.pending):
+            if key.startswith("level:") and key[6:] not in self.hob_knobs:
+                del self.pending[key]
+
     # -- observation -------------------------------------------------------------------------------------
 
     def update(self, status: Status | None, now: str | None = None) -> tuple[dict, list[dict]]:

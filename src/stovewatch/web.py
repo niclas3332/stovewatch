@@ -30,11 +30,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from stovewatch import stove as setups
 from stovewatch import vision
 from stovewatch.analyze import why
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.layout import PLATES, Calibration, Rect, switches
-from stovewatch.learn import Learning, learned_counts, learned_image
+from stovewatch.learn import Learning, learned_counts, learned_image, read_tables
+from stovewatch.store import Store
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
@@ -56,6 +58,8 @@ class LiveState:
     photo: bytes = b""  # last stove photo (JPEG)
     frame: np.ndarray | None = None  # last frame, for the diagnostics overlay
     started: float = field(default_factory=time.time)
+    # set by the web UI after a new setup was applied; the watch loop then loads the new calibration
+    reload: threading.Event = field(default_factory=threading.Event)
 
     def update(self, out: dict | None = None, photo: bytes | None = None, frame: np.ndarray | None = None):
         with self.lock:
@@ -899,8 +903,10 @@ def create_app(
     web_dir: Path | None,
     camera: CameraConfig | None = None,
     learning: Learning | None = None,
+    store: Store | None = None,
+    calib_dir: Path | None = None,
 ) -> FastAPI:
-    """camera: for the live sound (/api/audio); None: no sound."""
+    """camera: for the live sound (/api/audio); None: no sound. store + calib_dir: setup page (/api/setup)."""
     app = FastAPI(title="stovewatch", docs_url=None, redoc_url=None, openapi_url=None)
     listeners = [0]  # open /api/audio streams (each one is an RTSP connection to the camera)
     learning = learning or Learning(calib, state_dir, None)
@@ -1256,6 +1262,155 @@ def create_app(
         return Response(
             overlay_jpeg(frame, calib, out), media_type="image/jpeg", headers={"Cache-Control": "no-store"}
         )
+
+    # -- setup: mark the parts of the stove on a still picture (see stove.py) ---------------------------------
+
+    pending: dict = {}  # the still picture the user marks on (full resolution), taken on request
+
+    def take_picture() -> dict:
+        with live.lock:
+            frame = None if live.frame is None else live.frame.copy()
+        if frame is None:
+            raise HTTPException(409, "no picture from the camera yet")
+        h, w = frame.shape[:2]
+        pending.clear()
+        pending.update(
+            frame=frame,
+            time=datetime.now().astimezone().isoformat(timespec="seconds"),
+            size=[w, h],
+            mode=vision.lighting_mode(frame),
+        )
+        return {k: v for k, v in pending.items() if k != "frame"}
+
+    def active_data() -> dict | None:
+        active = store.active_setup() if store else None
+        return active["data"] if active else None
+
+    def knob_data() -> dict[str, dict]:
+        """Knob name -> learned table / number of training pictures (kept by a knob marked at the same spot)."""
+        tables = read_tables(state_dir)
+        counts = store.counts() if store else {}
+        names = set(tables) | {e.split(":", 1)[1] for e in counts if e.startswith("knob:")}
+        return {
+            n: {"learned": n in tables, "samples": sum(counts.get(f"knob:{n}", {}).values())}
+            for n in sorted(names)
+        }
+
+    def checked(body: object) -> tuple[dict, dict]:
+        """(cleaned setup, report). Names come from the spot only: a knob marked where a knob of the active setup
+        is (same type and positions) keeps its name and so its learned data; every other one is new and gets a
+        name no knob had before."""
+        if not isinstance(body, dict) or not isinstance(body.get("setup"), dict):
+            raise HTTPException(400, 'body must be {"setup": {...}}')
+        data = json.loads(json.dumps(body["setup"]))  # own copy
+        for k in data.get("knobs") or []:
+            if isinstance(k, dict):
+                k["name"] = None
+        for lamp in data.get("lamps") or []:
+            if isinstance(lamp, dict):
+                lamp["name"] = None
+        old = active_data()
+        known = knob_data()
+        try:
+            carried = setups.carry_names(data, old) if old else {}
+            reserved = {k["name"] for k in (old or {}).get("knobs", [])} | set(known)
+            clean = setups.check_setup(data, reserved - set(carried))
+        except (ValueError, TypeError, KeyError) as e:
+            raise HTTPException(400, str(e)) from None
+        report = {
+            "knobs": [
+                {
+                    "name": k["name"],
+                    "carried": k["name"] in carried,
+                    "learned": known.get(k["name"], {}).get("learned", False),
+                    "samples": known.get(k["name"], {}).get("samples", 0),
+                }
+                for k in clean["knobs"]
+            ],
+            "dropped": sorted({k["name"] for k in (old or {}).get("knobs", [])} - set(carried)),
+        }
+        return clean, report
+
+    @app.get("/api/setup")
+    def setup_state():
+        data = active_data() or setups.from_calibration(calib)
+        return {
+            "setup": data,
+            "frame_size": list(calib.frame_size),
+            "knobs": knob_data(),
+            "learning": learning.active,
+            "picture": {k: v for k, v in pending.items() if k != "frame"} or None,
+            "choices": {
+                "knob_types": ["plate", "temperature", "mode"],
+                "plates": list(setups.PLATE_PLACES),
+                "lamp_shows": list(setups.LAMP_SHOWS),
+                "window_shows": list(setups.WINDOW_SHOWS),
+                "parts": ["hob", "oven"],
+            },
+            "can_apply": store is not None and calib_dir is not None,
+        }
+
+    @app.post("/api/setup/picture")
+    def setup_new_picture():
+        """Take the current camera picture as the still to mark on (button "new picture")."""
+        return take_picture()
+
+    @app.get("/api/setup/picture")
+    def setup_picture(rect: str | None = None, w: int = 1600):
+        """The still as JPEG; rect = "x0,y0,x1,y1" (fractions of the picture) cuts a part of it in full
+        resolution (zoom on the knobs), w = width of the answer (at most the cut's own width)."""
+        if "frame" not in pending:
+            take_picture()
+        frame = pending["frame"]
+        h, fw = frame.shape[:2]
+        if rect:
+            try:
+                x0, y0, x1, y1 = (float(v) for v in rect.split(","))
+            except ValueError:
+                raise HTTPException(400, "rect must be x0,y0,x1,y1") from None
+            if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+                raise HTTPException(400, "rect must be fractions 0..1 with x0 < x1, y0 < y1")
+            frame = frame[
+                round(y0 * h) : max(round(y1 * h), round(y0 * h) + 1),
+                round(x0 * fw) : max(round(x1 * fw), round(x0 * fw) + 1),
+            ]
+        w = max(64, min(w, 3840, frame.shape[1]))
+        if frame.shape[1] != w:
+            frame = cv2.resize(
+                frame, (w, max(1, round(frame.shape[0] * w / frame.shape[1]))), interpolation=cv2.INTER_AREA
+            )
+        ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        if not ok:
+            raise HTTPException(500, "cannot encode the picture")
+        return Response(jpg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/setup/check")
+    async def setup_check(request: Request):
+        """Dry run: the cleaned setup and which knobs keep their learned data; 400 with the reason if wrong."""
+        clean, report = checked(await request.json())
+        return {"setup": clean, **report}
+
+    @app.post("/api/setup/apply")
+    async def setup_apply(request: Request):
+        """Make the marked setup the active one: new calibration from the still, then the watch loop reloads."""
+        nonlocal stove_rect
+        if store is None or calib_dir is None:
+            raise HTTPException(400, "setup cannot be changed here (no database or calibration folder)")
+        if learning.active:
+            raise HTTPException(409, "a learning run is going on: finish or cancel it first")
+        clean, report = checked(await request.json())
+        if "frame" not in pending:
+            take_picture()
+        try:
+            new, reference = setups.apply_setup(
+                clean, pending["frame"], calib_dir, calib, learning.default_scales()
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        store.add_setup(clean, reference)
+        stove_rect = vision.stove_rect(new.layout, (0, 0), *new.frame_size)
+        live.reload.set()
+        return {"setup": clean, "reference": reference, **report}
 
     # -- learning phase (see learn.py) ------------------------------------------------------------------------
 
