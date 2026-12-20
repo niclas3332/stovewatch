@@ -436,3 +436,274 @@ def test_trainer_runs_once_and_reports(tmp_path):
     last = trainer.state()["last"]
     assert last["ok"] is True and last["reasons"] == ["correction", "learning"]
     assert last["reports"] == [{"element": "knob:hob_1", "active": True}]
+
+
+# -- "correct" confirmations and the training data page -----------------------------------------------------
+
+
+def live_check(**kw) -> dict:
+    """Status of a check: hob_1 clearly at 3, lamp "hob" clearly lit, colour picture."""
+    return {
+        "mode": "color",
+        "stove_visible": True,
+        "shift": [0, 0],
+        "light": 90.0,
+        "knobs": {"hob_1": {"state": "turned", "present": True, "level": "3"}},
+        "lamps": {"hob": {"on": True, "peak": 250, "contrast": 180}},
+    } | kw
+
+
+def test_confirm_plan_takes_only_clear_readings():
+    plan = ml_confirm_plan(live_check())
+    assert plan == {"save": {"knob:hob_1": "3", "lamp:hob": "on"}, "skipped": {}}
+    knobs = {"hob_1": {"state": "turned", "present": True, "level": "3", "person": True}}
+    lamps = {"hob": {"on": False, "contrast": 70}}  # near the threshold (60)
+    plan = ml_confirm_plan(live_check(knobs=knobs, lamps=lamps))
+    assert plan["save"] == {}
+    assert plan["skipped"]["knob:hob_1"] == {"why": "person", "label": "3"}
+    assert plan["skipped"]["lamp:hob"] == {"why": "unsure", "label": "off"}
+    plan = ml_confirm_plan(
+        live_check(
+            knobs={"hob_1": {"state": "turned", "present": True, "level": None, "too_dark": True}},
+            lamps={"hob": {"on": False, "contrast": 3}},
+        )
+    )
+    assert plan["save"] == {"lamp:hob": "off"} and plan["skipped"]["knob:hob_1"]["why"] == "no_reading"
+    # the lamp model says on, the brightness clearly says off: not certain
+    plan = ml_confirm_plan(live_check(lamps={"hob": {"on": True, "classic": False, "contrast": 4}}))
+    assert plan["skipped"]["lamp:hob"]["why"] == "disagree"
+    plan = ml_confirm_plan(live_check(mode="ir"))
+    assert plan["save"] == {} and {v["why"] for v in plan["skipped"].values()} == {"not_color"}
+    plan = ml_confirm_plan(live_check(stove_visible=False))
+    assert plan["skipped"]["lamp:hob"]["why"] == "hidden"
+
+
+def ml_confirm_plan(out):
+    from stovewatch.web import confirm_plan
+
+    return confirm_plan(out, layout())
+
+
+def test_confirm_the_live_picture(api):
+    client, live, store, models = api
+    assert client.post("/api/ml/confirm", json={"source": "now"}).status_code == 409  # no picture yet
+    live.update(out=live_check(), frame=frame_at(180))
+    assert client.post("/api/ml/confirm", json={"source": "file"}).status_code == 400
+    r = client.post("/api/ml/confirm", json={"source": "now", "dry_run": True}).json()
+    assert r["dry_run"] is True and r["light"] == "bright"
+    assert r["saved"] == [{"element": "knob:hob_1", "label": "3"}, {"element": "lamp:hob", "label": "on"}]
+    assert store.samples() == [] and models.trainer.state()["reasons"] == []
+    # the page showed 3, the knob now reads 4: that one is left out
+    expect = {"knob:hob_1": "2", "lamp:hob": "on"}
+    r = client.post("/api/ml/confirm", json={"source": "now", "expect": expect}).json()
+    assert r["saved"] == [{"element": "lamp:hob", "label": "on", "sample": r["saved"][0]["sample"]}]
+    assert r["skipped"] == [{"element": "knob:hob_1", "label": "3", "why": "changed"}]
+    r = client.post(
+        "/api/ml/confirm", json={"source": "now", "expect": {"knob:hob_1": "3", "lamp:hob": "on"}}
+    )
+    assert r.status_code == 200 and [s["element"] for s in r.json()["saved"]] == ["knob:hob_1", "lamp:hob"]
+    knob_sample = store.samples("knob:hob_1")[0]
+    assert (knob_sample["label"], knob_sample["source"]) == ("3", "confirmed")
+    assert knob_sample["light"]["text"] == "bright" and knob_sample["frame"].endswith(".jpg")
+    assert models.trainer.state()["reasons"] == ["confirm"]
+    data = client.get("/api/ml").json()
+    entry = next(e for e in data["elements"] if e["element"] == "knob:hob_1")
+    assert entry["sources"] == {"confirmed": 1}
+
+
+def test_confirm_a_history_moment(api, tmp_path):
+    client, _, store, models = api
+    rel = saved_check(
+        tmp_path / "captures", "20261220-100003", 180, {"hob_1": {"state": "turned", "present": True}}
+    )
+    start = "2026-12-20T10:00:01+01:00"
+    events = [
+        {"time": start, "event": "hob_on", "frame": rel},
+        {"time": start, "event": "level", "knob": "hob_1", "from": "0", "to": "3", "frame": rel},
+    ]
+    (tmp_path / "state" / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    assert client.post("/api/history/confirm", json={"start": "2026-12-20T09:00:00+01:00"}).status_code == 404
+    r = client.post("/api/history/confirm", json={"start": start}).json()
+    assert (
+        r["saved"] == [{"element": "knob:hob_1", "label": "3"}] and r["skipped"] == [] and r["frame"] == rel
+    )
+    (s,) = store.samples("knob:hob_1")
+    assert (s["label"], s["source"], s["frame"]) == ("3", "confirmed", rel)
+    assert models.trainer.state()["reasons"] == ["confirm"]
+    # corrected afterwards: the correction counts, removing the correction does not touch other confirmations
+    client.put(
+        "/api/history/label", json={"start": start, "fix": {"levels": {"front_left": "4"}}, "plates": {}}
+    )
+    (s,) = store.samples("knob:hob_1")
+    assert (s["label"], s["source"]) == ("4", "correction")
+    # confirmed again: the corrected value is the truth of this moment
+    r = client.post("/api/history/confirm", json={"start": start}).json()
+    assert r["saved"] == [{"element": "knob:hob_1", "label": "4"}]
+
+
+def test_history_confirm_skips_unclear_knobs_and_older_setups(api, tmp_path):
+    client, _, store, _ = api
+    rel = saved_check(
+        tmp_path / "captures", "20261220-100003", 180, {"hob_1": {"state": "unknown", "present": False}}
+    )
+    start = "2026-12-20T10:00:01+01:00"
+    event = {"time": start, "event": "level", "knob": "hob_1", "from": "0", "to": "3", "frame": rel}
+    (tmp_path / "state" / "events.jsonl").write_text(json.dumps(event) + "\n")
+    r = client.post("/api/history/confirm", json={"start": start}).json()
+    assert r["saved"] == [] and r["skipped"] == [{"element": "knob:hob_1", "label": "3", "why": "not_clear"}]
+    store.add_setup({"knobs": []}, None)  # a setup made after the picture
+    r = client.post("/api/history/confirm", json={"start": start}).json()
+    assert r["skipped"][0]["why"] == "older_setup" and store.samples() == []
+
+
+def test_moment_knobs_correction_first_and_off_hob():
+    from stovewatch.web import moment_knobs
+
+    m = {"state": {"hob_on": True, "levels": {"hob_1": "2"}}, "label": None}
+    assert moment_knobs(layout(), m, {"hob_1": "front_left"}) == ({"hob_1": "2"}, {})
+    m["label"] = {"fix": {"levels": {"front_left": "4"}}, "plates": {}}
+    assert moment_knobs(layout(), m, {"hob_1": "front_left"})[0] == {"hob_1": "4"}
+    off = {"state": {"hob_on": False, "levels": {}}, "label": None}
+    assert moment_knobs(layout(), off, {"hob_1": "front_left"})[0] == {"hob_1": "0"}
+    unknown = {"state": {"hob_on": None, "levels": {}}, "label": None}
+    assert moment_knobs(layout(), unknown, {}) == ({}, {"hob_1": "no_value"})
+
+
+def add_pictures(store, captures):
+    """Four pictures of hob_1 (learn medium, correction bright, confirmed dark, import) and one lamp picture."""
+    d = captures / "corrections" / "20261220"
+    d.mkdir(parents=True)
+    ids = []
+    for i, (label, source, panel) in enumerate(
+        [("0", "learn", 50.0), ("1", "correction", 90.0), ("1", "confirmed", 20.0), ("2", "import", None)]
+    ):
+        path = d / f"20261220-10000{i}_knob_hob_1.png"
+        cv2.imwrite(str(path), knob_crop(frame_at(60 * i), KNOB, (0, 0)))
+        light = {"mode": "color", "panel": panel, "text": None, "ir": None} if panel else None
+        ids.append(
+            store.add_sample(
+                "knob:hob_1",
+                label,
+                source,
+                str(path.relative_to(captures)),
+                light=light,
+                created=f"2026-12-20T10:00:0{i}+01:00",
+                angle=60.0 * i,
+            )
+        )
+    lamp = d / "20261220-100009_lamp_hob.png"
+    cv2.imwrite(str(lamp), np.zeros((48, 48, 3), np.uint8))
+    full = d / "20261220-100009.jpg"
+    cv2.imwrite(str(full), frame_at(0))
+    ids.append(
+        store.add_sample(
+            "lamp:hob",
+            "on",
+            "confirmed",
+            str(lamp.relative_to(captures)),
+            frame=str(full.relative_to(captures)),
+        )
+    )
+    return ids
+
+
+def test_samples_list_filters_and_pages(api, tmp_path):
+    client, _, store, _ = api
+    ids = add_pictures(store, tmp_path / "captures")
+    data = client.get("/api/ml/samples").json()
+    assert data["total"] == 5 and data["next"] is None
+    assert [x["id"] for x in data["items"]] == ids[::-1]  # newest first (lamp picture: created now)
+    assert data["counts"] == {"knob:hob_1": {"0": 1, "1": 2, "2": 1}, "lamp:hob": {"on": 1}}
+    assert data["elements"]["knob:hob_1"] == {"labels": POSITIONS, "in_setup": True}
+    item = next(x for x in data["items"] if x["id"] == ids[2])
+    assert (item["source"], item["light"], item["excluded"], item["doubt"]) == (
+        "confirmed",
+        "dark",
+        False,
+        False,
+    )
+    assert item["image"] == f"/api/ml/samples/{ids[2]}/image"
+    assert [x["id"] for x in client.get("/api/ml/samples?source=confirmed").json()["items"]] == [
+        ids[4],
+        ids[2],
+    ]
+    assert [x["id"] for x in client.get("/api/ml/samples?light=bright").json()["items"]] == [ids[1]]
+    assert [
+        x["id"] for x in client.get("/api/ml/samples?light=unknown&element=knob:hob_1").json()["items"]
+    ] == [ids[3]]
+    one = client.get("/api/ml/samples?element=knob:hob_1&label=1").json()
+    assert [x["id"] for x in one["items"]] == [ids[2], ids[1]]
+    assert one["counts"]["lamp:hob"] == {"on": 1}  # counts ignore the element and label filters
+    page = client.get("/api/ml/samples?limit=2").json()
+    assert len(page["items"]) == 2 and page["next"] == 2
+    assert client.get("/api/ml/samples?limit=2&offset=4").json()["next"] is None
+    assert client.get("/api/ml/samples?excluded=maybe").status_code == 400
+
+
+def test_samples_the_model_disagrees_with(api, tmp_path):
+    client, _, store, _ = api
+    ids = add_pictures(store, tmp_path / "captures")
+    metrics = {"accuracy": 0.5, "wrong": [ids[0], ids[1]], "wrong_pred": {str(ids[1]): ["2", 0.81]}}
+    store.add_model("knob:hob_1", "fake", "ml/models/x.npz", 4, metrics, True)
+    data = client.get("/api/ml/samples?doubt=true").json()
+    assert [x["id"] for x in data["items"]] == [ids[1], ids[0]]
+    assert data["items"][0]["model"] == ["2", 0.81] and data["items"][1]["model"] is None
+    assert all(x["doubt"] for x in data["items"])
+
+
+def test_sample_pictures(api, tmp_path):
+    client, _, store, _ = api
+    ids = add_pictures(store, tmp_path / "captures")
+    r = client.get(f"/api/ml/samples/{ids[0]}/image")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR).shape[:2] == (64, 64)
+    r = client.get(f"/api/ml/samples/{ids[4]}/image?full=1&w=150")
+    assert r.headers["content-type"] == "image/jpeg"
+    assert cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR).shape[1] == 150
+    r = client.get(f"/api/ml/samples/{ids[0]}/image?full=1")  # no frame kept: the crop
+    assert r.headers["content-type"] == "image/png"
+    assert client.get("/api/ml/samples/999/image").status_code == 404
+    bad = store.add_sample("knob:hob_1", "0", "import", "../outside.png")
+    assert client.get(f"/api/ml/samples/{bad}/image").status_code == 404
+
+
+def test_take_pictures_out_back_in_and_relabel(api, tmp_path):
+    client, _, store, models = api
+    ids = add_pictures(store, tmp_path / "captures")
+    r = client.patch(f"/api/ml/samples/{ids[0]}", json={"excluded": True})
+    assert r.status_code == 200 and r.json()["items"][0]["excluded"] is True
+    assert (tmp_path / "captures" / store.sample(ids[0])["image"]).is_file()  # the file stays
+    assert [s["id"] for s in store.samples("knob:hob_1")] == ids[1:4]
+    assert models.trainer.state()["reasons"] == ["edit"]
+    assert [x["id"] for x in client.get("/api/ml/samples?excluded=yes").json()["items"]] == [ids[0]]
+    assert client.get("/api/ml/samples?excluded=all").json()["total"] == 5
+    client.patch(f"/api/ml/samples/{ids[0]}", json={"excluded": False})
+    assert store.sample(ids[0])["excluded"] is False
+    # another label: validated against the positions; the measured angle belonged to the old label
+    assert client.patch(f"/api/ml/samples/{ids[3]}", json={"label": "9"}).status_code == 400
+    assert client.patch(f"/api/ml/samples/{ids[3]}", json={}).status_code == 400
+    assert client.patch("/api/ml/samples/999", json={"excluded": True}).status_code == 404
+    r = client.patch(f"/api/ml/samples/{ids[3]}", json={"label": "4"}).json()
+    assert (r["items"][0]["label"], r["items"][0]["source"]) == ("4", "correction")
+    assert store.sample(ids[3])["angle"] is None
+    # several at once
+    assert client.patch("/api/ml/samples", json={"ids": []}).status_code == 400
+    assert client.patch("/api/ml/samples", json={"ids": [ids[1], ids[4]], "label": "1"}).status_code == 400
+    r = client.patch("/api/ml/samples", json={"ids": [ids[1], ids[2], ids[1]], "excluded": True})
+    assert r.status_code == 200 and [x["id"] for x in r.json()["items"]] == [ids[1], ids[2]]
+    assert [s["id"] for s in store.samples("knob:hob_1")] == [ids[0], ids[3]]
+
+
+def test_relabelled_or_restored_pictures_make_the_model_stale(trained):
+    store, *_ = trained
+    assert ml.needs_training(store, layout()) == []
+    first = store.samples("knob:hob_1")[0]
+    store.relabel(first["id"], "1")
+    assert ml.needs_training(store, layout()) == ["knob:hob_1"]
+
+
+def test_test_results_keep_the_wrong_readings(trained):
+    *_, report = trained
+    m = report["metrics"]
+    assert set(m["wrong_pred"]) == {str(i) for i in m["wrong"]}
+    assert all(len(v) == 2 for v in m["wrong_pred"].values())

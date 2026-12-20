@@ -3,9 +3,11 @@
 - setups: every stove description made in the web UI (stove.py), the newest active one is in use.
 - samples: labelled pictures for training. element = what it shows ("knob:hob_3", "lamp:hob", "window",
   "covered:hob_3"), label = the true value ("5", "on", "off", "yes", ...), source = where the label comes from
-  ("learn" = learning run, "correction" = the user corrected a detection, "lamp_test" = guided lamp test in the
-  setup, "import" = dataset of another stove). image = picture file relative to the captures dir. light = picture
-  mode and panel brightness when it was taken. A sample can be excluded (the user said the label is wrong).
+  ("learn" = learning run, "correction" = the user corrected a detection, "confirmed" = the user said a detection
+  was right, "lamp_test" = guided lamp test in the setup, "import" = dataset of another stove). image = picture file
+  relative to the captures dir. light = picture mode and panel brightness when it was taken. A sample can be excluded
+  (the user said the label is wrong; the picture stays, it can be taken back in). edited = last change of label or
+  excluded (a model trained before it is out of date).
 - models: trained heads per element with their measured quality; only one active model per element.
 
 Thread-safe: one connection per call, WAL mode (the watch loop and the web thread both write).
@@ -54,6 +56,7 @@ SCHEMA = [
         active INTEGER NOT NULL DEFAULT 0
     )""",
     "CREATE INDEX models_element ON models (element, active)",
+    "ALTER TABLE samples ADD COLUMN edited TEXT",
 ]
 
 
@@ -136,34 +139,63 @@ class Store:
         with self._db() as db:
             return [_sample(r) for r in db.execute(query + " ORDER BY id", args)]
 
+    def sample(self, sample_id: int) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM samples WHERE id = ?", (sample_id,)).fetchone()
+        return _sample(row) if row else None
+
+    def samples_by_id(self, ids: list[int]) -> list[dict]:
+        out: list[dict] = []
+        with self._db() as db:
+            for i in range(0, len(ids), 500):
+                part = ids[i : i + 500]
+                out += [
+                    _sample(r)
+                    for r in db.execute(
+                        f"SELECT * FROM samples WHERE id IN ({','.join('?' * len(part))})", part
+                    )
+                ]
+        return sorted(out, key=lambda s: s["id"])
+
     def exclude(self, sample_id: int, excluded: bool = True) -> None:
         with self._db() as db:
-            db.execute("UPDATE samples SET excluded = ? WHERE id = ?", (int(excluded), sample_id))
+            db.execute(
+                "UPDATE samples SET excluded = ?, edited = ? WHERE id = ?", (int(excluded), _now(), sample_id)
+            )
 
     def exclude_run_step(self, run: str, element: str, label: str) -> None:
         with self._db() as db:
             db.execute(
-                "UPDATE samples SET excluded = 1 WHERE run = ? AND element = ? AND label = ?",
-                (run, element, label),
+                "UPDATE samples SET excluded = 1, edited = ? WHERE run = ? AND element = ? AND label = ?",
+                (_now(), run, element, label),
             )
 
     def relabel(self, sample_id: int, label: str) -> None:
+        """The user gave the picture another label. The measured angle belonged to the old one: dropped."""
         with self._db() as db:
             db.execute(
-                "UPDATE samples SET label = ?, source = 'correction' WHERE id = ?", (str(label), sample_id)
+                "UPDATE samples SET label = ?, source = 'correction', angle = NULL, edited = ? WHERE id = ?",
+                (str(label), _now(), sample_id),
             )
 
     def set_correction(
-        self, element: str, label: str, image: str, frame: str | None = None, light: dict | None = None
+        self,
+        element: str,
+        label: str,
+        image: str,
+        frame: str | None = None,
+        light: dict | None = None,
+        source: str = "correction",
     ) -> int:
-        """A picture the user labelled (a detection was wrong, or confirmed): new, or the new label for it."""
+        """A picture the user labelled (source "correction": a detection was wrong, "confirmed": it was right): new,
+        or the new label for it."""
         with self._db() as db:
             db.execute(
                 "INSERT INTO samples (element, label, source, created, image, frame, light) "
-                "VALUES (?, ?, 'correction', ?, ?, ?, ?) "
-                "ON CONFLICT (element, image) DO UPDATE SET label = excluded.label, source = 'correction', "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (element, image) DO UPDATE SET label = excluded.label, source = excluded.source, "
                 "created = excluded.created, frame = excluded.frame, light = excluded.light, excluded = 0",
-                (element, str(label), _now(), image, frame, json.dumps(light)),
+                (element, str(label), source, _now(), image, frame, json.dumps(light)),
             )
             row = db.execute(
                 "SELECT id FROM samples WHERE element = ? AND image = ?", (element, image)

@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router";
 import clsx from "clsx";
-import { Camera, Clock, Eye, EyeOff, LoaderCircle, MessageSquareWarning, Moon, Sun, User, Volume2, VolumeX, Zap } from "lucide-react";
+import { Camera, Check, Clock, Eye, EyeOff, LoaderCircle, MessageSquareWarning, Moon, Sun, User, Volume2, VolumeX, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
+import { ConfirmSheet } from "../components/Confirm";
 import { CorrectSheet } from "../components/Correct";
 import { SourceTag } from "../components/Ml";
 import { Ceran, KnobPanel, OvenWindow } from "../components/Stove";
@@ -143,6 +144,7 @@ function StoveCard({ s }: { s: Status }) {
   }
   const held = [hob, oven].find((p) => p?.held && p.last_seen);
   const [correcting, setCorrecting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   // where the reading of this check comes from, per knob (model, painted line, none)
   const tags = Object.fromEntries(Object.keys(s.knobs ?? {}).map((name) => {
     const src = readingSource(s.knobs?.[name], s.mode);
@@ -153,11 +155,18 @@ function StoveCard({ s }: { s: Status }) {
       <Ceran levels={levels} since={since} />
       <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} tags={tags}
         lamps={Object.entries(stove?.lamps ?? {}).map(([name, l]) => ({ name, ...l, on: s.lamps?.[name]?.on }))} />
-      <button onClick={() => setCorrecting(true)}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm text-muted hover:text-ink">
-        <MessageSquareWarning className="size-4" />{t("ml.correct.open")}
-      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => setConfirming(true)}
+          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-good/40 text-sm text-good hover:bg-good/10">
+          <Check className="size-4" />{t("ml.confirm.open")}
+        </button>
+        <button onClick={() => setCorrecting(true)}
+          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-line text-sm text-muted hover:text-ink">
+          <MessageSquareWarning className="size-4" />{t("ml.correct.open")}
+        </button>
+      </div>
       {correcting && <CorrectSheet s={s} onClose={() => setCorrecting(false)} />}
+      {confirming && <ConfirmSheet onClose={() => setConfirming(false)} />}
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-3">
           {held && <p className="text-sm text-warm">{t("status.held", { time: clock(held.last_seen) })}</p>}

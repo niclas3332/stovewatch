@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Ban, Check, ChevronLeft, ChevronRight, Gauge, ImageOff, Undo2, X } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Gauge, ImageOff, Pencil, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MomentConfirm } from "../components/Confirm";
 import { HobMap } from "../components/HobMap";
 import { useElementName } from "../components/Ml";
 import { Badge, ErrorText, Loading } from "../components/ui";
@@ -349,6 +350,7 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
             </div>
           )}
 
+          <MomentConfirm key={m.start} start={m.start} />
           <p className="text-xs leading-relaxed text-faint">{t("history.moment.hint")}</p>
           {save.isError && <ErrorText error={save.error} />}
           <LearnedNote learned={learned} stove={stove} />
@@ -557,6 +559,13 @@ export default function History() {
                             <Gauge className="size-3.5" />{t("history.moment.detection")}
                           </button>
                         )}
+                      </div>
+                      <div className="flex flex-wrap items-start gap-2">
+                        <button onClick={() => setEditing(m.start)} title={t("history.moment.edit")}
+                          className="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm text-muted hover:text-ink">
+                          <Pencil className="size-4" />{t("history.moment.fix")}
+                        </button>
+                        <MomentConfirm start={m.start} className="min-w-0" />
                       </div>
                     </div>
                   </div>

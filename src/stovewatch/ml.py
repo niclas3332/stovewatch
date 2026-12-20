@@ -83,6 +83,7 @@ LAMP_HALF = 24  # px: lamp crop = square of 2 * LAMP_HALF around the lamp
 
 REFRESH_S = 300.0  # embed a knob again after this long even if its crop looks the same
 CHANGE_DIFF = 4.0  # mean grey difference of the 24 px thumbnails that counts as a changed crop
+MAX_WRONG = 1000  # wrong test readings kept per model (metrics["wrong_pred"])
 DEBOUNCE_S = 60.0  # training starts this long after the last request (several corrections in a row: one run)
 TRAIN_TIMEOUT_S = 6 * 3600
 
@@ -638,7 +639,10 @@ def evaluate(element: str, spec: dict, samples: list[dict], feats: Features, spl
                 {"label": s["label"], "pred": pred, "conf": conf, "light": sample_light(s), "id": s["id"]}
             )
     metrics = score(rows, spec["labels"], optimistic)
-    metrics["wrong"] = [r["id"] for r in rows if r["pred"] != r["label"]][:50]
+    wrong = [r for r in rows if r["pred"] != r["label"]]
+    metrics["wrong"] = [r["id"] for r in wrong][:50]
+    # what the test read on each wrong picture (training data page: "model disagrees"), id -> [label, confidence]
+    metrics["wrong_pred"] = {str(r["id"]): [r["pred"], round(r["conf"], 3)] for r in wrong[:MAX_WRONG]}
     return metrics
 
 
@@ -665,7 +669,7 @@ def _time(iso: str | None) -> datetime | None:
 
 
 def stale(store: Store, element: str, samples: list[dict] | None = None) -> bool:
-    """New or removed pictures since the last model of this element (or none yet)."""
+    """New, removed or relabelled pictures since the last model of this element (or none yet)."""
     samples = store.samples(element) if samples is None else samples
     models = store.models(element)
     if not samples:
@@ -674,8 +678,14 @@ def stale(store: Store, element: str, samples: list[dict] | None = None) -> bool
         return True
     last = models[0]
     newest = max((t for s in samples if (t := _time(s["created"]))), default=None)
+    # relabelled / taken back in: seconds resolution, a change in the same second as the model is not in it
+    edited = max((t for s in samples if (t := _time(s.get("edited")))), default=None)
     made = _time(last["created"])
-    return last["samples"] != len(samples) or bool(newest and made and newest > made)
+    return (
+        last["samples"] != len(samples)
+        or bool(newest and made and newest > made)
+        or bool(edited and made and edited >= made)
+    )
 
 
 def train_element(
@@ -1071,10 +1081,11 @@ def save_correction(
     light: dict | None,
     frame_rel: str | None = None,
     stamp: str | None = None,
+    source: str = "correction",
 ) -> int | None:
     """The element's crop of this frame as a training picture with the label the user gave:
     captures/corrections/<day>/<stamp>_<element>.png. Labelled again: the new label counts. None if the element
-    has no crop in this layout."""
+    has no crop in this layout. source: "correction" (the detection was wrong) or "confirmed" (it was right)."""
     crop = element_crop(frame, lay, element, shift)
     if crop is None or crop.size == 0:
         return None
@@ -1083,4 +1094,4 @@ def save_correction(
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{stamp}_{element.replace(':', '_')}.png"
     cv2.imwrite(str(path), crop)
-    return store.set_correction(element, label, str(path.relative_to(captures)), frame_rel, light)
+    return store.set_correction(element, label, str(path.relative_to(captures)), frame_rel, light, source)

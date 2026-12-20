@@ -415,3 +415,41 @@ export type MlState =
 
 /** Answer of PUT /api/history/label: training pictures cut from the moment's frame (null: ML off). */
 export type LearnedFromFix = { frame: string; added: string[]; skipped: Record<string, string> } | null;
+
+/** Answer of POST /api/ml/confirm and /api/history/confirm ("✓ correct"): training pictures saved with the read
+ * value (source "confirmed") and the parts left out with the reason. */
+export type ConfirmItem = { element: string; label: string | null; why?: string; sample?: number };
+export type ConfirmResult = {
+  dry_run?: boolean; // only what would be saved
+  saved: ConfirmItem[];
+  skipped: ConfirmItem[];
+  training: MlTraining | null;
+  light?: string | null;
+  frame?: string | null;
+};
+
+/** One training picture (GET /api/ml/samples). doubt: the active model's test read it wrong; model: what it read
+ * ([label, confidence], null if not stored). */
+export type MlSample = {
+  id: number;
+  element: string;
+  label: string;
+  source: string;
+  created: string;
+  light: string; // dark / medium / bright / very_bright / ir / unknown
+  panel: number | null;
+  run: string | null;
+  excluded: boolean;
+  has_frame: boolean;
+  image: string;
+  doubt: boolean;
+  model: [string, number] | null;
+};
+export type MlSamples = {
+  items: MlSample[];
+  total: number;
+  next: number | null; // offset of the next page
+  counts: Record<string, Record<string, number>>; // element -> label -> pictures (filters but element and label)
+  elements: Record<string, { labels: string[]; in_setup: boolean }>;
+  sources: string[];
+};

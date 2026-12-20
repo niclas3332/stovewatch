@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from stovewatch import ml as mlmod
 from stovewatch import stove as setups
 from stovewatch import vision
-from stovewatch.analyze import why
+from stovewatch.analyze import Thresholds, why
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.files import KINDS, FileIndex, select, summary
 from stovewatch.files import resolve as files_resolve
@@ -898,12 +898,18 @@ def frame_light(row: dict, frame: np.ndarray, lay: Layout) -> dict:
 
 
 def corrections_from_frame(
-    store: Store, captures: Path, lay: Layout, rel: str, wanted: dict[str, str], since: str | None
+    store: Store,
+    captures: Path,
+    lay: Layout,
+    rel: str,
+    wanted: dict[str, str],
+    since: str | None,
+    source: str = "correction",
 ) -> dict:
-    """Training pictures from a corrected history moment: the crop of every corrected knob in the frame of that
-    check, if the knob was seen clearly there (no hand, no person, row free) in a colour picture. Knobs no longer in
-    the correction lose their picture of this frame. since: time of the active setup (older frames: other
-    positions, not cut)."""
+    """Training pictures from a corrected (or confirmed) history moment: the crop of every corrected knob in the
+    frame of that check, if the knob was seen clearly there (no hand, no person, row free) in a colour picture.
+    Corrections: knobs no longer in the correction lose their picture of this frame. since: time of the active setup
+    (older frames: other positions, not cut). source: "correction" or "confirmed" (the moment was read right)."""
     day, _, file = rel.partition("/")
     row = log_row(captures, day, file[:15])
     out: dict = {"frame": rel, "added": [], "skipped": {}}
@@ -930,13 +936,115 @@ def corrections_from_frame(
             out["skipped"][name] = "not_clear"
         else:
             element = f"knob:{name}"
-            mlmod.save_correction(store, captures, frame, lay, element, label, shift, light, rel, file[:15])
+            mlmod.save_correction(
+                store, captures, frame, lay, element, label, shift, light, rel, file[:15], source
+            )
             kept.add(element)
             out["added"].append(name)
+    if source != "correction":
+        return out
     for old in store.corrections(rel):
         if old["element"].startswith("knob:") and old["element"] not in kept and not old["excluded"]:
             store.exclude(old["id"])
     return out
+
+
+def moment_knobs(lay: Layout, m: dict, plate_map: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Knob name -> position after a history moment (its own correction first, else what was detected), and the
+    knobs without a value (why). A plate knob never seen turned while the hob is off stands at its first position."""
+    state = m["state"]
+    fix = (m.get("label") or {}).get("fix") or {}
+    found = dict(state.get("levels") or {})
+    for key, kind in (("oven_temp", "temperature"), ("oven_mode", "mode")):
+        k = next((k for k in lay.knobs if knob_type(k) == kind), None)
+        if k and state.get(key) is not None:
+            found[k.name] = state[key]
+    found |= fix_knobs(lay, fix, plate_map)
+    wanted, skipped = {}, {}
+    for k in lay.knobs:
+        label = found.get(k.name)
+        if label is None and knob_type(k) == "plate" and state.get("hob_on") is False:
+            label = (knob_positions(k, lay) or [None])[0]
+        if label is None:
+            skipped[k.name] = "no_value"
+        else:
+            wanted[k.name] = str(label)
+    return wanted, skipped
+
+
+def knob_block(info: dict | None) -> str | None:
+    """Why the live picture of a knob cannot become a training picture (None: it can). Same rules as ml.knob_clear,
+    with the reason the status page shows (web/src/lib/ml.ts correctable)."""
+    if not info:
+        return "missing"
+    if info.get("person"):
+        return "person"
+    if info.get("present") is False or info.get("covered_by"):
+        return "covered"
+    if info.get("row_covered"):
+        return "row_covered"
+    if not mlmod.knob_clear(info):
+        return "covered"
+    return None
+
+
+# a lamp counts as clearly off / on in a confirmation only this far from the detection threshold (contrast)
+LAMP_SURE_OFF, LAMP_SURE_ON = 0.5, 2.0
+
+
+def lamp_block(info: dict | None, th: Thresholds) -> str | None:
+    """Why a lamp's on/off of this check is not certain enough to confirm (None: it is): unread (person in front),
+    contrast near the threshold, or the lamp model and the brightness rule disagree."""
+    if not info or info.get("on") is None:
+        return "person" if info else "missing"
+    contrast = info.get("contrast")
+    if contrast is None:
+        return "unsure"
+    if contrast <= th.lamp_contrast * LAMP_SURE_OFF:
+        seen = False
+    elif contrast >= th.lamp_contrast * LAMP_SURE_ON:
+        seen = True
+    else:
+        return "unsure"
+    return None if seen == info["on"] else "disagree"
+
+
+def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
+    """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}}}.
+    Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour picture with the stove in view."""
+    th = th or Thresholds()
+    save: dict[str, str] = {}
+    skipped: dict[str, dict] = {}
+    color = out.get("mode") == "color"
+    for k in lay.knobs:
+        element = f"knob:{k.name}"
+        info = (out.get("knobs") or {}).get(k.name)
+        level = (info or {}).get("level")
+        why_not = "not_color" if not color else knob_block(info)
+        if why_not is None and level is None:
+            why_not = "no_reading"
+        elif why_not is None and str(level) not in knob_positions(k, lay):
+            why_not = "unknown"
+        if why_not:
+            skipped[element] = {"why": why_not, "label": level}
+        else:
+            save[element] = str(level)
+    for name in lay.lamps:
+        element = f"lamp:{name}"
+        info = (out.get("lamps") or {}).get(name)
+        on = (info or {}).get("on")
+        label = None if on is None else "on" if on else "off"
+        if not color:
+            why_not = "not_color"
+        elif out.get("stove_visible") is False:
+            why_not = "hidden"
+        else:
+            why_not = lamp_block(info, th)
+        if why_not:
+            skipped[element] = {"why": why_not, "label": label}
+        else:
+            save[element] = str(label)
+    return {"save": save, "skipped": skipped}
 
 
 # -- diagnostics ---------------------------------------------------------------------------------------------
@@ -1304,26 +1412,72 @@ def create_app(
         set_moment_label(captures, start, fix, plates)
         learned = None
         if ml and store:
-            # the corrected (or confirmed) knob positions become training pictures, cut from the check's frame
-            at = [e for e in read_events(state_dir) if e["time"] == start]
-            found = confirmed_frame(at)
-            if not found:
-                day = _t(start).strftime("%Y%m%d")
-                name = photo_at(frame_times(captures, day), start)
-                found = (day, name) if name else None
-            if found:
+            # the corrected knob positions become training pictures, cut from the check's frame
+            rel = moment_frame_rel(start)
+            if rel:
                 active = store.active_setup()
                 learned = corrections_from_frame(
                     store,
                     captures,
                     calib.layout,
-                    f"{found[0]}/{found[1]}",
+                    rel,
                     fix_knobs(calib.layout, fix, plate_map()),
                     active["created"] if active else None,
                 )
                 if learned["added"] or fix == {}:
                     ml.trainer.request("correction")
         return {"start": start, "fix": fix, "plates": plates, "learned": learned}
+
+    def moment_frame_rel(start: str) -> str | None:
+        """captures-relative full frame of a moment: of the check that confirmed it, else the one saved right after."""
+        found = confirmed_frame([e for e in read_events(state_dir) if e["time"] == start])
+        if not found:
+            day = _t(start).strftime("%Y%m%d")
+            name = photo_at(frame_times(captures, day), start)
+            found = (day, name) if name else None
+        return f"{found[0]}/{found[1]}" if found else None
+
+    @app.post("/api/history/confirm")
+    async def moment_confirm(request: Request):
+        """The moment was read right: {"start": <its first event time>}. The knob positions after it (its own
+        correction first) become training pictures (source "confirmed"), cut from the frame of its check; knobs
+        not seen clearly there are skipped. Answer: saved [{element, label}], skipped [{element, label, why}]."""
+        if ml is None or store is None:
+            raise HTTPException(404, "ML is switched off")
+        body = await request.json()
+        start = body.get("start") if isinstance(body, dict) else None
+        if not isinstance(start, str) or start not in {e["time"] for e in read_events(state_dir)}:
+            raise HTTPException(404, "no event at this time")
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        _, moments = history_state(read_events(state_dir), read_wrong(state_dir), now)
+        m = next((m for m in moments if m["start"] == start), None)
+        if m is None:
+            raise HTTPException(404, "no such moment")
+        wanted, no_value = moment_knobs(calib.layout, m, plate_map())
+        skipped = [{"element": f"knob:{n}", "label": None, "why": w} for n, w in no_value.items()]
+        rel = moment_frame_rel(start)
+        if not rel:
+            skipped += [
+                {"element": f"knob:{n}", "label": lab, "why": "no_frame"} for n, lab in wanted.items()
+            ]
+            return {"start": start, "frame": None, "saved": [], "skipped": skipped, "training": None}
+        active = store.active_setup()
+        done = corrections_from_frame(
+            store, captures, calib.layout, rel, wanted, active["created"] if active else None, "confirmed"
+        )
+        saved = [{"element": f"knob:{n}", "label": wanted[n]} for n in done["added"]]
+        skipped += [
+            {"element": f"knob:{n}", "label": wanted[n], "why": w} for n, w in done["skipped"].items()
+        ]
+        if saved:
+            ml.trainer.request("confirm")
+        return {
+            "start": start,
+            "frame": rel,
+            "saved": saved,
+            "skipped": skipped,
+            "training": ml.trainer.state(),
+        }
 
     @app.get("/api/run")
     def run():
@@ -1608,6 +1762,243 @@ def create_app(
         )
         ml.trainer.request("correction")
         return {"sample": sample, "element": element, "label": label, "training": ml.trainer.state()}
+
+    @app.post("/api/ml/confirm")
+    async def ml_confirm(request: Request):
+        """The live picture is read right: {"source": "now", "dry_run"?: bool, "expect"?: {element: label}}. Every
+        knob seen clearly and every lamp whose on/off is certain becomes a training picture with the current reading
+        (source "confirmed"); training follows. dry_run: only say what would be saved. expect: what the page showed;
+        an element whose reading changed since then is skipped ("changed"). Answer: saved [{element, label}],
+        skipped [{element, label, why}]."""
+        if ml is None or store is None:
+            raise HTTPException(404, "ML is switched off")
+        body = await request.json()
+        if not isinstance(body, dict) or body.get("source", "now") != "now":
+            raise HTTPException(400, 'source must be "now"')
+        expect = body.get("expect")
+        if expect is not None and not (
+            isinstance(expect, dict) and all(isinstance(v, str) for v in expect.values())
+        ):
+            raise HTTPException(400, "expect must be an object element -> label")
+        with live.lock:
+            frame = None if live.frame is None else live.frame.copy()
+            out = dict(live.out or {})
+        if frame is None or not out:
+            raise HTTPException(409, "no picture from the camera yet")
+        plan = confirm_plan(out, calib.layout)
+        save = plan["save"]
+        skipped = [{"element": e, **v} for e, v in plan["skipped"].items()]
+        if expect is not None:
+            changed = {e for e, lab in save.items() if expect.get(e) != lab}
+            skipped += [{"element": e, "label": save[e], "why": "changed"} for e in sorted(changed)]
+            save = {e: lab for e, lab in save.items() if e not in changed}
+        if body.get("dry_run") or not save:
+            return {
+                "dry_run": bool(body.get("dry_run")),
+                "saved": [{"element": e, "label": lab} for e, lab in save.items()],
+                "skipped": skipped,
+                "training": ml.trainer.state(),
+                "light": light_text(out.get("light")),
+            }
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        d = captures / mlmod.CORRECTIONS / stamp[:8]
+        d.mkdir(parents=True, exist_ok=True)
+        full = d / f"{stamp}.jpg"
+        if not full.exists():
+            cv2.imwrite(str(full), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        panel = out.get("light")
+        light = {"mode": out.get("mode"), "panel": panel, "text": light_text(panel), "ir": out.get("ir_mode")}
+        saved = []
+        for element, label in save.items():
+            sid = mlmod.save_correction(
+                store,
+                captures,
+                frame,
+                calib.layout,
+                element,
+                label,
+                tuple(out.get("shift") or (0, 0)),
+                light,
+                str(full.relative_to(captures)),
+                stamp,
+                "confirmed",
+            )
+            if sid is None:
+                skipped.append({"element": element, "label": label, "why": "no_crop"})
+            else:
+                saved.append({"element": element, "label": label, "sample": sid})
+        if saved:
+            ml.trainer.request("confirm")
+        return {
+            "dry_run": False,
+            "saved": saved,
+            "skipped": skipped,
+            "training": ml.trainer.state(),
+            "light": light_text(panel),
+        }
+
+    # -- training data: every sample, to check and take out wrong ones ----------------------------------------
+
+    def sample_item(s: dict, doubt: dict[str, dict]) -> dict:
+        light = s.get("light") or {}
+        return {
+            "id": s["id"],
+            "element": s["element"],
+            "label": s["label"],
+            "source": s["source"],
+            "created": s["created"],
+            "light": mlmod.sample_light(s) or "unknown",
+            "panel": light.get("panel"),
+            "run": s.get("run"),
+            "excluded": s["excluded"],
+            "has_frame": bool(s.get("frame")),
+            "image": f"/api/ml/samples/{s['id']}/image",
+            # the active model's test read something else on this picture; model: [label, confidence] if stored
+            "doubt": s["id"] in doubt.get(s["element"], {}),
+            "model": doubt.get(s["element"], {}).get(s["id"]),
+        }
+
+    def doubts() -> dict[str, dict[int, list | None]]:
+        """element -> sample id -> what the active model's test read there (None: wrong, reading not stored)."""
+        out: dict[str, dict[int, list | None]] = {}
+        for element, m in store.active_models().items() if store else []:
+            metrics = m["metrics"] or {}
+            preds = metrics.get("wrong_pred") or {}
+            out[element] = {int(i): None for i in metrics.get("wrong") or []} | {
+                int(i): p for i, p in preds.items()
+            }
+        return out
+
+    SAMPLE_EXCLUDED = {"no": False, "yes": True, "all": None}
+
+    @app.get("/api/ml/samples")
+    def ml_samples(
+        element: str | None = None,
+        label: str | None = None,
+        source: str | None = None,
+        light: str | None = None,
+        excluded: str = "no",
+        doubt: bool = False,
+        offset: int = 0,
+        limit: int = 120,
+    ):
+        """Training pictures, newest first, one page (offset, limit). Filters: element, label, source, light (dark /
+        medium / bright / very_bright / ir / unknown), excluded (no / yes / all), doubt (only pictures the active
+        model's test read wrong). counts: element -> label -> pictures with every filter but element and label.
+        elements: element -> its labels (empty: not part of this setup) for changing a label."""
+        if store is None:
+            raise HTTPException(404, "no database")
+        if excluded not in SAMPLE_EXCLUDED:
+            raise HTTPException(400, "excluded must be no, yes or all")
+        want = SAMPLE_EXCLUDED[excluded]
+        doubt_ids = doubts()
+        rows = []
+        for s in store.samples(include_excluded=True):
+            if want is not None and s["excluded"] != want:
+                continue
+            if source and s["source"] != source:
+                continue
+            if light and (mlmod.sample_light(s) or "unknown") != light:
+                continue
+            if doubt and s["id"] not in doubt_ids.get(s["element"], {}):
+                continue
+            rows.append(s)
+        counts: dict[str, dict[str, int]] = {}
+        for s in rows:
+            per = counts.setdefault(s["element"], {})
+            per[s["label"]] = per.get(s["label"], 0) + 1
+        rows = [
+            s for s in rows if (not element or s["element"] == element) and (not label or s["label"] == label)
+        ]
+        rows.sort(key=lambda s: (s["created"] or "", s["id"]), reverse=True)
+        limit = max(1, min(limit, 500))
+        offset = max(0, offset)
+        page = rows[offset : offset + limit]
+        names = set(counts) | set(mlmod.elements_of(calib.layout))
+        elements = {}
+        for e in sorted(names):
+            spec = mlmod.element_spec(calib.layout, e)
+            elements[e] = {"labels": spec["labels"] if spec else [], "in_setup": spec is not None}
+        return {
+            "items": [sample_item(s, doubt_ids) for s in page],
+            "total": len(rows),
+            "next": offset + limit if offset + limit < len(rows) else None,
+            "counts": counts,
+            "elements": elements,
+            "sources": sorted({s["source"] for s in store.samples(include_excluded=True)}),
+        }
+
+    @app.get("/api/ml/samples/{sample_id}/image")
+    def ml_sample_image(sample_id: int, full: bool = False, w: int = 1600):
+        """The training picture (the crop the model sees); full=1: the whole frame it was cut from, if kept (else
+        the crop), scaled to width w."""
+        s = store.sample(sample_id) if store else None
+        if s is None:
+            raise HTTPException(404, "no such sample")
+        rel = s["frame"] if full and s.get("frame") else s["image"]
+        path = files_resolve(captures, rel)
+        suffix = path.suffix.lower() if path else ""
+        if not path or suffix not in IMAGE_TYPES:
+            raise HTTPException(404, "picture missing")
+        if suffix in (".jpg", ".jpeg") and rel != s["image"]:
+            return jpeg_response(path, max(64, min(w, 3840)))
+        return FileResponse(path, media_type=IMAGE_TYPES[suffix], headers={"Cache-Control": "max-age=86400"})
+
+    def change_samples(ids: list[int], body: dict) -> dict:
+        if store is None:
+            raise HTTPException(404, "no database")
+        excluded, label = body.get("excluded"), body.get("label")
+        if excluded is None and label is None:
+            raise HTTPException(400, "nothing to change: excluded and/or label")
+        if excluded is not None and not isinstance(excluded, bool):
+            raise HTTPException(400, "excluded must be true or false")
+        found = store.samples_by_id(ids)
+        missing = sorted(set(ids) - {s["id"] for s in found})
+        if missing:
+            raise HTTPException(404, f"no such sample: {missing[0]}")
+        if label is not None:
+            label = str(label)
+            for s in found:
+                spec = mlmod.element_spec(calib.layout, s["element"])
+                if spec is None:
+                    raise HTTPException(400, f"{s['element']} is not part of this setup")
+                if label not in spec["labels"]:
+                    raise HTTPException(400, f"label must be one of {', '.join(spec['labels'])}")
+        for s in found:
+            if label is not None and label != s["label"]:
+                store.relabel(s["id"], label)
+            if excluded is not None and excluded != s["excluded"]:
+                store.exclude(s["id"], excluded)
+        if ml:
+            ml.trainer.request("edit")  # pictures out, back in or relabelled: the models are out of date
+        doubt_ids = doubts()
+        return {
+            "items": [sample_item(s, doubt_ids) for s in store.samples_by_id(ids)],
+            "training": ml.trainer.state() if ml else None,
+        }
+
+    @app.patch("/api/ml/samples/{sample_id}")
+    async def ml_sample_change(sample_id: int, request: Request):
+        """Take a picture out of the training ({"excluded": true}, the file stays), back in (false), or give it
+        another label ({"label": ...}, one of the element's positions)."""
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be an object")
+        return change_samples([sample_id], body)
+
+    @app.patch("/api/ml/samples")
+    async def ml_samples_change(request: Request):
+        """The same for several pictures: {"ids": [...], "excluded"?: bool, "label"?: str}."""
+        body = await request.json()
+        ids = body.get("ids") if isinstance(body, dict) else None
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, int) for i in ids)
+            or len(ids) > 2000
+        ):
+            raise HTTPException(400, "ids must be a list of sample ids (at most 2000)")
+        return change_samples(list(dict.fromkeys(ids)), body)
 
     @app.get("/api/plugins")
     def plugin_list():
