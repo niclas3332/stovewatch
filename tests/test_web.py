@@ -760,3 +760,29 @@ def test_label_a_moment(scaled):
     bad = body | {"fix": {"levels": {"front_right": "12"}}}
     assert client.put("/api/history/label", json=bad).status_code == 400
     assert client.put("/api/history/label", json=body | {"start": "gestern"}).status_code == 404
+
+
+def test_on_and_off_of_one_part_are_separate_moments(setup):
+    """2026-12-20 16:54:21/23: "hob on" and "hob off" two seconds apart were shown as one entry. Each now gets its own
+    moment; old events get their signals from the log line of the check that saw them."""
+    client, _, state, captures = setup
+    on, off = "2026-12-20T16:54:21+01:00", "2026-12-20T16:54:23+01:00"
+    _write_events(
+        state,
+        [
+            {"time": on, "event": "hob_on"},
+            {"time": off, "event": "hob_off", "since": on, "minutes": 0},
+        ],
+    )
+    d = captures / "20261220"
+    d.mkdir(parents=True)
+    lines = [
+        {"time": on, "lamps": {"hob": {"on": False}}, "knobs": {"hob_4": {"state": "turned", "level": "0"}}},
+        {"time": off, "lamps": {"hob": {"on": False}}, "knobs": {"hob_4": {"state": "zero", "level": "0"}}},
+    ]
+    (d / "log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines))
+    login(client)
+    moments = client.get("/api/history?day=2026-12-20").json()["moments"]
+    assert [[e["event"] for e in m["events"]] for m in moments] == [["hob_off"], ["hob_on"]]
+    assert moments[1]["events"][0]["why"] == ["notch:hob_4"]
+    assert moments[0]["events"][0]["why"] == ["lamp_off", "knobs_zero"]

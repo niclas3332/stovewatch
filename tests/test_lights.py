@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from stovewatch.analyze import part_on
+from stovewatch.analyze import part_on, why
 from stovewatch.layout import Calibration, Knob, Lamp, Layout, load_layout
 
 KNOBS = [
@@ -139,3 +139,16 @@ def test_old_calibration_file_still_loads(tmp_path):
     assert loaded.lamps == {"hob": Lamp((3485, 1392), ["hob"]), "oven": Lamp((3010, 1427), ["oven"])}
     assert loaded.window_shows == "on"
     assert Calibration.load(tmp_path / "calibration.json").layout.oven_window == (0, 20, 10, 30)
+
+
+def test_why_follows_the_configured_lights():
+    """Reasons name what was seen: a heating lamp that is dark is no reason for "off", a named lamp counts."""
+    lamps = {"red": Lamp((1, 1), ["hob"]), "heat": Lamp((2, 2), ["oven"], shows="heating")}
+    c = Calibration(layout=layout(lamps))
+    turned = knobs(hob_1="turned") | {"hob_1": {"state": "turned", "level": "3"}}
+    assert why("hob", True, c, lit(red=True), {}, turned) == ["lamp", "knob:hob_1:3"]
+    assert why("hob", True, c, lit(red=False), {}, knobs(hob_2="turned")) == ["notch:hob_2"]
+    assert why("oven", False, c, lit(heat=False), {"lit": False}, knobs()) == ["window_dark", "knobs_zero"]
+    no_window = Calibration(layout=layout(lamps, window=False))
+    assert why("oven", False, no_window, lit(heat=False), {}, knobs()) == ["knobs_zero"]
+    assert why("hob", None, c, {}, {}, knobs()) == []

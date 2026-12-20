@@ -10,10 +10,13 @@ last state that was actually seen and only changes it on a new clear observation
 so "hob on 5 -> someone stands in front -> walks away -> still on 5" stays one session with one start time.
 Every change is returned as an event and appended to events.jsonl. The state survives a restart.
 
-A change seen only on a shaky check (someone in front, knobs partly covered, stove hidden, panel position unsure)
-counts once the next check that can tell shows the same value; it then gets the time of the first sighting.
-Changes on clear checks count at once. (2026-12-20: single frames with a person in front read hob 5 as 6 and 7
-and the oven temperature as max.)
+Every change (on/off, level, oven temperature and function) counts only once the next check that can tell shows
+the same value; it then gets the time of the first sighting. While a change waits, the watch loop checks again at
+once (fast mode). Only the very first value (nothing known yet) counts at once.
+(2026-12-20: single frames read hob 5 as 6 and 7 with a person in front; and three times a single overexposed
+frame right after the kitchen light went on gave "hob on, oven on" followed by "off" two seconds later.)
+
+on/off events carry "why": the signals of the first sighting (see analyze.why).
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ from pathlib import Path
 from stovewatch.analyze import Status
 
 HOB_KNOBS = ("hob_1", "hob_2", "hob_3", "hob_4")
-SHAKY = {"person_in_front", "knobs_covered", "camera_moved", "stove_not_visible", "stove_covered"}
 
 
 def _empty_part() -> dict:
@@ -42,7 +44,7 @@ class Tracker:
             "hob": _empty_part() | {"levels": dict.fromkeys(HOB_KNOBS), "level_since": {}},
             "oven": _empty_part() | {"temp": None, "mode": None, "temp_since": None, "mode_since": None},
         }
-        self.pending: dict[str, tuple[object, str]] = {}  # key -> (value, time) seen once on a shaky check
+        self.pending: dict[str, tuple[object, str, list]] = {}  # key -> (value, time, why) seen once, waits
         self._saved: str | None = None  # last written state without last_seen
         self._saved_at = 0.0
         path = state_dir / "tracker.json" if state_dir else None
@@ -65,17 +67,18 @@ class Tracker:
         now = now or (status.time if status else datetime.now().astimezone().isoformat(timespec="seconds"))
         events: list[dict] = []
         hob, oven = self.state["hob"], self.state["oven"]
-        shaky = status is not None and (not status.stove_visible or bool(SHAKY & set(status.issues)))
+        why = status.why if status else {}
 
-        self._onoff("hob", status.hob_on if status else None, now, events, shaky)
-        self._onoff("oven", status.oven_on if status else None, now, events, shaky)
+        self._onoff("hob", status.hob_on if status else None, now, events, why.get("hob", []))
+        self._onoff("oven", status.oven_on if status else None, now, events, why.get("oven", []))
 
         knobs = status.knobs if status else {}
         for name in HOB_KNOBS:
             level = knobs.get(name, {}).get("level")
             old = hob["levels"].get(name)
-            at = self._change(f"level:{name}", old, level, now, shaky)
-            if at:
+            change = self._change(f"level:{name}", old, level, now)
+            if change:
+                at = change[0]
                 hob["levels"][name] = level
                 hob["level_since"][name] = at
                 if old is not None:
@@ -83,8 +86,9 @@ class Tracker:
         for key, knob in (("temp", "oven_temp"), ("mode", "oven_function")):
             value = knobs.get(knob, {}).get("level")
             old = oven[key]
-            at = self._change(f"oven:{key}", old, value, now, shaky)
-            if at:
+            change = self._change(f"oven:{key}", old, value, now)
+            if change:
+                at = change[0]
                 oven[key] = value
                 oven[f"{key}_since"] = at
                 if old is not None:
@@ -93,40 +97,42 @@ class Tracker:
         self._save(events)
         return self.summary(now), events
 
-    def _change(self, key: str, old, value, now: str, shaky: bool) -> str | None:
-        """Time of the change if `value` (a new reading) counts now, else None.
+    def _change(self, key: str, old, value, now: str, why: list | None = None) -> tuple[str, list] | None:
+        """(time, why) of the first sighting if `value` (a new reading) counts now, else None.
 
-        Not readable (None): nothing changes, a pending reading waits. Same as before: a pending reading was wrong.
+        Not readable (None): nothing changes, a waiting reading keeps waiting. Same as before: the waiting reading
+        was wrong. A different new value replaces the waiting one.
         """
         if value is None:
             return None
         if value == old:
             self.pending.pop(key, None)
             return None
+        if old is None:
+            return now, why or []  # nothing known yet
         first = self.pending.pop(key, None)
         if first and first[0] == value:
-            return first[1]
-        if shaky:
-            self.pending[key] = (value, now)
-            return None
-        return now
+            return first[1], first[2]
+        self.pending[key] = (value, now, why or [])
+        return None
 
-    def _onoff(self, part: str, seen: bool | None, now: str, events: list[dict], shaky: bool = False) -> None:
+    def _onoff(self, part: str, seen: bool | None, now: str, events: list[dict], why: list) -> None:
         s = self.state[part]
         if seen is None:
             s["held"] = True
             return
-        at = self._change(part, s["on"], seen, now, shaky)
-        if seen != s["on"] and not at:
-            s["held"] = True  # seen once on a shaky check: wait for the next one
+        change = self._change(part, s["on"], seen, now, why)
+        if seen != s["on"] and not change:
+            s["held"] = True  # seen once: wait for the next check
             return
         s["held"] = False
         s["last_seen"] = now
-        if not at:
+        if not change:
             return
+        at, first_why = change
         if seen and s["on"] is not True:
             s["since"] = at
-            events.append({"time": at, "event": f"{part}_on"})
+            events.append({"time": at, "event": f"{part}_on", "why": first_why})
         elif not seen and s["on"] is True:
             events.append(
                 {
@@ -134,6 +140,7 @@ class Tracker:
                     "event": f"{part}_off",
                     "since": s["since"],
                     "minutes": _minutes(s["since"], at),
+                    "why": first_why,
                 }
             )
             s["since"] = None

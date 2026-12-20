@@ -48,6 +48,28 @@ export function useEventText() {
   };
 }
 
+/** Why an on/off event was detected: "indicator lamp lit, front left at 5". */
+export function useWhyText() {
+  const { t } = useTranslation();
+  const stove = useStove().data;
+  const knob = (name: string) => {
+    const plate = plateOf(stove, name);
+    return plate ? capitalize(t(`plate.${plate}`)) : t(`history.why.${name}`, { defaultValue: name });
+  };
+  return (e: HistoryEvent) => {
+    if (!e.why) return null;
+    if (!e.why.length) return t("history.why.none");
+    return e.why
+      .map((w) => {
+        const [kind, name, level] = w.split(":");
+        if (kind === "knob") return t("history.why.knob", { knob: knob(name), level: name === "oven_function" ? t(`ovenMode.${level}`, { defaultValue: level }) : level });
+        if (kind === "notch") return t("history.why.notch", { knob: knob(name) });
+        return t(`history.why.${kind}`, { defaultValue: kind });
+      })
+      .join(", ");
+  };
+}
+
 const frameUrl = (file: string, opts: { w?: number; panel?: boolean } = {}) => {
   const q = new URLSearchParams();
   if (opts.w) q.set("w", String(opts.w));
@@ -163,6 +185,7 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
 }) {
   const { t } = useTranslation();
   const text = useEventText();
+  const whyText = useWhyText();
   const qc = useQueryClient();
   const [label, setLabel] = useState<MomentLabel>({ fix: m.label?.fix ?? {}, plates: m.label?.plates ?? {} });
   const [plate, setPlate] = useState<PlateName | null>(null);
@@ -257,7 +280,12 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
             <div>
               <div className="font-display text-xl font-semibold">{t("history.moment.title", { time: clockSeconds(m.start) })}</div>
               <ul className="mt-1 space-y-0.5 text-sm text-muted">
-                {m.events.map((e, i) => <li key={i} className={clsx(e.hidden && "line-through opacity-60")}>{text(e)}</li>)}
+                {m.events.map((e, i) => (
+                  <li key={i} className={clsx(e.hidden && "line-through opacity-60")}>
+                    {text(e)}
+                    {whyText(e) && <span className="text-faint"> ({whyText(e)})</span>}
+                  </li>
+                ))}
               </ul>
             </div>
             <button onClick={onClose} aria-label={t("history.close")} className="text-muted hover:text-ink"><X /></button>
@@ -368,6 +396,7 @@ export default function History() {
     refetchInterval: 30_000,
   });
   const text = useEventText();
+  const whyText = useWhyText();
   const stove = useStove().data;
   const qc = useQueryClient();
   const markWrong = useMutation({
@@ -482,6 +511,13 @@ export default function History() {
                           );
                         })}
                       </ul>
+                      {m.events.some((e) => e.why) && (
+                        <ul className="space-y-0.5 text-xs text-muted">
+                          {m.events.filter((e) => e.why).map((e, i) => (
+                            <li key={i}><span className="text-faint">{t("history.why.title")} {text(e)}:</span> {whyText(e)}</li>
+                          ))}
+                        </ul>
+                      )}
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         {ovenOn && (
                           <Badge tone="warm">

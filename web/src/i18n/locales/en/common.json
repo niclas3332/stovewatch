@@ -147,6 +147,19 @@
       "reset": "Remove correction",
       "previous": "Earlier moment",
       "next": "Later moment"
+    },
+    "why": {
+      "title": "Reason",
+      "lamp": "indicator lamp lit",
+      "window": "oven light on",
+      "knob": "{{knob}} at {{level}}",
+      "notch": "{{knob}} looked turned (only the notch, the line does not confirm it)",
+      "lamp_off": "indicator lamp off",
+      "window_dark": "oven light off",
+      "knobs_zero": "every knob at 0",
+      "oven_function": "function knob",
+      "oven_temp": "temperature knob",
+      "none": "not recorded"
     }
   },
   "cooking": {

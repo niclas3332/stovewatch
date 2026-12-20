@@ -24,10 +24,16 @@ def t(minute: int) -> str:
     return f"2026-12-20T18:{minute:02d}:00+01:00"
 
 
+def twice(tr: Tracker, s: Status):
+    """A change counts once a second check shows it too (it keeps the time of the first one)."""
+    assert tr.update(s)[1] == [] or s.hob_on is None
+    return tr.update(s)
+
+
 def test_person_in_front_keeps_the_session(tmp_path):
     tr = Tracker(tmp_path)
     tr.update(status(t(0), False, "0"))
-    summary, events = tr.update(status(t(1), True, "5"))
+    summary, events = twice(tr, status(t(1), True, "5"))
     assert [e["event"] for e in events] == ["hob_on", "level"]
     assert summary["hob"]["since"] == t(1)
 
@@ -62,7 +68,7 @@ def test_level_changed_while_hidden_is_reported_when_seen(tmp_path):
     tr = Tracker(tmp_path)
     tr.update(status(t(0), True, "5"))
     tr.update(status(t(1), None))
-    summary, events = tr.update(status(t(2), True, "2"))
+    summary, events = twice(tr, status(t(2), True, "2"))
     assert events == [{"time": t(2), "event": "level", "knob": "hob_4", "from": "5", "to": "2"}]
     assert summary["hob"]["since"] == t(0)
     assert summary["hob"]["level"] == "2"
@@ -72,8 +78,8 @@ def test_off_only_when_seen_off_and_logged(tmp_path):
     tr = Tracker(tmp_path)
     tr.update(status(t(0), True, "5"))
     tr.update(status(t(10), None))
-    summary, events = tr.update(status(t(25), False, "0"))
-    assert events[0] == {"time": t(25), "event": "hob_off", "since": t(0), "minutes": 25}
+    summary, events = twice(tr, status(t(25), False, "0"))
+    assert events[0] == {"time": t(25), "event": "hob_off", "since": t(0), "minutes": 25, "why": []}
     assert summary["hob"]["on"] is False
     assert summary["hob"]["since"] is None
     log = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
@@ -141,8 +147,35 @@ def test_single_shaky_oven_on_is_no_session(tmp_path):
     assert events == [] and summary["oven"]["on"] is False
 
 
-def test_clear_reading_counts_at_once(tmp_path):
+def test_clear_reading_needs_a_second_check(tmp_path):
     tr = Tracker(tmp_path)
     tr.update(status(sec(0), True, "5"))
     _, events = tr.update(status(sec(10), True, "7"))
-    assert [e["to"] for e in events] == ["7"]
+    assert events == []
+    assert tr.pending  # the watch loop checks again at once
+    _, events = tr.update(status(sec(11), True, "7"))
+    assert [(e["time"], e["to"]) for e in events] == [(sec(10), "7")]
+
+
+def test_single_overexposed_frame_is_no_session(tmp_path):
+    """2026-12-20 16:54:21: kitchen light switched on, one overexposed frame made the notches look turned
+    (hob and oven "on"), the next check two seconds later saw everything off."""
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), False, "0"))
+    bright = status(sec(21), True, "0", oven_on=True)
+    bright.why = {"hob": ["notch:hob_1", "notch:hob_3"], "oven": ["notch:oven_function"]}
+    _, events = tr.update(bright)
+    assert events == []
+    summary, events = tr.update(status(sec(23), False, "0"))
+    assert events == [] and not tr.pending
+    assert summary["hob"]["on"] is False and summary["oven"]["on"] is False
+
+
+def test_on_event_carries_the_signals_of_the_first_sighting(tmp_path):
+    tr = Tracker(tmp_path)
+    tr.update(status(sec(0), False, "0"))
+    first = status(sec(10), True, "3")
+    first.why = {"hob": ["lamp", "knob:hob_4:3"], "oven": []}
+    tr.update(first)
+    _, events = tr.update(status(sec(11), True, "3"))
+    assert events[0] == {"time": sec(10), "event": "hob_on", "why": ["lamp", "knob:hob_4:3"]}
