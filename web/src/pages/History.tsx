@@ -6,9 +6,11 @@ import { useTranslation } from "react-i18next";
 import { ErrorText, Loading } from "../components/ui";
 import { api, type History as HistoryData, type HistoryEvent, type Session } from "../lib/api";
 import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
+import { plateOf, useStove } from "../lib/stove";
 
 export function useEventText() {
   const { t } = useTranslation();
+  const stove = useStove().data;
   const mode = (v?: string) => (v ? t(`ovenMode.${v}`, { defaultValue: v }) : "–");
   return (e: HistoryEvent) => {
     switch (e.event) {
@@ -16,7 +18,11 @@ export function useEventText() {
       case "oven_off":
         return t(`history.event.${e.event}`, { duration: duration(e.minutes) });
       case "level":
-        return t("history.event.level", { n: e.knob?.slice(-1), from: e.from, to: e.to });
+        return t("history.event.level", {
+          plate: plateOf(stove, e.knob) ? t(`plate.${plateOf(stove, e.knob)}`) : e.knob,
+          from: e.from,
+          to: e.to,
+        });
       case "oven_temp":
         return t("history.event.oven_temp", { from: e.from, to: e.to });
       case "oven_mode":

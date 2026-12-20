@@ -10,6 +10,8 @@ from dataclasses import dataclass
 
 import paho.mqtt.client as mqtt
 
+from stovewatch.layout import PLATE_NAMES, PLATES
+
 BASE = "stovewatch"
 STATE_TOPIC = f"{BASE}/state"
 EVENT_TOPIC = f"{BASE}/event"
@@ -77,14 +79,15 @@ ENTITIES: dict[str, tuple[str, str, str, dict]] = {
         "Kochfeld höchste Stufe",
         {"val_tpl": _value("value_json.hob.level")},
     ),
+    # ids stay hob_<n>_level (entity ids in HA hang on them); the names say which plate the knob switches
     **{
-        f"hob_{i}_level": (
+        f"{knob}_level": (
             "sensor",
-            f"Hob knob {i} level",
-            f"Kochfeld Knopf {i} Stufe",
-            {"val_tpl": _value(f"value_json.hob.levels.hob_{i}")},
+            f"Hob {PLATE_NAMES[plate][0]} level",
+            f"Kochfeld {PLATE_NAMES[plate][1]} Stufe",
+            {"val_tpl": _value(f"value_json.hob.levels.{knob}")},
         )
-        for i in range(1, 5)
+        for knob, plate in PLATES.items()
     },
     "oven": (
         "binary_sensor",

@@ -30,11 +30,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from stovewatch import vision
-from stovewatch.layout import Calibration
+from stovewatch.layout import PLATES, Calibration
 
 COOKIE = "stovewatch_session"
 SESSION_DAYS = 30
-LABELS = ("ok", "smoke", "burnt", "boiling_over")
+LABELS = ("ok", "smoke", "burnt", "boiling_over")  # state of the whole photo, or of one plate
+VESSELS = ("none", "pot", "pot_lid", "pan", "other")  # what stands on a plate (none = empty plate)
 DAY_RE = re.compile(r"^\d{8}$")
 FILE_RE = re.compile(r"^\d{8}-\d{6}\.jpg$")
 MAX_FAILURES = 5  # failed logins per client before a pause
@@ -156,9 +157,42 @@ def _read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def _labels(day_dir: Path) -> dict[str, str]:
+def _labels(day_dir: Path) -> dict[str, dict]:
+    """file -> {"label": photo label, "plates": {plate: {"vessel": ..., "state": ...}}}.
+
+    Older files stored only the photo label as a string.
+    """
     path = day_dir / "labels.json"
-    return json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text()) if path.exists() else {}
+    return {f: {"label": v} if isinstance(v, str) else v for f, v in data.items()}
+
+
+def _save_labels(day_dir: Path, labels: dict[str, dict]) -> None:
+    labels = {f: e for f, e in labels.items() if e.get("label") or e.get("plates")}
+    tmp = day_dir / "labels.json.tmp"
+    tmp.write_text(json.dumps(labels, indent=1, sort_keys=True))
+    tmp.replace(day_dir / "labels.json")
+
+
+def check_plates(plates: object) -> dict[str, dict]:
+    """Validated plate entries; raises ValueError with a readable reason."""
+    if not isinstance(plates, dict):
+        raise ValueError("plates must be an object")
+    out = {}
+    for plate, entry in plates.items():
+        if plate not in PLATES.values():
+            raise ValueError(f"unknown plate {plate!r}")
+        if not isinstance(entry, dict) or set(entry) - {"vessel", "state"}:
+            raise ValueError(f"{plate}: only vessel and state are allowed")
+        vessel, state = entry.get("vessel"), entry.get("state")
+        if vessel is not None and vessel not in VESSELS:
+            raise ValueError(f"{plate}: vessel must be one of {', '.join(VESSELS)}")
+        if state is not None and state not in LABELS:
+            raise ValueError(f"{plate}: state must be one of {', '.join(LABELS)}")
+        clean = {k: v for k, v in (("vessel", vessel), ("state", state)) if v is not None}
+        if clean:
+            out[plate] = clean
+    return out
 
 
 def frame_times(captures: Path, day: str) -> list[tuple[datetime, str]]:
@@ -209,7 +243,7 @@ def cooking_days(captures: Path) -> list[dict]:
     days = []
     for d in sorted((p for p in root.iterdir() if p.is_dir() and DAY_RE.match(p.name)), reverse=True):
         count = sum(1 for f in d.iterdir() if FILE_RE.match(f.name))
-        days.append({"day": d.name, "count": count, "labeled": len(_labels(d))})
+        days.append({"day": d.name, "count": count, "labeled": len(_labels(d))})  # entries are never empty
     return days
 
 
@@ -218,20 +252,26 @@ def cooking_day(captures: Path, day: str) -> list[dict]:
     labels = _labels(d)
     rows = [r for r in _read_jsonl(d / "log.jsonl") if (d / r.get("file", "")).exists()]
     for r in rows:
-        r["label"] = labels.get(r["file"])
+        entry = labels.get(r["file"], {})
+        r["label"] = entry.get("label")
+        r["plates"] = entry.get("plates", {})
     return rows
 
 
 def set_label(captures: Path, day: str, file: str, label: str | None) -> None:
     d = captures / "cooking" / day
     labels = _labels(d)
-    if label is None:
-        labels.pop(file, None)
-    else:
-        labels[file] = label
-    tmp = d / "labels.json.tmp"
-    tmp.write_text(json.dumps(labels, indent=1, sort_keys=True))
-    tmp.replace(d / "labels.json")
+    labels.setdefault(file, {})["label"] = label
+    _save_labels(d, labels)
+
+
+def set_plates(captures: Path, day: str, files: list[str], plates: dict[str, dict]) -> None:
+    """Same plates (vessels and states) for several photos, e.g. a whole stretch of one cooking session."""
+    d = captures / "cooking" / day
+    labels = _labels(d)
+    for f in files:
+        labels.setdefault(f, {})["plates"] = plates
+    _save_labels(d, labels)
 
 
 # -- diagnostics ---------------------------------------------------------------------------------------------
@@ -421,6 +461,11 @@ def create_app(
             }
         return {"days": days}
 
+    @app.get("/api/stove")
+    def stove():
+        """Fixed facts about the stove for the UI: knob -> plate, and the choices for the photo labels."""
+        return {"plates": PLATES, "vessels": VESSELS, "labels": LABELS}
+
     @app.get("/api/cooking")
     def cooking():
         return {"days": cooking_days(captures), "labels": LABELS}
@@ -465,6 +510,27 @@ def create_app(
             raise HTTPException(400, f"label must be one of {', '.join(LABELS)} or null")
         set_label(captures, day, file, label)
         return {"file": file, "label": label}
+
+    @app.put("/api/cooking/{day}/plates")
+    async def cooking_plates(day: str, request: Request):
+        d = _day_dir(day)
+        body = await request.json()
+        files = body.get("files")
+        if (
+            not isinstance(files, list)
+            or not files
+            or not all(isinstance(f, str) and FILE_RE.match(f) for f in files)
+        ):
+            raise HTTPException(400, "files must be a list of photo names")
+        missing = [f for f in files if not (d / f).exists()]
+        if missing:
+            raise HTTPException(404, f"no such picture: {missing[0]}")
+        try:
+            plates = check_plates(body.get("plates"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        set_plates(captures, day, files, plates)
+        return {"files": files, "plates": plates}
 
     @app.get("/api/diagnostics")
     def diagnostics():

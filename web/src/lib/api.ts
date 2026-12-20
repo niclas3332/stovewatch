@@ -113,7 +113,16 @@ export type CookingPhoto = {
   person: boolean | null;
   issues: string[];
   label: string | null;
+  plates: Plates;
 };
+
+/** What stands on a plate and how it looks; both optional. */
+export type PlateEntry = { vessel?: string; state?: string };
+export type Plates = Partial<Record<PlateName, PlateEntry>>;
+export type PlateName = "front_left" | "back_left" | "back_right" | "front_right";
+
+/** Fixed facts about the stove (GET /api/stove). */
+export type Stove = { plates: Record<string, PlateName>; vessels: string[]; labels: string[] };
 
 export type Diagnostics = {
   uptime_s: number;

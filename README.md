@@ -108,7 +108,8 @@ The state (`data/state/tracker.json`) survives a restart.
 Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/event` (one message per change),
 `stovewatch/photo` (JPEG of the stove, retained; with every report, in fast mode every `--photo-interval` s = camera entity),
 `stovewatch/status` (`online` / `offline`, last will), `homeassistant/device/stovewatch/config` (device discovery).
-Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per hob knob, oven on,
+Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per plate (named by
+position, see `PLATES` in `layout.py`), oven on,
 oven on since, oven temperature knob, oven mode, state only held, person in view, stove visible, camera moved,
 no picture, camera connectivity, picture mode, issues, last check. Hob and oven entities come from the session
 tracker, so they keep their value while the stove is hidden. `null` values show as "unknown". The service works the same without the motion sensor; it then
@@ -126,11 +127,17 @@ every change at once and otherwise once per `--interval`; events always at once.
 Login: the camera user and password (`USERNAME_CAM` / `PASSWORD_CAM`); after 5 wrong tries the IP is locked for
 60 s. The session cookie is signed with a key in `data/state/web_secret` and lasts 30 days. Pages:
 
-- **Status**: current stove photo, hob/oven on, since when, level per knob, camera state
+- **Status**: current stove photo, hob/oven on, since when, level per plate (laid out like the hob), camera state
 - **History**: sessions per day (on → off with every setting change) and all events, each with the frame saved
   by that check (`captures/<day>/`, needs `--save`; click for the full frame and the detection crop)
-- **Cooking photos**: photos from `captures/cooking/`, label them (`ok`, `smoke`, `burnt`, `boiling_over`; keys 1-4)
-  for training; labels go to `captures/cooking/<day>/labels.json`
+- **Cooking photos**: photos from `captures/cooking/`, labelled for training in `captures/cooking/<day>/labels.json`:
+  - per plate (front/back, left/right; knob → plate in `PLATES`, `layout.py`): what stands on it (`none`, `pot`,
+    `pot_lid`, `pan`, `other`) and its state (`ok`, `smoke`, `burnt`, `boiling_over`), also for plates that are off
+  - for the whole photo: the same four states (keys 1-4)
+  - "like previous photo" (V) and "copy to the next photos" (up to the next photo with own entries or a break of more
+    than 5 min), so only the moments where something changes need entries
+  - keys: Q W A S pick the plate (they sit like the plates), N T D P O pick the vessel
+  - format: `{"<file>": {"label": "smoke", "plates": {"front_right": {"vessel": "pan", "state": "burnt"}}}}`
 - **Diagnostics**: detection overlay (knob circles, painted line, level), lamp values, storage use
 
 Frontend: React + Vite + Tailwind in `web/`, German and English (`web/src/i18n/locales`).

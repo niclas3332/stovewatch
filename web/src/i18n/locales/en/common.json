@@ -39,7 +39,6 @@
     "oven": "Oven",
     "camera": "Camera",
     "highest": "Highest level",
-    "knob": "Knob {{n}}",
     "temperature": "Temperature",
     "mode": "Mode",
     "held": "not visible right now, last seen at {{time}}",
@@ -49,7 +48,8 @@
     "fast": "Fast mode",
     "issues": "Issues",
     "cameraState": "Camera state",
-    "offline": "Camera not reachable"
+    "offline": "Camera not reachable",
+    "plateLevel": "Level"
   },
   "camera": {
     "in_place": "in place",
@@ -90,7 +90,7 @@
       "hob_off": "Hob off (ran {{duration}})",
       "oven_on": "Oven on",
       "oven_off": "Oven off (ran {{duration}})",
-      "level": "Hob knob {{n}}: level {{from}} → {{to}}",
+      "level": "Hob {{plate}}: level {{from}} → {{to}}",
       "oven_temp": "Oven temperature: {{from}} → {{to}}",
       "oven_mode": "Oven mode: {{from}} → {{to}}"
     },
@@ -108,15 +108,29 @@
     "labeled": "{{count}} labelled",
     "onlyUnlabeled": "Only unlabelled",
     "back": "Back",
-    "keys": "Keys: 1–4 label, 0 remove, ← → browse, Esc close",
-    "settings": "Settings",
+    "keys": "Keys: Q W A S pick plate · N T D P O vessel · 1–4 whole photo, 0 remove · V like previous · ← → browse · Esc",
     "clear": "Remove label",
     "label": {
       "ok": "All good",
       "smoke": "Smoke / too hot",
       "burnt": "Burnt",
       "boiling_over": "Boiling over"
-    }
+    },
+    "hob": "Hob from above",
+    "pick": "Tap a plate to enter what stands on it.",
+    "vessel": "What stands on it",
+    "state": "State of the plate",
+    "noState": "not set",
+    "removePlate": "Clear plate",
+    "photoLabel": "Whole photo",
+    "copyPrevious": "Like previous photo",
+    "noPrevious": "No earlier photo with plates",
+    "applyFollowing_one": "Copy to the next photo",
+    "applyFollowing_other": "Copy to the next {{count}} photos",
+    "applyHint": "up to the next photo with its own entries or a break of more than 5 min",
+    "level": "Level {{n}}",
+    "oven": "Oven",
+    "applyFollowing_zero": "No following photos without entries"
   },
   "diag": {
     "overlay": "Detection",
@@ -148,5 +162,25 @@
     "measured": "measured {{time}}",
     "uptime": "Service running for",
     "failures": "Failed camera grabs"
+  },
+  "plate": {
+    "front_left": "front left",
+    "back_left": "back left",
+    "back_right": "back right",
+    "front_right": "front right"
+  },
+  "vessel": {
+    "none": "nothing",
+    "pot": "Pot",
+    "pot_lid": "Pot with lid",
+    "pan": "Pan",
+    "other": "Other"
+  },
+  "vesselShort": {
+    "none": "empty",
+    "pot": "Pot",
+    "pot_lid": "Pot + lid",
+    "pan": "Pan",
+    "other": "Other"
   }
 }

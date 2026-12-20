@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Card, ErrorText, Loading, OnOff, Row } from "../components/ui";
 import { api, type Status } from "../lib/api";
 import { clock, clockSeconds, duration } from "../lib/format";
-
-const HOB_KNOBS = ["hob_1", "hob_2", "hob_3", "hob_4"];
+import { capitalize, knobOf, PLATE_GRID, useStove } from "../lib/stove";
 
 function useTick(ms: number) {
   const [n, setN] = useState(0);
@@ -37,6 +37,7 @@ export default function StatusPage() {
 
 function Details({ s }: { s: Status }) {
   const { t } = useTranslation();
+  const stove = useStove().data;
   const hob = s.hob;
   const oven = s.oven;
   const tempLabel = (v: string | null) => (v == null ? t("common.none") : v === "max" || v === "0" ? v : `${v} °C`);
@@ -50,14 +51,19 @@ function Details({ s }: { s: Status }) {
         <Row label={t("status.highest")}>
           <span className="font-display text-2xl font-semibold">{hob?.level ?? t("common.none")}</span>
         </Row>
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {HOB_KNOBS.map((k, i) => (
-            <div key={k} className="rounded-lg bg-raised p-2 text-center">
-              <div className="text-xs text-muted">{t("status.knob", { n: i + 1 })}</div>
-              <div className="font-display text-xl font-semibold">{hob?.levels?.[k] ?? "–"}</div>
-              {hob?.level_since?.[k] && <div className="text-[11px] text-faint">{clock(hob.level_since[k])}</div>}
-            </div>
-          ))}
+        {/* the plates as they sit on the hob: back row on top */}
+        <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-[#0a0b0d] p-2">
+          {PLATE_GRID.flat().map((plate) => {
+            const k = knobOf(stove, plate);
+            const level = k ? hob?.levels?.[k] : undefined;
+            return (
+              <div key={plate} className={clsx("rounded-lg p-2 text-center", Number(level) > 0 ? "bg-heat/15 ring-1 ring-heat/40" : "bg-raised")}>
+                <div className="text-xs text-muted">{capitalize(t(`plate.${plate}`))}</div>
+                <div className={clsx("font-display text-xl font-semibold", Number(level) > 0 && "text-heat")}>{level ?? "–"}</div>
+                {k && hob?.level_since?.[k] && <div className="text-[11px] text-faint">{clock(hob.level_since[k])}</div>}
+              </div>
+            );
+          })}
         </div>
       </Card>
       <Card title={t("status.oven")} right={<OnOff value={oven?.on} />}>

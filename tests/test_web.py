@@ -184,3 +184,77 @@ def test_history_events_get_the_saved_frame(setup):
     assert client.get("/api/frames/20261220/20261220-032915.jpg", params={"panel": 1}).status_code == 200
     assert client.get("/api/frames/20261220/20261220-032916.jpg", params={"panel": 1}).status_code == 404
     assert client.get("/api/frames/20261220/..%2Fx.jpg").status_code in (400, 404)
+
+
+def test_stove_layout(setup):
+    client, *_ = setup
+    login(client)
+    s = client.get("/api/stove").json()
+    assert s["plates"] == {
+        "hob_1": "front_left",
+        "hob_2": "back_left",
+        "hob_3": "back_right",
+        "hob_4": "front_right",
+    }
+    assert s["vessels"] == ["none", "pot", "pot_lid", "pan", "other"]
+    assert s["labels"] == ["ok", "smoke", "burnt", "boiling_over"]
+
+
+def _cooking_day(captures, names):
+    import cv2
+
+    day = captures / "cooking" / "20261220"
+    day.mkdir(parents=True)
+    for n in names:
+        cv2.imwrite(str(day / n), np.zeros((20, 20, 3), np.uint8))
+    (day / "log.jsonl").write_text("".join(json.dumps({"file": n}) + "\n" for n in names))
+    return day
+
+
+def test_plates_per_photo_and_for_many_photos(setup):
+    client, _, _, captures = setup
+    names = ["20261220-180000.jpg", "20261220-180010.jpg", "20261220-180020.jpg"]
+    _cooking_day(captures, names)
+    login(client)
+    plates = {"front_right": {"vessel": "pan", "state": "burnt"}, "back_right": {"vessel": "pot_lid"}}
+    r = client.put("/api/cooking/20261220/plates", json={"files": names[:2], "plates": plates})
+    assert r.status_code == 200
+    photos = client.get("/api/cooking/20261220").json()["photos"]
+    assert [p["plates"] for p in photos] == [plates, plates, {}]
+    assert client.get("/api/cooking").json()["days"][0]["labeled"] == 2
+
+    # the photo label stays independent of the plates
+    client.put(f"/api/cooking/20261220/{names[0]}/label", json={"label": "smoke"})
+    p0 = client.get("/api/cooking/20261220").json()["photos"][0]
+    assert p0["label"] == "smoke" and p0["plates"] == plates
+
+    # empty plates remove them again
+    client.put("/api/cooking/20261220/plates", json={"files": [names[1]], "plates": {}})
+    assert client.get("/api/cooking/20261220").json()["photos"][1]["plates"] == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"files": ["20261220-180000.jpg"], "plates": {"middle": {"vessel": "pot"}}},
+        {"files": ["20261220-180000.jpg"], "plates": {"front_left": {"vessel": "bucket"}}},
+        {"files": ["20261220-180000.jpg"], "plates": {"front_left": {"state": "fine"}}},
+        {"files": ["20261220-180000.jpg"], "plates": {"front_left": {"vessel": "pot", "extra": 1}}},
+        {"files": ["../x.jpg"], "plates": {}},
+        {"files": ["20261220-235959.jpg"], "plates": {}},  # does not exist
+    ],
+)
+def test_plates_are_checked(setup, body):
+    client, _, _, captures = setup
+    _cooking_day(captures, ["20261220-180000.jpg"])
+    login(client)
+    assert client.put("/api/cooking/20261220/plates", json=body).status_code in (400, 404)
+
+
+def test_old_string_labels_still_load(setup):
+    client, _, _, captures = setup
+    day = _cooking_day(captures, ["20261220-180000.jpg"])
+    (day / "labels.json").write_text(json.dumps({"20261220-180000.jpg": "burnt"}))
+    login(client)
+    p = client.get("/api/cooking/20261220").json()["photos"][0]
+    assert p["label"] == "burnt" and p["plates"] == {}

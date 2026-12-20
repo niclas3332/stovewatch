@@ -39,7 +39,6 @@
     "oven": "Backofen",
     "camera": "Kamera",
     "highest": "Höchste Stufe",
-    "knob": "Knopf {{n}}",
     "temperature": "Temperatur",
     "mode": "Modus",
     "held": "gerade nicht sichtbar, letzter Stand von {{time}}",
@@ -49,7 +48,8 @@
     "fast": "Schneller Modus",
     "issues": "Hinweise",
     "cameraState": "Kamera-Zustand",
-    "offline": "Kamera nicht erreichbar"
+    "offline": "Kamera nicht erreichbar",
+    "plateLevel": "Stufe"
   },
   "camera": {
     "in_place": "an ihrem Platz",
@@ -90,7 +90,7 @@
       "hob_off": "Kochfeld aus (lief {{duration}})",
       "oven_on": "Backofen an",
       "oven_off": "Backofen aus (lief {{duration}})",
-      "level": "Kochfeld Knopf {{n}}: Stufe {{from}} → {{to}}",
+      "level": "Kochfeld {{plate}}: Stufe {{from}} → {{to}}",
       "oven_temp": "Backofen Temperatur: {{from}} → {{to}}",
       "oven_mode": "Backofen Modus: {{from}} → {{to}}"
     },
@@ -108,15 +108,29 @@
     "labeled": "{{count}} markiert",
     "onlyUnlabeled": "Nur unmarkierte",
     "back": "Zurück",
-    "keys": "Tasten: 1–4 markieren, 0 entfernen, ← → blättern, Esc schließen",
-    "settings": "Einstellungen",
+    "keys": "Tasten: Q W A S Platte wählen · N T D P O Gefäß · 1–4 ganzes Bild, 0 entfernen · V wie vorheriges · ← → blättern · Esc",
     "clear": "Markierung entfernen",
     "label": {
       "ok": "Alles gut",
       "smoke": "Rauch / zu heiß",
       "burnt": "Angebrannt",
       "boiling_over": "Übergekocht"
-    }
+    },
+    "hob": "Kochfeld von oben",
+    "pick": "Platte antippen, um einzutragen, was draufsteht.",
+    "vessel": "Was steht drauf",
+    "state": "Zustand der Platte",
+    "noState": "keine Angabe",
+    "removePlate": "Platte leeren",
+    "photoLabel": "Ganzes Bild",
+    "copyPrevious": "Wie vorheriges Bild",
+    "noPrevious": "Kein früheres Bild mit Platten",
+    "applyFollowing_one": "Auf das nächste Bild übertragen",
+    "applyFollowing_other": "Auf die nächsten {{count}} Bilder übertragen",
+    "applyHint": "bis zum nächsten Bild mit eigenen Angaben oder einer Pause über 5 min",
+    "level": "Stufe {{n}}",
+    "oven": "Backofen",
+    "applyFollowing_zero": "Keine folgenden Bilder ohne Angaben"
   },
   "diag": {
     "overlay": "Erkennung",
@@ -148,5 +162,25 @@
     "measured": "gemessen {{time}}",
     "uptime": "Dienst läuft seit",
     "failures": "Fehlversuche Kamera"
+  },
+  "plate": {
+    "front_left": "vorne links",
+    "back_left": "hinten links",
+    "back_right": "hinten rechts",
+    "front_right": "vorne rechts"
+  },
+  "vessel": {
+    "none": "nichts",
+    "pot": "Topf",
+    "pot_lid": "Topf mit Deckel",
+    "pan": "Pfanne",
+    "other": "Sonstiges"
+  },
+  "vesselShort": {
+    "none": "leer",
+    "pot": "Topf",
+    "pot_lid": "Topf + Deckel",
+    "pan": "Pfanne",
+    "other": "Sonstiges"
   }
 }

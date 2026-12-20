@@ -9,6 +9,16 @@ from pathlib import Path
 
 Rect = tuple[int, int, int, int]  # x0, y0, x1, y1 in full-resolution pixels
 
+# Which cooking zone each hob knob switches (symbols on the panel, told by the user 2026-12-20).
+# Positions as seen standing in front of the stove.
+PLATES = {"hob_1": "front_left", "hob_2": "back_left", "hob_3": "back_right", "hob_4": "front_right"}
+PLATE_NAMES = {  # plate -> (english, german)
+    "front_left": ("front left", "vorne links"),
+    "back_left": ("back left", "hinten links"),
+    "back_right": ("back right", "hinten rechts"),
+    "front_right": ("front right", "vorne rechts"),
+}
+
 
 @dataclass
 class Knob:
