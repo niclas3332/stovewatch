@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { ChevronLeft, ChevronRight, Flame, Moon, TriangleAlert, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KnobPanel } from "../components/Stove";
+import { KnobPanel, OvenWindow } from "../components/Stove";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import { api } from "../lib/api";
 import { clockSeconds, dateLabel, dayToIso } from "../lib/format";
@@ -22,6 +22,8 @@ type Frame = {
   oven_mode: string | null;
   person: boolean | null;
   issues: string[];
+  lamps?: Record<string, boolean | null>; // indicator lamps by name (missing in old frames)
+  oven_window?: { lit: boolean | null; ratio?: number } | null; // oven light (null: not readable)
 };
 
 const FILTERS = ["all", "on", "person", "issues"] as const;
@@ -207,22 +209,26 @@ function Viewer({ frames, file, onMove, onClose }: {
             ))}
           </div>
 
-          <KnobPanel stove={stove} levels={f.levels} ovenTemp={f.oven_temp} ovenMode={f.oven_mode} />
+          <KnobPanel stove={stove} levels={f.levels} ovenTemp={f.oven_temp} ovenMode={f.oven_mode}
+            lamps={{ hob: f.lamps?.hob, oven: f.lamps?.oven }} />
 
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt className="text-muted">{t("status.hob")}</dt>
-            <dd className={clsx("text-right", f.hob_on && "text-heat")}>{yesNo(f.hob_on)}</dd>
-            <dt className="text-muted">{t("status.oven")}</dt>
-            <dd className={clsx("text-right", f.oven_on && "text-heat")}>{yesNo(f.oven_on)}</dd>
-            <dt className="text-muted">{t("status.person")}</dt>
-            <dd className="text-right">{f.person == null ? t("common.unknown") : f.person ? t("common.yes") : t("common.no")}</dd>
-            <dt className="text-muted">{t("status.pictureMode")}</dt>
-            <dd className="text-right">{f.mode ? t(`picture.${f.mode}`, { defaultValue: f.mode }) : t("common.none")}</dd>
-            <dt className="text-muted">{t("status.cameraState")}</dt>
-            <dd className={clsx("text-right", f.camera && f.camera !== "in_place" && "text-warm")}>
-              {f.camera ? t(`camera.${f.camera}`, { defaultValue: f.camera }) : t("common.none")}
-            </dd>
-          </dl>
+          <div className="flex items-start gap-3">
+            <dl className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+              <dt className="text-muted">{t("status.hob")}</dt>
+              <dd className={clsx("text-right", f.hob_on && "text-heat")}>{yesNo(f.hob_on)}</dd>
+              <dt className="text-muted">{t("status.oven")}</dt>
+              <dd className={clsx("text-right", f.oven_on && "text-heat")}>{yesNo(f.oven_on)}</dd>
+              <dt className="text-muted">{t("status.person")}</dt>
+              <dd className="text-right">{f.person == null ? t("common.unknown") : f.person ? t("common.yes") : t("common.no")}</dd>
+              <dt className="text-muted">{t("status.pictureMode")}</dt>
+              <dd className="text-right">{f.mode ? t(`picture.${f.mode}`, { defaultValue: f.mode }) : t("common.none")}</dd>
+              <dt className="text-muted">{t("status.cameraState")}</dt>
+              <dd className={clsx("text-right", f.camera && f.camera !== "in_place" && "text-warm")}>
+                {f.camera ? t(`camera.${f.camera}`, { defaultValue: f.camera }) : t("common.none")}
+              </dd>
+            </dl>
+            <OvenWindow lit={f.oven_window?.lit} ratio={f.oven_window?.ratio} />
+          </div>
           {issues.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {issues.map((i) => <Badge key={i} tone="warm">{t(`issue.${i}`, { defaultValue: i })}</Badge>)}

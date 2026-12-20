@@ -514,6 +514,10 @@ def frame_day(captures: Path, day: str) -> list[dict]:
                 "oven_mode": r.get("oven_mode"),
                 "person": r.get("person"),
                 "issues": r.get("issues") or [],
+                "lamps": {name: v.get("on") for name, v in (r.get("lamps") or {}).items()},
+                "oven_window": {k: r["oven_window"].get(k) for k in ("lit", "ratio")}
+                if r.get("oven_window")
+                else None,
             }
         )
     return rows
