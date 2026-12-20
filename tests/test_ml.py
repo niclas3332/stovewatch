@@ -468,7 +468,7 @@ def test_confirm_plan_takes_only_clear_readings():
             lamps={"hob": {"on": False, "contrast": 3}},
         )
     )
-    assert plan["save"] == {"lamp:hob": "off"} and plan["skipped"]["knob:hob_1"]["why"] == "no_reading"
+    assert plan["save"] == {"lamp:hob": "off"} and plan["skipped"]["knob:hob_1"]["why"] == "too_dark"
     # seen but not read (the line too dark): no position, and not "covered"
     dark = {"hob_1": {"state": "unknown", "present": True, "too_dark": True, "line_level": "3"}}
     assert ml_confirm_plan(live_check(knobs=dark))["skipped"]["knob:hob_1"] == {
@@ -715,3 +715,33 @@ def test_test_results_keep_the_wrong_readings(trained):
     m = report["metrics"]
     assert set(m["wrong_pred"]) == {str(i) for i in m["wrong"]}
     assert all(len(v) == 2 for v in m["wrong_pred"].values())
+
+
+def test_a_seen_knob_is_read_by_the_model_and_can_be_corrected_without_a_line_reading(trained):
+    """Dim kitchen: the knob is found where it was set up, but too dark for the line. The model must still be asked
+    (that light is what it is for) and the picture can become a training picture (correction, "covered" is wrong)."""
+    store, state, _, backbone, _ = trained
+    dim = {"hob_1": {"state": "unknown", "present": True, "too_dark": True, "line_level": "0"}}
+    assert ml.knob_clear(dim["hob_1"])
+    out = ml.Reader(store, state, backbone).read(frame_at(120), layout(), dim, "color", (0, 0), 30.0)
+    assert out["knobs"]["hob_1"]["level"] is not None
+    assert not ml.knob_clear({"present": False})
+    assert not ml.knob_clear({"present": True, "person": True})
+    assert not ml.knob_clear({"present": True, "row_covered": True})
+
+
+def test_confirm_takes_the_model_value_when_nothing_counted():
+    """Dim light: the line is too dark, the model is not tested in this light yet. "✓ correct" offers the model's
+    value (marked), so one tap teaches the model this light."""
+    dim = {
+        "hob_1": {
+            "state": "unknown",
+            "present": True,
+            "too_dark": True,
+            "ml": {"level": "0", "reliable": False},
+        }
+    }
+    plan = ml_confirm_plan(live_check(knobs=dim))
+    assert plan["save"]["knob:hob_1"] == "0" and plan["by_model"] == ["knob:hob_1"]
+    hidden = {"hob_1": {"state": "unknown", "present": False, "ml": {"level": "0"}}}
+    assert ml_confirm_plan(live_check(knobs=hidden))["skipped"]["knob:hob_1"]["why"] == "covered"

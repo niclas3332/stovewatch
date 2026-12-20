@@ -738,7 +738,8 @@
         "no_value": "no value known",
         "no_frame": "no picture saved",
         "too_dark": "too dark"
-      }
+      },
+      "byModel": "Value from the model, not tested in this light yet: please check at the stove"
     },
     "samples": {
       "intro": "Every picture the models learn from. Take out wrongly labelled ones or give them the right value. Removed pictures stay saved and can be taken back.",

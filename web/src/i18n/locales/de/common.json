@@ -738,7 +738,8 @@
         "no_value": "kein Wert bekannt",
         "no_frame": "kein Bild gespeichert",
         "too_dark": "zu dunkel"
-      }
+      },
+      "byModel": "Wert vom Modell, in diesem Licht noch nicht geprüft: bitte am Herd nachsehen"
     },
     "samples": {
       "intro": "Alle Bilder, aus denen die Modelle lernen. Falsch beschriftete nimmst du heraus oder gibst ihnen den richtigen Wert. Entfernte Bilder bleiben gespeichert und lassen sich zurückholen.",

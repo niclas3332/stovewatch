@@ -27,14 +27,14 @@ export function readingSource(k: KnobInfo | undefined, mode: string | null | und
 }
 
 /** Can the live picture of this knob become a training picture? Mirrors ml.knob_clear (the backend refuses
- * otherwise): colour picture, seen round, no person or hand over it, its row free. */
+ * otherwise): colour picture, seen round, no person or hand over it, its row free. A reading is not needed: a knob
+ * that is seen but too dark for the line is exactly what a correction teaches the model. */
 export function correctable(k: KnobInfo | undefined, mode: string | null | undefined): { ok: boolean; why?: string } {
   if (mode !== "color") return { ok: false, why: "not_color" };
   if (!k) return { ok: false, why: "missing" };
   if (k.person) return { ok: false, why: "person" };
   if (k.present === false || k.covered_by) return { ok: false, why: "covered" };
   if (k.row_covered) return { ok: false, why: "row_covered" };
-  if (k.state !== "zero" && k.state !== "turned") return { ok: false, why: "covered" };
   return { ok: true };
 }
 

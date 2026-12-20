@@ -418,7 +418,13 @@ export type LearnedFromFix = { frame: string; added: string[]; skipped: Record<s
 
 /** Answer of POST /api/ml/confirm and /api/history/confirm ("✓ correct"): training pictures saved with the read
  * value (source "confirmed") and the parts left out with the reason. */
-export type ConfirmItem = { element: string; label: string | null; why?: string; sample?: number };
+export type ConfirmItem = {
+  element: string;
+  label: string | null;
+  why?: string;
+  sample?: number;
+  by_model?: boolean; // value from the model, not tested in this light yet: the person checks it by looking
+};
 export type ConfirmResult = {
   dry_run?: boolean; // only what would be saved
   saved: ConfirmItem[];

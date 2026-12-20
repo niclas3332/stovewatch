@@ -776,10 +776,12 @@ def thumb(crop: np.ndarray) -> np.ndarray:
 
 
 def knob_clear(info: dict) -> bool:
-    """The classic detection sees this knob clearly (round, no hand or person over it, its row free)."""
+    """The knob is seen clearly: found round where it was set up, no hand or person over it, its row free.
+    Whether its position could be read (line, light) does not matter: in dim light the model is asked exactly
+    because the line cannot be read, and a picture there is what a correction teaches it."""
     return (
-        info.get("state") in ("zero", "turned")
-        and info.get("present") is not False
+        info.get("present") is not False
+        and not info.get("covered_by")
         and not info.get("person")
         and not info.get("row_covered")
     )

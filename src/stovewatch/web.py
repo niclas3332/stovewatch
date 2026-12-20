@@ -983,8 +983,8 @@ def knob_block(info: dict | None) -> str | None:
         return "covered"
     if info.get("row_covered"):
         return "row_covered"
-    if not mlmod.knob_clear(info):  # seen, but its position was not read (too dark, line not found)
-        return "too_dark" if info.get("too_dark") else "no_reading"
+    if not mlmod.knob_clear(info):
+        return "covered"
     return None
 
 
@@ -1010,19 +1010,28 @@ def lamp_block(info: dict | None, th: Thresholds) -> str | None:
 
 
 def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
-    """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}}}.
-    Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour picture with the stove in view."""
+    """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}},
+    "by_model": [element, ...]}. Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour
+    picture with the stove in view. A knob without a counted reading (dim light: the line is not read, the model not
+    tested there yet) takes the model's value: the person confirms it by looking, and that is how the model learns
+    this light."""
     th = th or Thresholds()
     save: dict[str, str] = {}
     skipped: dict[str, dict] = {}
+    by_model: list[str] = []
     color = out.get("mode") == "color"
     for k in lay.knobs:
         element = f"knob:{k.name}"
         info = (out.get("knobs") or {}).get(k.name)
         level = (info or {}).get("level")
         why_not = "not_color" if not color else knob_block(info)
-        if why_not is None and level is None:
-            why_not = "no_reading"
+        if why_not is None and level is None and ((info or {}).get("ml") or {}).get("level") is not None:
+            level = info["ml"]["level"]
+            by_model.append(element)
+        if (
+            why_not is None and level is None
+        ):  # seen, but nothing read (too dark for the line, model not sure yet)
+            why_not = "too_dark" if (info or {}).get("too_dark") else "no_reading"
         elif why_not is None and str(level) not in knob_positions(k, lay):
             why_not = "unknown"
         if why_not:
@@ -1044,7 +1053,10 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
             skipped[element] = {"why": why_not, "label": label}
         else:
             save[element] = str(label)
-    return {"save": save, "skipped": skipped}
+    plan = {"save": save, "skipped": skipped}
+    if any(e in save for e in by_model):
+        plan["by_model"] = [e for e in by_model if e in save]
+    return plan
 
 
 # -- diagnostics ---------------------------------------------------------------------------------------------
@@ -1739,7 +1751,7 @@ def create_app(
             raise HTTPException(409, "corrections need a colour picture (not IR or dark)")
         kind, _, name = element.partition(":")
         if kind == "knob" and not mlmod.knob_clear((out.get("knobs") or {}).get(name) or {}):
-            raise HTTPException(409, "the knob is not seen clearly right now (hand, person or covered)")
+            raise HTTPException(409, "the knob is not seen right now (hand, person or covered)")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         d = captures / mlmod.CORRECTIONS / stamp[:8]
         d.mkdir(parents=True, exist_ok=True)
@@ -1795,7 +1807,11 @@ def create_app(
         if body.get("dry_run") or not save:
             return {
                 "dry_run": bool(body.get("dry_run")),
-                "saved": [{"element": e, "label": lab} for e, lab in save.items()],
+                "saved": [
+                    {"element": e, "label": lab}
+                    | ({"by_model": True} if e in plan.get("by_model", ()) else {})
+                    for e, lab in save.items()
+                ],
                 "skipped": skipped,
                 "training": ml.trainer.state(),
                 "light": light_text(out.get("light")),
