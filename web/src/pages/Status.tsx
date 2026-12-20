@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router";
 import clsx from "clsx";
 import { Camera, Check, Clock, Eye, EyeOff, LoaderCircle, MessageSquareWarning, Moon, Sun, User, Volume2, VolumeX, Zap } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import { ConfirmSheet } from "../components/Confirm";
@@ -18,24 +18,14 @@ import { capitalize, plateOf, useStove } from "../lib/stove";
 /** Latest run of the stove (GET /api/run): from the first "on" until everything is off again. */
 type Run = { active: boolean; start: string; end: string | null; minutes: number; events: HistoryEvent[] } | null;
 
-function useTick(ms: number) {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setN((x) => x + 1), ms);
-    return () => window.clearInterval(id);
-  }, [ms]);
-  return n;
-}
-
 export default function StatusPage() {
   const q = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status"), refetchInterval: 3000 });
-  const tick = useTick(5000); // new photo every 5 s
 
   if (q.data?.setup_needed) return <Navigate to="/settings/setup" replace />;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <section className="rounded-xl border border-line bg-panel p-2">
-        <img src={`/api/photo?t=${tick}`} alt="" className="w-full rounded-lg bg-raised" />
+        <img src={`/api/photo?t=${encodeURIComponent(q.data?.time ?? "")}`} alt="" className="w-full rounded-lg bg-raised" />
         {q.data && <CameraFacts s={q.data} />}
         <KitchenSound />
       </section>

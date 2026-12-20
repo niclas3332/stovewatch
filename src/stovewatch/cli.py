@@ -33,7 +33,7 @@ from stovewatch.person import DEFAULT_MODEL, PersonDetector, ensure_model
 from stovewatch.plugins import load_plugins
 from stovewatch.store import Store
 from stovewatch.tracker import Tracker
-from stovewatch.web import LiveState, create_app
+from stovewatch.web import AutoOff, LiveState, create_app
 from stovewatch.web import start as start_web
 
 DEFAULT_ENV = Path.home() / ".reolink"
@@ -332,6 +332,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
         if todo:
             print(f"ml: new pictures for {', '.join(todo)}, training soon", file=sys.stderr, flush=True)
             ml.trainer.request("start", delay=STARTUP_TRAINING_S)
+    # knob pictures in every light without anyone: while the stove is certainly off, the knobs stand at off
+    auto_off = AutoOff(store, args.captures, ml.trainer) if ml else None
     if args.web_port:
         app = create_app(
             live,
@@ -461,17 +463,16 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     rect = vision.stove_rect(calib.layout, shift, frame.shape[1], frame.shape[0])
                     save_cooking_photo(crop, status, summary, args.captures, rect)
                     last_cooking = time.monotonic()
-                # Photo of the stove for HA and the web UI: with every report, in fast mode at least every
-                # --photo-interval.
-                live.update(out=out, frame=frame)
-                if report or (fast and time.monotonic() - last_photo >= args.photo_interval):
-                    photo = stove_photo(
-                        frame, calib.layout, status.shift if status.stove_visible else last_shift
-                    )
-                    if photo:
-                        live.update(photo=photo)
-                        plugins.photo(photo)
-                        last_photo = time.monotonic()
+                # Photo of the stove: for the web UI after every check (the status page loads it with each new
+                # check), for HA with every report, in fast mode at least every --photo-interval.
+                photo = stove_photo(frame, calib.layout, status.shift if status.stove_visible else last_shift)
+                live.update(out=out, frame=frame, photo=photo)
+                if auto_off is not None:
+                    for item in auto_off.feed(out, frame, calib.layout):
+                        print(f"ml: off picture {item['element']}", file=sys.stderr, flush=True)
+                if photo and (report or (fast and time.monotonic() - last_photo >= args.photo_interval)):
+                    plugins.photo(photo)
+                    last_photo = time.monotonic()
             except CameraOffline as exc:
                 report = True
                 failures += 1

@@ -20,6 +20,7 @@ import threading
 import time
 import traceback
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1202,6 +1203,130 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
     return plan
 
 
+def save_live_pictures(
+    store, captures: Path, frame: np.ndarray, lay: Layout, out: dict, save: dict[str, str], source: str
+) -> tuple[list[dict], list[dict]]:
+    """The elements of a live check as training pictures with these labels (the full frame is kept next to them):
+    (saved [{element, label, sample}], skipped [{element, label, why}])."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    d = captures / mlmod.CORRECTIONS / stamp[:8]
+    d.mkdir(parents=True, exist_ok=True)
+    full = d / f"{stamp}.jpg"
+    if not full.exists():
+        cv2.imwrite(str(full), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    panel = out.get("light")
+    light = {"mode": out.get("mode"), "panel": panel, "text": light_text(panel), "ir": out.get("ir_mode")}
+    saved, skipped = [], []
+    for element, label in save.items():
+        sid = mlmod.save_correction(
+            store,
+            captures,
+            frame,
+            lay,
+            element,
+            label,
+            tuple(out.get("shift") or (0, 0)),
+            light,
+            str(full.relative_to(captures)),
+            stamp,
+            source,
+        )
+        if sid is None:
+            skipped.append({"element": element, "label": label, "why": "no_crop"})
+        else:
+            saved.append({"element": element, "label": label, "sample": sid})
+    return saved, skipped
+
+
+# -- knob pictures without anyone: the stove is certainly off -----------------------------------------------
+
+AUTO_OFF = "auto_off"  # source of these training pictures
+AUTO_OFF_AFTER_S = 10 * 60  # everything off at least this long: every knob stands at its off position
+AUTO_OFF_EVERY_S = 30 * 60  # at most one picture per half hour: other light, other time of day
+AUTO_OFF_PER_LIGHT = 20  # per knob and light: then that light has enough off pictures
+AUTO_OFF_TRAIN_EVERY = 4  # training after every 4th picture (it slows the live check down while it runs)
+
+
+def auto_off_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> tuple[dict[str, str], str | None]:
+    """Knob pictures that need no person: when every lamp and the oven light are certainly off and hob and oven
+    count as off, every knob seen clearly stands at its off position, in whatever light the kitchen has. That is
+    how the model gets test pictures in dim light without anyone confirming them. ({knob element: off label}, None)
+    or ({}, why not). A stove setup without lamps never gets these pictures: nothing would prove it is off."""
+    th = th or Thresholds()
+    if out.get("mode") != "color":
+        return {}, "not_color"
+    if out.get("stove_visible") is not True or out.get("camera") != "in_place":
+        return {}, "hidden"
+    if out.get("person") is not False:
+        return {}, "person"
+    if not lay.lamps:
+        return {}, "no_lamps"
+    if (out.get("hob") or {}).get("on") is not False or (out.get("oven") or {}).get("on") is not False:
+        return {}, "on"
+    for name in lay.lamps:
+        info = (out.get("lamps") or {}).get(name)
+        if lamp_block(info, th) or (info or {}).get("on") is not False:
+            return {}, "lamp"
+    if lay.oven_window is not None:
+        info = out.get("oven_window") or None
+        if window_block(info, th) or (info or {}).get("lit") is not False:
+            return {}, "window"
+    save: dict[str, str] = {}
+    for k in lay.knobs:
+        info = (out.get("knobs") or {}).get(k.name)
+        off = off_label(k, lay)
+        level = (info or {}).get("level")
+        if level is not None and str(level) != off:
+            return {}, "knob_turned"  # a counted reading says turned: not certainly off
+        if off is not None and knob_block(info) is None:
+            save[f"knob:{k.name}"] = off
+    return (save, None) if save else ({}, "no_knob_clear")
+
+
+class AutoOff:
+    """Feeds auto_off_plan with every check of the watch loop: after AUTO_OFF_AFTER_S of "certainly off" one picture
+    per AUTO_OFF_EVERY_S, only for knobs with fewer than AUTO_OFF_PER_LIGHT such pictures in this light."""
+
+    def __init__(self, store, captures: Path, trainer, clock: Callable[[], float] = time.monotonic):
+        self.store = store
+        self.captures = captures
+        self.trainer = trainer
+        self.clock = clock
+        self.off_since: float | None = None
+        self.last: float | None = None
+        self.since_training = 0
+
+    def feed(self, out: dict, frame: np.ndarray, lay: Layout) -> list[dict]:
+        """The pictures saved in this check (mostly none)."""
+        now = self.clock()
+        save, why = auto_off_plan(out, lay)
+        if why:
+            self.off_since = None
+            return []
+        if self.off_since is None:
+            self.off_since = now
+        if now - self.off_since < AUTO_OFF_AFTER_S or (
+            self.last is not None and now - self.last < AUTO_OFF_EVERY_S
+        ):
+            return []
+        text = light_text(out.get("light"))
+        have = defaultdict(int)
+        for s in self.store.samples():
+            if s.get("source") == AUTO_OFF and (s.get("light") or {}).get("text") == text:
+                have[s["element"]] += 1
+        save = {e: lab for e, lab in save.items() if have[e] < AUTO_OFF_PER_LIGHT}
+        self.last = now
+        if not save:
+            return []
+        saved, _ = save_live_pictures(self.store, self.captures, frame, lay, out, save, AUTO_OFF)
+        if saved:
+            self.since_training += 1
+            if self.since_training >= AUTO_OFF_TRAIN_EVERY:
+                self.since_training = 0
+                self.trainer.request(AUTO_OFF)
+        return saved
+
+
 # -- diagnostics ---------------------------------------------------------------------------------------------
 
 
@@ -2037,33 +2162,8 @@ def create_app(
                 "training": ml.trainer.state(),
                 "light": light_text(out.get("light")),
             }
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        d = captures / mlmod.CORRECTIONS / stamp[:8]
-        d.mkdir(parents=True, exist_ok=True)
-        full = d / f"{stamp}.jpg"
-        if not full.exists():
-            cv2.imwrite(str(full), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        panel = out.get("light")
-        light = {"mode": out.get("mode"), "panel": panel, "text": light_text(panel), "ir": out.get("ir_mode")}
-        saved = []
-        for element, label in save.items():
-            sid = mlmod.save_correction(
-                store,
-                captures,
-                frame,
-                calib.layout,
-                element,
-                label,
-                tuple(out.get("shift") or (0, 0)),
-                light,
-                str(full.relative_to(captures)),
-                stamp,
-                "confirmed",
-            )
-            if sid is None:
-                skipped.append({"element": element, "label": label, "why": "no_crop"})
-            else:
-                saved.append({"element": element, "label": label, "sample": sid})
+        saved, not_cut = save_live_pictures(store, captures, frame, calib.layout, out, save, "confirmed")
+        skipped += not_cut
         if saved:
             ml.trainer.request("confirm")
         return {
@@ -2071,7 +2171,7 @@ def create_app(
             "saved": saved,
             "skipped": skipped,
             "training": ml.trainer.state(),
-            "light": light_text(panel),
+            "light": light_text(out.get("light")),
         }
 
     # -- training data: every sample, to check and take out wrong ones ----------------------------------------

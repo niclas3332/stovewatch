@@ -633,7 +633,8 @@
       "correction": "correction",
       "import": "import",
       "lamp_test": "lamp test",
-      "confirmed": "confirmed"
+      "confirmed": "confirmed",
+      "auto_off": "automatic (stove off)"
     },
     "accuracy": "Right in the test: {{pct}} % of {{n}} pictures",
     "pm1": "within ±1 position: {{pct}} %",

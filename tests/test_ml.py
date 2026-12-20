@@ -4,6 +4,7 @@ in the watch loop only on change, decision logic, corrections, the confirming fr
 import json
 import sys
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -844,3 +845,100 @@ def test_train_now_by_hand_trains_every_model(tmp_path, monkeypatch):
     trainer._run(["manual"])
     trainer._run(["correction"])
     assert calls == [["train", "--all"], ["train"]]
+
+
+def off_check(**kw) -> dict:
+    """A check with the stove certainly off: the lamp clearly dark, hob and oven off, nobody in front, dim light."""
+    return (
+        live_check(
+            knobs={"hob_1": {"state": "unknown", "present": True, "too_dark": True}},
+            lamps={"hob": {"on": False, "peak": 40, "contrast": 3}},
+            light=28.0,
+            camera="in_place",
+            person=False,
+            hob={"on": False},
+            oven={"on": False},
+        )
+        | kw
+    )
+
+
+def test_auto_off_plan_only_when_the_stove_is_certainly_off():
+    """The knobs stand at off when every lamp is certainly dark and hob and oven count as off: a picture of every
+    knob seen clearly, whatever the light. Anything unsure (lamp near its threshold, someone in front, a counted
+    reading that says turned, no lamps in the setup) gives no picture."""
+    from dataclasses import replace
+
+    from stovewatch.web import auto_off_plan
+
+    off = POSITIONS[0]
+    assert auto_off_plan(off_check(), layout()) == ({"knob:hob_1": off}, None)
+    assert auto_off_plan(off_check(lamps={"hob": {"on": False, "contrast": 70}}), layout()) == ({}, "lamp")
+    assert auto_off_plan(off_check(lamps={"hob": {"on": True, "contrast": 180}}), layout())[1] == "lamp"
+    assert auto_off_plan(off_check(person=True), layout())[1] == "person"
+    assert auto_off_plan(off_check(person=None), layout())[1] == "person"
+    assert auto_off_plan(off_check(hob={"on": None}), layout())[1] == "on"
+    assert auto_off_plan(off_check(oven={"on": True}), layout())[1] == "on"
+    assert auto_off_plan(off_check(mode="ir"), layout())[1] == "not_color"
+    assert auto_off_plan(off_check(camera="moved"), layout())[1] == "hidden"
+    turned = {"hob_1": {"state": "turned", "present": True, "level": POSITIONS[3], "level_by": "line"}}
+    assert auto_off_plan(off_check(knobs=turned), layout())[1] == "knob_turned"
+    covered = {"hob_1": {"state": "unknown", "present": False}}
+    assert auto_off_plan(off_check(knobs=covered), layout()) == ({}, "no_knob_clear")
+    assert auto_off_plan(off_check(), replace(layout(), lamps={}))[1] == "no_lamps"
+    window = replace(layout(), oven_window=(150, 120, 250, 160))
+    assert auto_off_plan(off_check(), window)[1] == "window"  # oven light in the setup, but not read
+    assert auto_off_plan(off_check(oven_window={"lit": False, "ratio": 0.4}), window)[0] == {
+        "knob:hob_1": off
+    }
+
+
+def test_auto_off_pictures_after_ten_minutes_off_then_every_half_hour(tmp_path):
+    from stovewatch import web
+
+    store = Store(tmp_path / "state")
+    trainer = ml.Trainer(["true"])
+    now = [0.0]
+    auto = web.AutoOff(store, tmp_path / "captures", trainer, clock=lambda: now[0])
+    frame, lay = frame_at(180), layout()
+    assert auto.feed(off_check(), frame, lay) == []  # off from now on
+    now[0] = web.AUTO_OFF_AFTER_S - 1
+    assert auto.feed(off_check(), frame, lay) == []
+    now[0] = web.AUTO_OFF_AFTER_S
+    saved = auto.feed(off_check(), frame, lay)
+    assert [(s["element"], s["label"]) for s in saved] == [("knob:hob_1", POSITIONS[0])]
+    sample = store.samples("knob:hob_1")[0]
+    assert sample["source"] == web.AUTO_OFF and sample["light"]["text"] == "dark"
+    assert (tmp_path / "captures" / sample["image"]).exists()
+    now[0] += web.AUTO_OFF_EVERY_S - 1
+    assert auto.feed(off_check(), frame, lay) == []  # not yet again
+    # the lamp lights up in between: off counts from the start again
+    auto.feed(off_check(lamps={"hob": {"on": True, "contrast": 180}}), frame, lay)
+    now[0] += 1
+    assert auto.feed(off_check(), frame, lay) == []
+    now[0] += web.AUTO_OFF_AFTER_S
+    assert len(auto.feed(off_check(), frame, lay)) == 1
+    assert trainer.state()["reasons"] == []  # training only after every few pictures
+    for _ in range(web.AUTO_OFF_TRAIN_EVERY - 2):
+        now[0] += web.AUTO_OFF_EVERY_S
+        assert len(auto.feed(off_check(), frame, lay)) == 1
+    assert trainer.state()["reasons"] == [web.AUTO_OFF]
+
+
+def test_auto_off_stops_when_a_light_has_enough(tmp_path, monkeypatch):
+    from stovewatch import web
+
+    monkeypatch.setattr(web, "AUTO_OFF_PER_LIGHT", 2)
+    store = Store(tmp_path / "state")
+    now = [0.0]
+    auto = web.AutoOff(store, tmp_path / "captures", ml.Trainer(["true"]), clock=lambda: now[0])
+    frame, lay = frame_at(180), layout()
+    auto.feed(off_check(), frame, lay)
+    counts = []
+    for _ in range(3):
+        now[0] += web.AUTO_OFF_AFTER_S + web.AUTO_OFF_EVERY_S
+        counts.append(len(auto.feed(off_check(), frame, lay)))
+        time.sleep(1.05)  # pictures are named by the second (really half an hour apart)
+    assert counts == [1, 1, 0]  # dark has its two pictures
+    now[0] += web.AUTO_OFF_EVERY_S
+    assert len(auto.feed(off_check(light=50.0), frame, lay)) == 1  # medium light still needs them

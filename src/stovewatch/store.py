@@ -4,7 +4,8 @@
 - samples: labelled pictures for training. element = what it shows ("knob:hob_3", "lamp:hob", "window",
   "covered:hob_3"), label = the true value ("5", "on", "off", "yes", ...), source = where the label comes from
   ("learn" = learning run, "correction" = the user corrected a detection, "confirmed" = the user said a detection
-  was right, "lamp_test" = guided lamp test in the setup, "import" = dataset of another stove). image = picture file
+  was right, "lamp_test" = guided lamp test in the setup, "import" = dataset of another stove,
+  "auto_off" = taken by itself while the stove was certainly off: knobs at their off position). image = picture file
   relative to the captures dir. light = picture mode and panel brightness when it was taken. A sample can be excluded
   (the user said the label is wrong; the picture stays, it can be taken back in). edited = last change of label or
   excluded (a model trained before it is out of date).
