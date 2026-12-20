@@ -407,6 +407,24 @@ def test_correct_the_live_picture(api):
     assert client.post("/api/ml/correct", json={"element": "knob:hob_1", "label": "3"}).status_code == 409
 
 
+def test_history_fix_answers_with_the_training_pictures(api, tmp_path):
+    """The history page shows "N correction pictures saved" from the answer of PUT /api/history/label."""
+    client, _, store, models = api
+    rel = saved_check(
+        tmp_path / "captures", "20261220-100003", 180, {"hob_1": {"state": "turned", "present": True}}
+    )
+    start = "2026-12-20T10:00:01+01:00"
+    (tmp_path / "state" / "events.jsonl").write_text(
+        json.dumps({"time": start, "event": "hob_on", "frame": rel}) + "\n"
+    )
+    body = {"start": start, "fix": {"levels": {"front_left": "3"}}, "plates": {}}
+    r = client.put("/api/history/label", json=body)
+    assert r.status_code == 200
+    assert r.json()["learned"] == {"frame": rel, "added": ["hob_1"], "skipped": {}}
+    assert [x["label"] for x in store.samples("knob:hob_1")] == ["3"]
+    assert models.trainer.state()["reasons"] == ["correction"]
+
+
 def test_trainer_runs_once_and_reports(tmp_path):
     done = threading.Event()
     cmd = [sys.executable, "-c", 'print(\'[{"element": "knob:hob_1", "active": true}]\')']

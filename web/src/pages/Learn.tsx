@@ -4,6 +4,7 @@ import { Check, ChevronLeft, Database, ImageOff, SkipForward, Sun, X } from "luc
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
+import Models from "../components/Models";
 import { ErrorText, Loading } from "../components/ui";
 import {
   api,
@@ -77,6 +78,7 @@ export default function Learn() {
   const lightText = useLightText();
   const [params, setParams] = useSearchParams();
   const viewing = params.get("data");
+  const tab = params.get("tab") === "models" ? "models" : "learn";
 
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
@@ -95,6 +97,17 @@ export default function Learn() {
     <div className="mx-auto max-w-md space-y-4">
       {act.isError && <ErrorText error={act.error} />}
       {!run && (
+        <div role="tablist" className="grid grid-cols-2 gap-1 rounded-xl bg-raised p-1">
+          {(["learn", "models"] as const).map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setParams(k === "models" ? { tab: k } : {})}
+              className={clsx("h-10 rounded-lg text-sm font-medium", tab === k ? "bg-panel text-ink shadow" : "text-muted hover:text-ink")}>
+              {t(k === "models" ? "ml.tabModels" : "ml.tabLearn")}
+            </button>
+          ))}
+        </div>
+      )}
+      {!run && tab === "models" && <Models />}
+      {!run && tab === "learn" && (
         <>
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl font-semibold">{t("learn.title")}</h1>
