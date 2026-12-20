@@ -2,7 +2,9 @@
   "app": {
     "title": "Stove watch",
     "logout": "Log out",
-    "language": "Language"
+    "language": "Language",
+    "menu": "Menu",
+    "close": "Close"
   },
   "nav": {
     "status": "Status",

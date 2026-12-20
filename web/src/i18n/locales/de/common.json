@@ -2,7 +2,9 @@
   "app": {
     "title": "Herdwächter",
     "logout": "Abmelden",
-    "language": "Sprache"
+    "language": "Sprache",
+    "menu": "Menü",
+    "close": "Schließen"
   },
   "nav": {
     "status": "Status",
