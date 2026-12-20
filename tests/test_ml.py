@@ -819,3 +819,28 @@ def test_a_cooking_photo_becomes_training_pictures(api, tmp_path):
     r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
     assert r["saved"] == [] and r["skipped"] == [{"element": "knob:hob_1", "label": "3", "why": "not_clear"}]
     assert client.post(f"/api/cooking/{day}/{file}/train", json={"source": "x"}).status_code == 400
+
+
+def test_a_bigger_test_is_not_compared_with_a_tiny_one():
+    """2026-12-20 23:08: the active model was "100 %" on 2 test pictures; an honest test on 32 pictures must win."""
+    old = {"metrics": {"accuracy": 1.0, "n": 2, "classes": POSITIONS}}
+    assert ml.better({"accuracy": 0.95, "n": 32}, old, POSITIONS)[0] is True
+    old = {"metrics": {"accuracy": 1.0, "n": 30, "classes": POSITIONS}}
+    assert ml.better({"accuracy": 0.95, "n": 32}, old, POSITIONS)[0] is False
+
+
+def test_train_now_by_hand_trains_every_model(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        ml.subprocess,
+        "run",
+        lambda cmd, **kw: (
+            calls.append(cmd) or type("P", (), {"stdout": "[]", "stderr": "", "returncode": 0})()
+        ),
+    )
+    trainer = ml.Ml(
+        Store(tmp_path / "s"), tmp_path / "s", tmp_path / "m", ["train"], backbone=FakeBackbone()
+    ).trainer
+    trainer._run(["manual"])
+    trainer._run(["correction"])
+    assert calls == [["train", "--all"], ["train"]]

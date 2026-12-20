@@ -663,6 +663,10 @@ def better(metrics: dict, active: dict | None, classes: list[str]) -> tuple[bool
     new_acc, old_acc = metrics.get("accuracy"), old.get("accuracy")
     if old_acc is None or new_acc is None:
         return True, "no test result to compare"
+    # an accuracy from a few test pictures says little: a test with far more pictures is not compared with it
+    old_n, new_n = old.get("n"), metrics.get("n")
+    if old_n is not None and new_n is not None and (old_n < MIN_BUCKET_N or new_n >= 2 * old_n):
+        return True, f"test accuracy {new_acc:.3f} on {new_n} pictures (before {old_acc:.3f} on only {old_n})"
     if new_acc >= old_acc - GUARD_TOLERANCE:
         return True, f"test accuracy {new_acc:.3f} (before {old_acc:.3f})"
     return False, f"worse: test accuracy {new_acc:.3f} < {old_acc:.3f}"
@@ -976,9 +980,9 @@ class Trainer:
         started = time.monotonic()
         result: dict = {"started": self.running["started"] if self.running else None, "reasons": reasons}
         try:
-            proc = subprocess.run(
-                self.cmd, capture_output=True, text=True, timeout=TRAIN_TIMEOUT_S, check=False
-            )
+            # "train now" by hand: every model, also those without new pictures (e.g. after a change of the test)
+            cmd = self.cmd + (["--all"] if "manual" in reasons else [])
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TRAIN_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             return result | {"ok": False, "error": str(e)[:500], "seconds": round(time.monotonic() - started)}
         lines = proc.stdout.strip().splitlines()
