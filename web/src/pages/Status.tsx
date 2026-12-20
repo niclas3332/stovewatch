@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
 import { ConfirmSheet } from "../components/Confirm";
 import { CorrectSheet } from "../components/Correct";
+import { ReadingDebug } from "../components/ReadingDebug";
 import { SourceTag } from "../components/Ml";
 import { Ceran, KnobPanel, OvenWindow } from "../components/Stove";
 import { api, type HistoryEvent, type PlateName, type Status } from "../lib/api";
@@ -42,6 +43,7 @@ export default function StatusPage() {
         {q.isPending && <Loading />}
         {q.isError && <ErrorText error={q.error} />}
         {q.data && <StoveCard s={q.data} />}
+        {q.data && <ReadingDebug s={q.data} />}
       </div>
     </div>
   );

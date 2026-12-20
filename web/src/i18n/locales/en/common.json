@@ -800,5 +800,37 @@
       "training": "Training data",
       "frames": "Recordings"
     }
+  },
+  "debug": {
+    "title": "How was it read? (debug)",
+    "light": "Brightness now {{value}} ({{text}}).",
+    "rules": "The line counts from brightness {{light}} and contrast {{depth}}. The model counts in a light only once it was right {{target}} of the time there on at least {{tested}} test pictures, and only from its confidence threshold for that light. The model comes first, then the line, otherwise only the lamps decide.",
+    "model": "Model",
+    "line": "Line",
+    "sure": "{{p}} sure",
+    "from": "counts from {{p}}",
+    "tested_one": "{{count}} test picture in this light",
+    "tested_other": "{{count}} test pictures in this light",
+    "contrast": "contrast {{v}}",
+    "noModel": "no model",
+    "by": {
+      "ml": "by the model",
+      "line": "by the line",
+      "none": "nothing read"
+    },
+    "why": {
+      "few_tests": "does not count: too few test pictures in this light",
+      "light_failed": "does not count: wrong too often in this light",
+      "low_confidence": "does not count: not sure enough",
+      "covered": "does not count: covered",
+      "other": "does not count",
+      "not_color": "does not count: no colour picture",
+      "person": "does not count: someone in front",
+      "row_covered": "does not count: hand in the row",
+      "model_counts": "for comparison only, the model counts",
+      "too_dark": "does not count: too dark",
+      "no_line": "no line found",
+      "weak": "does not count: contrast too weak"
+    }
   }
 }

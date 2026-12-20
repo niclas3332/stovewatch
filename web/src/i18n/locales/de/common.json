@@ -800,5 +800,37 @@
       "training": "Trainingsdaten",
       "frames": "Aufnahmen"
     }
+  },
+  "debug": {
+    "title": "Wie wurde gelesen? (Debug)",
+    "light": "Helligkeit jetzt {{value}} ({{text}}).",
+    "rules": "Der Strich zählt ab Helligkeit {{light}} und Kontrast {{depth}}. Das Modell zählt in einem Licht erst, wenn es dort mit mindestens {{tested}} Testbildern zu {{target}} richtig lag, und nur ab seiner Sicherheits-Schwelle für dieses Licht. Zuerst zählt das Modell, sonst der Strich, sonst entscheiden nur die Lampen.",
+    "model": "Modell",
+    "line": "Strich",
+    "sure": "{{p}} sicher",
+    "from": "zählt ab {{p}}",
+    "tested_one": "{{count}} Testbild in diesem Licht",
+    "tested_other": "{{count}} Testbilder in diesem Licht",
+    "contrast": "Kontrast {{v}}",
+    "noModel": "kein Modell",
+    "by": {
+      "ml": "vom Modell",
+      "line": "vom Strich",
+      "none": "nichts gelesen"
+    },
+    "why": {
+      "few_tests": "zählt nicht: zu wenige Testbilder in diesem Licht",
+      "light_failed": "zählt nicht: lag in diesem Licht zu oft falsch",
+      "low_confidence": "zählt nicht: zu unsicher",
+      "covered": "zählt nicht: verdeckt",
+      "other": "zählt nicht",
+      "not_color": "zählt nicht: kein Farbbild",
+      "person": "zählt nicht: jemand davor",
+      "row_covered": "zählt nicht: Hand in der Reihe",
+      "model_counts": "nur zum Vergleich, das Modell zählt",
+      "too_dark": "zählt nicht: zu dunkel",
+      "no_line": "kein Strich gefunden",
+      "weak": "zählt nicht: Kontrast zu schwach"
+    }
   }
 }

@@ -899,6 +899,10 @@ class Reader:
                     "reliable": reliable,
                     "light": text,
                     "fresh": fresh,
+                    # why it counts or not (status page "how was it read"): the test in this light
+                    "tested": bucket.get("n", 0),  # test pictures in this light
+                    "light_ok": bool(bucket.get("reliable")),  # enough of them, and right often enough
+                    "threshold": bucket.get("threshold"),  # confidence from which readings in this light count
                 }
                 kind, _, name = element.partition(":")
                 if kind == "knob":

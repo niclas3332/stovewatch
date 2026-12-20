@@ -1,7 +1,7 @@
 // Helpers for the ML parts of the UI: light buckets, where a knob reading comes from, whether a correction is
 // possible right now, and the model state of one element in a few words. Same rules as the backend
 // (learn.light_text, ml.knob_clear, ml.usable).
-import type { KnobInfo, MlBucket, MlElement } from "./api";
+import type { KnobInfo, MlBucket, MlElement, ReadingRules } from "./api";
 
 export const LIGHTS = ["dark", "medium", "bright", "very_bright"] as const;
 export type Light = (typeof LIGHTS)[number];
@@ -90,4 +90,51 @@ export function shownElements(elements: MlElement[]): MlElement[] {
     .filter((e) => e.in_setup || Object.keys(e.samples).length > 0)
     .filter((e) => !e.element.startsWith("covered:") || Object.keys(e.samples).length > 0 || e.active)
     .sort((a, b) => order(a) - order(b) || a.element.localeCompare(b.element));
+}
+
+/** How one knob was read in this check, for "how was it read" on the status page: the model and the line, each
+ * with its value and whether it counts and why not (same order as analyze.use_ml: model first, then the line). */
+export type ModelPart = { value: string; confidence: number; threshold: number | null; tested: number; counts: boolean; why?: string };
+export type LinePart = { value: string | null; depth: number | null; counts: boolean; why?: string };
+export function explainKnob(
+  k: KnobInfo | undefined,
+  rules: ReadingRules | undefined,
+  light: number | null | undefined,
+  mode: string | null | undefined,
+): { value: string | null; by: "ml" | "line" | null; model: ModelPart | null; line: LinePart } {
+  const value = k?.level ?? null;
+  const by = value != null ? (k?.level_by ?? "line") : null;
+  const ml = k?.ml;
+  let model: ModelPart | null = null;
+  if (ml && (ml.level ?? ml.label) != null) {
+    const minTested = rules?.ml_min_tested ?? 10;
+    const tested = ml.tested ?? 0;
+    let why: string | undefined;
+    if (k?.covered_by === "ml") why = "covered";
+    else if (!ml.light_ok) why = tested < minTested ? "few_tests" : "light_failed";
+    else if (ml.threshold == null || ml.confidence < ml.threshold) why = "low_confidence";
+    model = {
+      value: String(ml.level ?? ml.label),
+      confidence: ml.confidence,
+      threshold: ml.threshold ?? null,
+      tested,
+      counts: by === "ml",
+      why: by === "ml" ? undefined : why ?? "other",
+    };
+  }
+  const depth = k?.line_depth ?? k?.mark_depth ?? null;
+  const lineValue = by === "line" ? value : (k?.line_level ?? null);
+  let why: string | undefined;
+  if (by !== "line") {
+    if (mode && mode !== "color") why = "not_color";
+    else if (!k || k.present === false || k.covered_by) why = "covered";
+    else if (k.person) why = "person";
+    else if (k.row_covered) why = "row_covered";
+    else if (by === "ml" && lineValue != null) why = "model_counts";
+    else if (k.too_dark || (light != null && rules && light < rules.line_min_light)) why = "too_dark";
+    else if (depth == null) why = "no_line";
+    else if (rules && depth < rules.line_min_depth) why = "weak";
+    else why = "other";
+  }
+  return { value, by, model, line: { value: lineValue, depth, counts: by === "line", why } };
 }

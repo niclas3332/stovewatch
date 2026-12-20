@@ -433,6 +433,7 @@ def _analyze(
         if k.mark_deg is not None and mode == "color" and seen and not by_person:
             # Knob position from the painted line: clockwise angle from 0, then the nearest table entry.
             mark, depth = vision.find_mark(gray, k, dx, dy)
+            knobs[k.name]["line_depth"] = round(depth, 3)  # contrast of the line, also when too weak to count
             if depth >= vision.MARK_MIN_DEPTH:
                 angle = (mark - k.mark_deg) % 360
                 knobs[k.name]["angle"] = round(angle)

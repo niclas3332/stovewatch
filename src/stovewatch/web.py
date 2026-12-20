@@ -1443,7 +1443,15 @@ def create_app(
             out = live.out
         if out is None:
             return JSONResponse({"error": "no check yet"}, status_code=503)
-        return out
+        # the rules behind the readings, for "how was it read" on the status page
+        return out | {
+            "rules": {
+                "line_min_light": Thresholds().line_min_light,
+                "line_min_depth": vision.MARK_MIN_DEPTH,
+                "ml_min_tested": mlmod.MIN_BUCKET_N,
+                "ml_target": mlmod.TARGET_ACCURACY,
+            }
+        }
 
     @app.get("/api/photo")
     def photo():

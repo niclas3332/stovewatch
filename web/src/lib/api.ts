@@ -48,13 +48,20 @@ export type MlReading = {
   level?: string;
   angle?: number | null;
   covered?: MlReading;
+  tested?: number; // test pictures of the model in this light
+  light_ok?: boolean; // tested often enough in this light and right often enough there
+  threshold?: number | null; // confidence from which its readings count in this light
 };
+
+/** The rules behind the readings (GET /api/status "rules"). */
+export type ReadingRules = { line_min_light: number; line_min_depth: number; ml_min_tested: number; ml_target: number };
 
 export type KnobInfo = {
   state?: string;
   level?: string | null;
   angle?: number | null;
   mark_depth?: number | null;
+  line_depth?: number | null; // contrast of the line on the knob, also when too weak to count
   present?: boolean | null; // false: not seen as a round knob (covered)
   skin?: number | null;
   person?: boolean; // inside a person's box
@@ -106,6 +113,7 @@ export type Status = {
   lamps?: Record<string, { on: boolean | null; peak?: number; contrast?: number; ml?: MlReading }>; // indicator lamps by name
   oven_window?: { lit: boolean | null; brightness?: number; ratio?: number; ml?: MlReading }; // oven light through the glass
   light?: number | null; // mean brightness of the panel (dark < 35 < medium < 65 < bright < 110 < very_bright)
+  rules?: ReadingRules;
 };
 
 export type HistoryEvent = {

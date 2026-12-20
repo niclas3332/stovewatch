@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MlElement } from "./api";
-import { bucketRows, correctable, elementUse, guardText, lightBucket, missingText, readingSource, shownElements } from "./ml";
+import { bucketRows, correctable, elementUse, explainKnob, guardText, lightBucket, missingText, readingSource, shownElements } from "./ml";
 
 const el = (over: Partial<MlElement>): MlElement => ({
   element: "knob:hob_1",
@@ -78,5 +78,33 @@ describe("ml helpers", () => {
       el({ element: "covered:hob_2", samples: { yes: 3 } }),
     ]);
     expect(list.map((e) => e.element)).toEqual(["knob:hob_2", "lamp:hob", "window", "covered:hob_2"]);
+  });
+});
+
+describe("explainKnob", () => {
+  const rules = { line_min_light: 35, line_min_depth: 0.07, ml_min_tested: 10, ml_target: 0.98 };
+  it("dim light: the model is sure but not tested enough here, the line is too dark", () => {
+    const k = { state: "unknown", present: true, too_dark: true, line_level: "0", line_depth: 0.1,
+      ml: { label: "0", level: "0", confidence: 0.99, reliable: false, light: "dark", tested: 2, light_ok: false, threshold: 0.5 } };
+    const e = explainKnob(k, rules, 30, "color");
+    expect(e.value).toBeNull();
+    expect(e.model).toMatchObject({ value: "0", counts: false, why: "few_tests", tested: 2 });
+    expect(e.line).toMatchObject({ value: "0", counts: false, why: "too_dark" });
+  });
+  it("model counts, the line reading is kept for comparison", () => {
+    const k = { level: "3", level_by: "ml" as const, line_level: "4", line_depth: 0.2, present: true,
+      ml: { label: "3", level: "3", confidence: 0.97, reliable: true, light: "medium", tested: 32, light_ok: true, threshold: 0.6 } };
+    const e = explainKnob(k, rules, 50, "color");
+    expect(e).toMatchObject({ value: "3", by: "ml" });
+    expect(e.model?.counts).toBe(true);
+    expect(e.line).toMatchObject({ value: "4", counts: false, why: "model_counts" });
+  });
+  it("line counts when the model is not confident enough; a faint line does not count", () => {
+    const ml = { label: "2", level: "2", confidence: 0.4, reliable: false, light: "medium", tested: 32, light_ok: true, threshold: 0.6 };
+    const e = explainKnob({ level: "2", level_by: "line", line_depth: 0.12, present: true, ml }, rules, 50, "color");
+    expect(e.by).toBe("line");
+    expect(e.model?.why).toBe("low_confidence");
+    expect(explainKnob({ present: true, line_depth: 0.03 }, rules, 50, "color").line.why).toBe("weak");
+    expect(explainKnob({ present: false }, rules, 50, "color").line.why).toBe("covered");
   });
 });
