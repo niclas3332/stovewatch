@@ -401,16 +401,63 @@ def swap_in(target: Calibration, new: Calibration) -> None:
         setattr(target, f.name, getattr(new, f.name))
 
 
+# The night (IR) panel templates of the previous calibration are kept if the panel was marked within this share of
+# the picture width of its old place (at 3840 px: 8 px): a template cut elsewhere would report a false camera shift.
+NIGHT_KEEP_SHARE = 0.002
+
+
+def carry_night_templates(
+    old: Calibration | None, new: Calibration, calib_dir: Path, work: Path, sub: str
+) -> dict:
+    """Copy the extra panel and background templates of `old` (references 2.. of `stovewatch calibrate`, e.g. the
+    stove in IR mode at night) into the new setup folder and add them to `new`: the setup page only takes a colour
+    picture, so without them the panel is found less well at night. Only when the picture has the same size and the
+    panel is marked at (almost) the same place; background templates only for areas kept at the same place.
+
+    Returns {"kept": number of panel templates kept, "dropped": why none were kept (None if kept or none there)}.
+    """
+    extra = list(old.templates[1:]) if old else []
+    if not extra:
+        return {"kept": 0, "dropped": None}
+    w, h = new.frame_size
+    if tuple(old.frame_size) != (w, h):
+        return {"kept": 0, "dropped": f"other picture size ({old.frame_size[0]}x{old.frame_size[1]})"}
+    moved = max(abs(a - b) for a, b in zip(old.layout.panel, new.layout.panel, strict=True))
+    limit = max(2, round(NIGHT_KEEP_SHARE * w))
+    if moved > limit:
+        return {"kept": 0, "dropped": f"panel marked {moved} px away from its old place (limit {limit} px)"}
+
+    def copy(name: str, target: str) -> str | None:
+        src = calib_dir / name
+        if not src.is_file():
+            return None
+        shutil.copy2(src, work / target)
+        return f"{sub}/{target}"
+
+    kept = [c for i, n in enumerate(extra) if (c := copy(n, f"panel_night_{i}.png"))]
+    if not kept:
+        return {"kept": 0, "dropped": "the template files of the old calibration are missing"}
+    new.templates += kept
+    for area, rect in new.layout.background.items():
+        if tuple(old.layout.background.get(area, ())) != tuple(rect):
+            continue
+        for i, n in enumerate(old.background_templates.get(area, [])[1:]):
+            if c := copy(n, f"bg_{area}_night_{i}.png"):
+                new.background_templates.setdefault(area, []).append(c)
+    return {"kept": len(kept), "dropped": None}
+
+
 def _overlaps(a: Rect, b: Rect) -> bool:
     return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
 
 
 def apply_setup(
     setup: dict, frame: np.ndarray, calib_dir: Path, old: Calibration | None, default_scales: dict
-) -> tuple[Calibration, str]:
+) -> tuple[Calibration, str, dict]:
     """Calibration for a checked setup marked on `frame`; becomes the active calibration of calib_dir.
 
-    Returns (calibration, reference picture path relative to calib_dir). Everything new goes into a new folder
+    Returns (calibration, reference picture path relative to calib_dir, night templates: see
+    carry_night_templates). Everything new goes into a new folder
     calib_dir/setup-<time>/; only calibration.json in calib_dir is replaced (atomically, the old one is kept as
     calibration.json.bak-<time>). calib_dir may be a mount point (Docker), so it is never renamed. On any error the
     old calibration stays as it was.
@@ -455,6 +502,7 @@ def apply_setup(
         calib.background_templates = {
             a: [f"{sub}/{t}" for t in ts] for a, ts in calib.background_templates.items()
         }
+        night = carry_night_templates(old, calib, calib_dir, work, sub)
         load_references(calib, calib_dir)  # every file is there
     except Exception:
         shutil.rmtree(work, ignore_errors=True)
@@ -465,4 +513,4 @@ def apply_setup(
     tmp = calib_dir / "calibration.json.tmp"
     calib.save(tmp)
     os.replace(tmp, current)
-    return calib, f"{sub}/reference.jpg"
+    return calib, f"{sub}/reference.jpg", night

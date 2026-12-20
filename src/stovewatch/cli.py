@@ -1,4 +1,5 @@
-"""Command line: calibrate, check (one frame), watch (loop), snapshot, train / evaluate (ML models)."""
+"""Command line: calibrate, check (one frame), watch (loop), snapshot, train / evaluate (ML models),
+import-samples / export-samples (training pictures)."""
 
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from stovewatch import dataset, stove, vision
 from stovewatch import ml as mlmod
-from stovewatch import stove, vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
 from stovewatch.camera import (
@@ -525,6 +526,46 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"{r['element']:24s} n={m['n']:4d} exact={m['accuracy']:.3f} ±1={m['pm1']:.3f}{flag}  {lights}")
 
 
+def cmd_import_samples(args: argparse.Namespace) -> None:
+    """Pictures of a sample folder (format: stovewatch.dataset) as training pictures of this installation."""
+    layout = None
+    path = args.calibration / "calibration.json"
+    if not args.all:
+        if not path.exists():
+            sys.exit(f"no calibration in {args.calibration}: set up the stove first, or use --all")
+        calib = Calibration.load(path)
+        use_tables(calib, read_tables(args.state), {k.name: k.scale for k in calib.layout.knobs})
+        layout = calib.layout
+    try:
+        result = dataset.import_samples(
+            args.folder,
+            Store(args.state),
+            args.captures,
+            layout,
+            rename=dataset.parse_map(args.map),
+            keep_unknown=args.all,
+            dry_run=args.dry_run,
+        )
+    except ValueError as e:
+        sys.exit(str(e))
+    print(result.text())
+    if args.dry_run:
+        print("dry run: nothing was copied or added")
+    elif sum(result.added.values()):
+        print("the watch loop trains the new models by itself (or run `stovewatch train`)")
+
+
+def cmd_export_samples(args: argparse.Namespace) -> None:
+    try:
+        result = dataset.export_samples(
+            Store(args.state), args.captures, args.folder, args.element, args.source
+        )
+    except ValueError as e:
+        sys.exit(str(e))
+    print(result.text().replace(" new", " exported").replace("added", "exported"))
+    print(f"written to {args.folder}")
+
+
 def cmd_snapshot(args: argparse.Namespace) -> None:
     frame = grab_frame(load_camera_config(args.env))
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -613,6 +654,41 @@ def main(argv: list[str] | None = None) -> None:
         else:
             c.add_argument("--json", action="store_true")
         c.set_defaults(func=func)
+
+    c = sub.add_parser(
+        "import-samples",
+        help="add labelled crops (e.g. of another stove) as training pictures, format: stovewatch.dataset",
+        description=dataset.__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    c.add_argument("folder", type=Path, help="sample folder (knob/<name>/<label>/..., or manifest.json)")
+    c.add_argument("--state", type=Path, default=DEFAULT_STATE)
+    c.add_argument(
+        "--map",
+        action="append",
+        metavar="OLD=NEW",
+        help="element name in the folder -> name here, repeatable",
+    )
+    c.add_argument(
+        "--all", action="store_true", help="also elements and labels the active setup does not have"
+    )
+    c.add_argument("--dry-run", action="store_true", help="only count, copy and add nothing")
+    c.set_defaults(func=cmd_import_samples)
+
+    c = sub.add_parser(
+        "export-samples",
+        help="write the training pictures to a folder, format: stovewatch.dataset",
+        description="Write the training pictures (crops of knobs, lamps and the oven window, never full frames) "
+        "with a manifest.json, e.g. to share them. Warning: the crops may still show hands, clothes or parts of "
+        "the kitchen; look through them before sharing.",
+    )
+    c.add_argument("folder", type=Path, help="new or empty folder")
+    c.add_argument("--state", type=Path, default=DEFAULT_STATE)
+    c.add_argument("--element", action="append", help="only this element (e.g. knob:hob_1), repeatable")
+    c.add_argument(
+        "--source", action="append", help="only pictures from learn, correction, import, ... (repeatable)"
+    )
+    c.set_defaults(func=cmd_export_samples)
 
     c = sub.add_parser("snapshot", help="save one live frame")
     c.add_argument("out", type=Path)

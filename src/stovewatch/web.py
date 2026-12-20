@@ -1775,7 +1775,7 @@ def create_app(
         if "frame" not in pending:
             take_picture()
         try:
-            new, reference = setups.apply_setup(
+            new, reference, night = setups.apply_setup(
                 clean, pending["frame"], calib_dir, calib, learning.default_scales()
             )
         except ValueError as e:
@@ -1783,7 +1783,8 @@ def create_app(
         store.add_setup(clean, reference)
         stove_rect = vision.stove_rect(new.layout, (0, 0), *new.frame_size)
         live.reload.set()
-        return {"setup": clean, "reference": reference, **report}
+        # night: {"kept": n, "dropped": why} - the IR panel templates of the old calibration (see stove.py)
+        return {"setup": clean, "reference": reference, "night": night, **report}
 
     # -- learning phase (see learn.py) ------------------------------------------------------------------------
 

@@ -200,3 +200,50 @@ def test_loop_side_reload(app):
         json.loads((calib_dir / "calibration.json").read_text())["layout"]["knobs"][0]["name"]
         == "oven_function"
     )
+
+
+def old_template_files(calib_dir: Path, calib: Calibration) -> None:
+    """The template files the old calibration names (colour + two night references), as `calibrate` wrote them."""
+    x0, y0, x1, y1 = calib.layout.panel
+    rng = np.random.default_rng(5)
+    for name in calib.templates:
+        cv2.imwrite(str(calib_dir / name), rng.integers(0, 255, (y1 - y0, x1 - x0), dtype=np.uint8))
+    for names in calib.background_templates.values():
+        for name in names:
+            cv2.imwrite(str(calib_dir / name), rng.integers(0, 255, (40, 40), dtype=np.uint8))
+
+
+def test_apply_keeps_the_night_templates_when_the_panel_stays(app):
+    client, _, _, calib_dir, _, calib = app
+    old_template_files(calib_dir, calib)
+    r = client.post("/api/setup/apply", json={"setup": marked(client)})
+    assert r.status_code == 200, r.text
+    assert r.json()["night"] == {"kept": len(calib.templates) - 1, "dropped": None}
+    new = Calibration.load(calib_dir / "calibration.json")
+    refs = load_references(new, calib_dir)  # the copies are in the new setup folder
+    assert len(refs.panels) == len(calib.templates)
+    assert all(t.startswith("setup-") for t in new.templates)
+    for area, rect in new.layout.background.items():
+        if calib.layout.background.get(area) == rect:  # area kept: its night templates too
+            assert len(new.background_templates[area]) == len(calib.background_templates[area])
+
+
+def test_apply_drops_the_night_templates_when_the_panel_moved(app):
+    client, _, _, calib_dir, _, calib = app
+    old_template_files(calib_dir, calib)
+    setup = marked(client)
+    setup["panel"] = [setup["panel"][0] + 0.01, *setup["panel"][1:]]  # ~38 px at 3840
+    r = client.post("/api/setup/apply", json={"setup": setup})
+    assert r.status_code == 200, r.text
+    night = r.json()["night"]
+    assert night["kept"] == 0 and "px away" in night["dropped"]
+    assert len(Calibration.load(calib_dir / "calibration.json").templates) == 1
+
+
+def test_night_templates_need_the_same_picture_size(tmp_path):
+    old = Calibration.load(ROOT / "config" / "calibration" / "calibration.json")
+    new = copy.deepcopy(old)
+    new.frame_size, new.templates = (1920, 1080), ["setup-x/panel_0.png"]
+    out = stove.carry_night_templates(old, new, tmp_path, tmp_path, "setup-x")
+    assert out["kept"] == 0 and "picture size" in out["dropped"]
+    assert new.templates == ["setup-x/panel_0.png"]
