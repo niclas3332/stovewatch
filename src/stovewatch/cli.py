@@ -180,7 +180,9 @@ def _load_calibration(calib_dir: Path) -> tuple[Calibration, References]:
 def cmd_calibrate(args: argparse.Namespace) -> None:
     calib = calibrate(load_layout(args.layout), args.references, args.out)
     for k in calib.layout.knobs:
-        print(f"{k.name:14s} centre=({k.cx:.1f}, {k.cy:.1f}) r={k.r:.1f} notch={k.notch_deg:.0f}°")
+        print(
+            f"{k.name:14s} centre=({k.cx:.1f}, {k.cy:.1f}) r={k.r:.1f} line={'-' if k.mark_deg is None else f'{k.mark_deg:.0f}°'}"
+        )
     print(f"written to {args.out} (check {args.out / 'calibration_check.jpg'})")
 
 

@@ -789,7 +789,9 @@ def test_on_and_off_of_one_part_are_separate_moments(setup):
     login(client)
     moments = client.get("/api/history?day=2026-12-20").json()["moments"]
     assert [[e["event"] for e in m["events"]] for m in moments] == [["hob_off"], ["hob_on"]]
-    assert moments[1]["events"][0]["why"] == ["notch:hob_4"]
+    assert (
+        moments[1]["events"][0]["why"] == []
+    )  # "turned" at level 0: an old notch reading, no reason any more
     assert moments[0]["events"][0]["why"] == ["lamp_off", "knobs_zero"]
 
 

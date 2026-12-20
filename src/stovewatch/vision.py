@@ -1,4 +1,4 @@
-"""Image measurements: lighting mode, panel alignment, lamps, oven window, knob notch."""
+"""Image measurements: lighting mode, panel alignment, lamps, oven window, knob line."""
 
 from __future__ import annotations
 
@@ -12,12 +12,10 @@ from stovewatch.layout import Knob, Rect
 
 _CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
-# Ring used to read a knob: between these fractions of the cap radius the notch is clearly visible.
+# Ring around the cap edge, for the brightness profile of a knob.
 RING_INNER, RING_OUTER = 0.85, 1.10
-NOTCH_HALF_WIDTH_DEG = 12
-# Painted line on the cap face (from the notch towards the centre). Read on a ring inside the cap edge,
-# where the cap is bright in every direction, so the line stays visible at any knob position
-# (the notch alone disappears in the shadow of the recess when the knob points left).
+# Line on the cap face (the knob's pointer). Read on a ring inside the cap edge, where the cap is bright in every
+# direction, so the line stays visible at any knob position.
 MARK_INNER, MARK_OUTER = 0.5, 0.85
 MARK_SMOOTH_DEG = 15  # slow brightness change around the cap is removed with this window
 MARK_CALIB_DEPTH = 0.1  # calibration (knob at 0): painted line 0.13-0.40
@@ -109,18 +107,6 @@ def _circular_window_mean(profile: np.ndarray, half: int) -> np.ndarray:
     return np.convolve(padded, kernel, mode="valid")
 
 
-def notch_ratio(gray: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0) -> float:
-    """Brightness at the calibrated notch position relative to the rest of the cap.
-
-    Knob at 0: the notch is there, ratio is low (~0.2-0.5). Knob turned: bright cap there, ratio ~1.
-    """
-    prof = ring_profile(gray, knob.cx + dx, knob.cy + dy, knob.r)
-    a = round(knob.notch_deg or 0) % 360
-    idx = [(a + i) % 360 for i in range(-NOTCH_HALF_WIDTH_DEG, NOTCH_HALF_WIDTH_DEG + 1)]
-    rest = np.delete(prof, idx)
-    return float(prof[idx].mean() / max(np.median(rest), 1.0))
-
-
 def find_mark(
     gray: np.ndarray,
     knob: Knob,
@@ -146,13 +132,12 @@ def find_mark(
 
 
 def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
-    """Find the exact centre and radius of the bright cap and the notch direction.
+    """Find the exact centre and radius of the bright cap and the direction of its line.
 
     Use only on a reference frame where every knob is at 0 and the kitchen light is on.
     """
     if not knob.refine:
         fixed = replace(knob)
-        fixed.notch_deg = find_notch(gray, fixed)
         mark, depth = find_mark(gray, fixed)
         fixed.mark_deg = mark if depth >= MARK_CALIB_DEPTH else None
         return fixed
@@ -172,7 +157,7 @@ def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
     contours, _ = cv2.findContours(
         (labels == biggest).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE
     )
-    hull = cv2.convexHull(max(contours, key=cv2.contourArea))  # convex hull closes the notch
+    hull = cv2.convexHull(max(contours, key=cv2.contourArea))  # convex hull closes gaps in the cap edge
     m = cv2.moments(hull)
     hx, hy = m["m10"] / m["m00"], m["m01"] / m["m00"]
     radius = math.sqrt(m["m00"] / math.pi)  # radius of a circle with the hull's area
@@ -181,20 +166,11 @@ def refine_knob(gray: np.ndarray, knob: Knob) -> Knob:
     if radius < 0.75 * knob.r or moved > 0.5 * knob.r:
         # Segmentation caught only part of the cap (e.g. a highlight). Trust the hand-entered layout.
         refined = replace(knob)
-    refined.notch_deg = find_notch(gray, refined)
-    # Zero direction for reading the knob angle. With a painted line this is the line; on a bare cap
-    # the inner end of the notch (it turns with the knob too, but hides in the shadow when turned left).
+    # Zero direction for reading the knob angle: the line on the cap (none found: the knob is read by the model only).
     mark, depth = find_mark(gray, refined)
     refined.mark_deg = mark if depth >= MARK_CALIB_DEPTH else None
     refined.scale = knob.scale
     return refined
-
-
-def find_notch(gray: np.ndarray, knob: Knob, search_deg: int = 45) -> float:
-    """Darkest direction on the ring within ±search_deg of 'up' (at 0 the notch points up)."""
-    prof = _circular_window_mean(ring_profile(gray, knob.cx, knob.cy, knob.r), NOTCH_HALF_WIDTH_DEG)
-    candidates = [a % 360 for a in range(-search_deg, search_deg + 1)]
-    return float(candidates[int(np.argmin(prof[candidates]))])
 
 
 KNOB_PATCH_FACTOR = 1.5  # knob reference patch: half size = factor * r
@@ -282,8 +258,8 @@ def knobs_present(
 def knob_overlay(frame: np.ndarray, knob: Knob, dx: int = 0, dy: int = 0, color=(0, 255, 0)) -> None:
     cx, cy = knob.cx + dx, knob.cy + dy
     cv2.circle(frame, (round(cx), round(cy)), round(knob.r), color, 1)
-    if knob.notch_deg is not None:
-        t = math.radians(knob.notch_deg)
+    if knob.mark_deg is not None:
+        t = math.radians(knob.mark_deg)
         tip = (round(cx + knob.r * math.sin(t)), round(cy - knob.r * math.cos(t)))
         cv2.line(frame, (round(cx), round(cy)), tip, color, 2)
 

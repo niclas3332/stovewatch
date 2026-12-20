@@ -175,7 +175,7 @@
       "lamp": "Kontrolllampe leuchtet",
       "window": "Ofenlicht an",
       "knob": "{{knob}} auf {{level}}",
-      "notch": "{{knob}} sah gedreht aus (nur die Kerbe, die Linie bestätigt es nicht)",
+      "notch": "{{knob}}: alte Kerben-Regel, inzwischen entfernt (diese Meldung war wahrscheinlich falsch)",
       "lamp_off": "Kontrolllampe aus",
       "window_dark": "Ofenlicht aus",
       "knobs_zero": "alle Knöpfe auf 0",
@@ -701,6 +701,12 @@
     "lang": {
       "de": "Deutsch",
       "en": "English"
+    },
+    "page": {
+      "general": "Allgemein",
+      "setup": "Einrichtung",
+      "training": "Trainingsdaten",
+      "frames": "Aufnahmen"
     }
   }
 }

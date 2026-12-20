@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,7 +18,7 @@ from stovewatch.person import Person, covers
 @dataclass
 class Thresholds:
     panel_visible: float = 0.6  # template score at/above this: stove in view (normal ~0.9, IR ~0.96)
-    knobs_visible_min: int = 5  # below panel_visible: at least this many knobs must be found
+    knobs_visible_share: float = 0.8  # below panel_visible: at least this share of the knobs must be found
     fallback_margin: int = 20  # shift search radius (px) when the template score is low
     knob_edge_min: float = 0.3  # knob edge pattern vs reference; covered knobs score lower
     lamp_contrast: float = 60.0  # lamp peak minus surrounding panel (off: <15, on: >200)
@@ -25,7 +26,6 @@ class Thresholds:
     hidden_lamp_contrast: float = 100.0  # ... and stands out this much
     hidden_lamp_search: int = 14  # stove hidden: search radius (px) around the last known lamp position
     lamp_peak_dark: float = 80.0  # dark mode: absolute peak brightness of a lit lamp
-    knob_turned: float = 0.65  # notch ratio above this: knob is not at 0
     # colour mode: oven window brightness / panel brightness. Oven light on: ~2.2; unlit at night ~0.4,
     # daylight up to 0.84 (2026-12-20: 0.8 gave dozens of false "oven on" while nobody was there).
     window_lit_ratio: float = 1.4
@@ -67,8 +67,7 @@ class Status:
 def why(part: str, on: bool | None, calib: Calibration, lamps: dict, window: dict, knobs: dict) -> list[str]:
     """The signals behind an on/off decision, for the UI and the events:
 
-    on:  "lamp", "window" (oven light), "knob:<name>:<level>" (notch turned, painted line confirms the level),
-         "notch:<name>" (only the notch looked turned, the painted line says 0 or was not found)
+    on:  "lamp", "window" (oven light), "knob:<name>:<level>" (knob read away from its off position)
     off: "lamp_off", "window_dark", "knobs_zero"
     """
     if on is None:
@@ -82,9 +81,14 @@ def why(part: str, on: bool | None, calib: Calibration, lamps: dict, window: dic
         out = ["lamp"] * lamp_lit + ["window"] * bool(lit)
         for k in switch:
             knob = knobs.get(k.name) or {}
-            if knob.get("state") == "turned":
-                level = knob.get("level")
-                out.append(f"knob:{k.name}:{level}" if level not in (None, "0", "off") else f"notch:{k.name}")
+            # a knob is a reason only with its reading (log lines of older versions may say "turned" without one)
+            if knob.get("state") == "turned" and knob.get("level") not in (
+                None,
+                "0",
+                "off",
+                *knob_positions(k, lay)[:1],
+            ):
+                out.append(f"knob:{k.name}:{knob['level']}")
         return out
     # off: only lights that are lit the whole time the part is on ("heating" lamps go out when hot)
     lamp_dark = any(lamp.shows == "on" and (lamps.get(name) or {}).get("on") is False for name, lamp in mine)
@@ -180,9 +184,9 @@ def use_ml(
     """Final readings from the classic detection and the trained models (ml.py), in place:
 
     - a knob model reading counts if it is reliable (tested in this light, confident): level and zero/turned come
-      from it ("level_by": "ml"; the painted-line reading stays as "line_level", the notch as "notch_state");
-    - else the painted line, if the panel is bright enough (line_min_light);
-    - else no level (darkness: only lights decide).
+      from it ("level_by": "ml"; the line reading stays as "line_level" / "line_state");
+    - else the line on the knob, if the panel is bright enough (line_min_light);
+    - else no level and the knob is unknown (darkness: only lights decide).
     A reliable "covered" model that sees the knob covered makes it unreadable. Lamp and oven window models replace
     the brightness rule where they are reliable. Every model reading is kept as "ml" for the UI and the logs.
     """
@@ -194,7 +198,7 @@ def use_ml(
         knob["ml"] = r
         covered = r.get("covered") or {}
         if covered.get("reliable") and covered.get("label") == "yes":
-            knob["notch_state"] = knob["state"]
+            knob["line_state"] = knob["state"]
             knob["state"] = "unknown"
             if knob.get("level") is not None:
                 knob["line_level"] = knob.pop("level")
@@ -207,13 +211,15 @@ def use_ml(
             knob["level_by"] = "ml"
             positions = knob_positions(by_name[name], lay)
             off = positions[0] if positions else "0"
-            knob["notch_state"] = knob["state"]
+            knob["line_state"] = knob["state"]
             knob["state"] = "zero" if r["level"] == off else "turned"
     for knob in knobs.values():
         if knob.get("level") is None or knob.get("level_by"):
             continue
         if light is not None and light < th.line_min_light:
             knob["line_level"] = knob.pop("level")
+            knob["line_state"] = knob["state"]
+            knob["state"] = "unknown"
             knob["too_dark"] = True
         else:
             knob["level_by"] = "line"
@@ -331,7 +337,7 @@ def _analyze(
         # Second opinion: are the knobs where they should be? Search the shift only nearby.
         dx, dy, _ = vision.align_panel(frame, lay.panel, refs.panels, margin=th.fallback_margin)
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
-        if sum(p for p, _, _ in present) < th.knobs_visible_min:
+        if sum(p for p, _, _ in present) < math.ceil(th.knobs_visible_share * len(lay.knobs)):
             # Stove (mostly) hidden. A lamp that is still seen glowing counts anyway: the lamps are the
             # most important signal. Stricter limits here, because whatever covers the panel is unknown.
             lamps = {}
@@ -401,18 +407,12 @@ def _analyze(
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
     knobs = {}
     for k, (seen, edge, skin) in zip(lay.knobs, present, strict=True):
-        ratio = vision.notch_ratio(gray, k, dx, dy)
-        # A knob inside a person's box is not read: fabric or a hand can look like a turned notch.
+        # A knob inside a person's box is not read: fabric or a hand can look like a knob line.
         by_person = behind_person(k.cx + dx, k.cy + dy)
-        if mode == "ir":
-            state = "unknown"  # the notch has no contrast under IR light; ratio is kept for data collection
-        elif not seen or by_person:
-            state = "unknown"  # covered
-        else:
-            state = "turned" if ratio > th.knob_turned else "zero"
+        # zero / turned only from a reading of the knob position (the line here, the trained model in use_ml);
+        # without one the knob is unknown and the lights decide
         knobs[k.name] = {
-            "state": state,
-            "ratio": round(ratio, 2),
+            "state": "unknown",
             "present": seen,
             "edge": edge,
             "skin": skin,
@@ -426,11 +426,14 @@ def _analyze(
                 knobs[k.name]["angle"] = round(angle)
                 knobs[k.name]["mark_depth"] = round(depth, 2)
                 if k.scale in lay.scales:
-                    knobs[k.name]["level"] = nearest_label(lay.scales[k.scale], angle)
+                    level = nearest_label(lay.scales[k.scale], angle)
+                    positions = knob_positions(k, lay)
+                    knobs[k.name]["level"] = level
+                    knobs[k.name]["state"] = "zero" if positions and level == positions[0] else "turned"
     if any(p is False for p, _, _ in present):
         issues.append("knobs_covered")
     # A hand reaching for one knob passes over its neighbours: one knob of a row covered means something is in
-    # front of that row, so no level is read from it (the notch decision does the same, see part_on).
+    # front of that row, so no level is read from it (part_on does the same for the on/off decision).
     # 2026-12-20 18:21:06-07: hob_1 and hob_2 covered by a hand, hob_3 (at 0) read "9" twice from the hand's edge.
     for kind in {k.kind for k in lay.knobs}:
         row = [k for k in lay.knobs if k.kind == kind]
@@ -438,6 +441,7 @@ def _analyze(
             for k in row:
                 if knobs[k.name].pop("level", None) is not None:
                     knobs[k.name]["row_covered"] = True
+                    knobs[k.name]["state"] = "unknown"
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
     found = ml(frame, lay, knobs, mode, (dx, dy), light) if ml else {}

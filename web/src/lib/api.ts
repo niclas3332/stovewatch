@@ -119,7 +119,7 @@ export type HistoryEvent = {
   photo?: string | null; // full frame saved by this check (captures/<day>/<file>)
   doubtful?: boolean; // part of a false detection (light seen, every knob at 0)
   wrong?: boolean; // marked as wrong by the user
-  why?: string[]; // on/off: signals behind it ("lamp", "window", "knob:<name>:<level>", "notch:<name>", "lamp_off", ...)
+  why?: string[]; // on/off: signals behind it ("lamp", "window", "knob:<name>:<level>", "lamp_off"; "notch:<name>" only in old events, ...)
 };
 
 export type Session = {

@@ -61,7 +61,8 @@ def test_person_at_door_does_not_block_knobs(calibrated, detector):
     assert s.person is True
     assert s.stove_visible is True
     assert "person_in_front" not in s.issues
-    assert all(v["state"] != "unknown" for v in s.knobs.values())
+    lines = {k.name for k in calib.layout.knobs if k.mark_deg is not None}  # knobs with a line to read
+    assert all(v["state"] != "unknown" for name, v in s.knobs.items() if name in lines)
 
 
 @needs_samples

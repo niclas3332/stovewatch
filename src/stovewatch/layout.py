@@ -60,7 +60,6 @@ class Knob:
     cx: float
     cy: float
     r: float
-    notch_deg: float | None = None  # direction of the notch when the knob is at 0 (0 = up, clockwise)
     mark_deg: float | None = None  # direction of the painted line on the cap at 0 (None: no line found)
     scale: str | None = None  # name of the position table in Layout.scales
     refine: bool = True  # False: keep the hand-set centre and radius from layout.toml
@@ -147,7 +146,8 @@ class Calibration:
             panel=tuple(lay["panel"]),
             lamps={k: _lamp(k, v) for k, v in lay.get("lamps", {}).items()},
             oven_window=tuple(lay["oven_window"]) if lay.get("oven_window") else None,
-            knobs=[Knob(**k) for k in lay["knobs"]],
+            # "notch_deg": written by older versions (a rule for one stove model), not used any more
+            knobs=[Knob(**{f: v for f, v in k.items() if f != "notch_deg"}) for k in lay["knobs"]],
             background={k: tuple(v) for k, v in lay.get("background", {}).items()},
             scales={k: [tuple(p) for p in v] for k, v in lay.get("scales", {}).items()},
             window_shows=lay.get("window_shows", "on"),

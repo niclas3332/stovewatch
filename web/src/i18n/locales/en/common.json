@@ -175,7 +175,7 @@
       "lamp": "indicator lamp lit",
       "window": "oven light on",
       "knob": "{{knob}} at {{level}}",
-      "notch": "{{knob}} looked turned (only the notch, the line does not confirm it)",
+      "notch": "{{knob}}: old notch rule, removed since (this report was probably wrong)",
       "lamp_off": "indicator lamp off",
       "window_dark": "oven light off",
       "knobs_zero": "every knob at 0",
@@ -701,6 +701,12 @@
     "lang": {
       "de": "Deutsch",
       "en": "English"
+    },
+    "page": {
+      "general": "General",
+      "setup": "Setup",
+      "training": "Training data",
+      "frames": "Recordings"
     }
   }
 }

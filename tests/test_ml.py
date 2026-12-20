@@ -244,7 +244,7 @@ def test_reliable_model_reading_wins():
     use_ml(layout(), knobs, {}, {}, found, 50.0, Thresholds())
     k = knobs["hob_1"]
     assert (k["level"], k["level_by"], k["line_level"]) == ("0", "ml", "2")
-    assert (k["state"], k["notch_state"]) == ("zero", "turned")
+    assert (k["state"], k["line_state"]) == ("zero", "turned")
 
 
 def test_unreliable_model_leaves_the_line_reading():

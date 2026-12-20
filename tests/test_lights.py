@@ -147,7 +147,8 @@ def test_why_follows_the_configured_lights():
     c = Calibration(layout=layout(lamps))
     turned = knobs(hob_1="turned") | {"hob_1": {"state": "turned", "level": "3"}}
     assert why("hob", True, c, lit(red=True), {}, turned) == ["lamp", "knob:hob_1:3"]
-    assert why("hob", True, c, lit(red=False), {}, knobs(hob_2="turned")) == ["notch:hob_2"]
+    # "turned" without a reading of the position (log lines of older versions): no reason
+    assert why("hob", True, c, lit(red=False), {}, knobs(hob_2="turned")) == []
     assert why("oven", False, c, lit(heat=False), {"lit": False}, knobs()) == ["window_dark", "knobs_zero"]
     no_window = Calibration(layout=layout(lamps, window=False))
     assert why("oven", False, no_window, lit(heat=False), {}, knobs()) == ["knobs_zero"]
