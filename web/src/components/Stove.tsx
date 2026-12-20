@@ -1,0 +1,150 @@
+import clsx from "clsx";
+import { Fan, Thermometer } from "lucide-react";
+import { type CSSProperties, type ReactNode, useId } from "react";
+import { useTranslation } from "react-i18next";
+import type { PlateName, Stove } from "../lib/api";
+import { capitalize, PLATE_GRID } from "../lib/stove";
+
+/** Black glass of the hob, with a faint diagonal reflection. Shared with the plate editor (HobMap). */
+export const CERAN =
+  "relative overflow-hidden rounded-2xl border border-[#2a2e35] bg-[linear-gradient(155deg,#191b20_0%,#0b0c0e_55%,#131519_100%)] " +
+  "before:pointer-events-none before:absolute before:inset-0 before:bg-[linear-gradient(120deg,transparent_35%,rgba(255,255,255,0.045)_45%,transparent_55%)]";
+
+/** Red glow of a plate that is on: brighter with the level (1–9). */
+export function plateGlow(level: string | null | undefined): CSSProperties | undefined {
+  const n = Number(level);
+  if (!n) return undefined;
+  const a = 0.25 + (n / 9) * 0.55;
+  return {
+    background: `radial-gradient(circle, rgba(255,120,60,${a}) 0%, rgba(240,70,40,${a * 0.75}) 38%, rgba(200,40,30,${a * 0.3}) 62%, transparent 72%)`,
+    boxShadow: `0 0 ${10 + n * 3}px rgba(240,90,50,${a * 0.5})`,
+  };
+}
+
+/** The hob from above: four round plates with the decor rings of a ceramic hob. */
+export function Ceran({ levels }: { levels: Partial<Record<PlateName, string | null>> }) {
+  const { t } = useTranslation();
+  return (
+    <div className={clsx(CERAN, "grid grid-cols-2 gap-x-8 gap-y-5 px-8 py-6")}>
+      {PLATE_GRID.flat().map((plate) => {
+        const level = levels[plate];
+        const n = Number(level);
+        return (
+          <div key={plate} className="relative mx-auto flex aspect-square w-full max-w-36 items-center justify-center rounded-full border border-white/12"
+            style={plateGlow(level)}>
+            <div className={clsx("absolute inset-[16%] rounded-full border", n ? "border-orange-200/25" : "border-white/7")} />
+            <div className={clsx("absolute inset-[34%] rounded-full border", n ? "border-orange-200/15" : "border-white/4")} />
+            <div className="relative text-center">
+              <div className={clsx("font-display font-semibold leading-none", n ? "text-3xl text-orange-50" : "text-xl text-faint")}>
+                {level ?? "?"}
+              </div>
+              <div className={clsx("mt-1 text-[11px]", n ? "text-orange-100/70" : "text-faint")}>{capitalize(t(`plate.${plate}`))}</div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Small 2×2 symbol like the one printed above each hob knob: the plate this knob switches is filled. */
+function PlateSymbol({ plate }: { plate: PlateName }) {
+  return (
+    <span className="grid grid-cols-2 gap-[2px]" aria-hidden>
+      {PLATE_GRID.flat().map((p) => (
+        <span key={p} className={clsx("size-[5px] rounded-full", p === plate ? "bg-ink" : "border border-faint/70")} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * One knob as on the panel: white cap, the painted line pointing at the current position, a dot for every
+ * position around it (the current one lit). value null = not read.
+ */
+function Knob({ dial, value, hot }: { dial: [number, string][]; value: string | null | undefined; hot: boolean }) {
+  const id = useId();
+  const angle = dial.find(([, l]) => l === value)?.[0];
+  const at = (deg: number, r: number) => {
+    const rad = (deg * Math.PI) / 180;
+    return [32 + r * Math.sin(rad), 32 - r * Math.cos(rad)];
+  };
+  return (
+    <svg viewBox="0 0 64 64" className="aspect-square w-full max-w-16" role="img" aria-label={value ?? "?"}>
+      <defs>
+        <radialGradient id={`${id}cap`} cx="40%" cy="35%" r="70%">
+          <stop offset="0%" stopColor="#f4f5f6" />
+          <stop offset="70%" stopColor="#cfd2d6" />
+          <stop offset="100%" stopColor="#9da2a9" />
+        </radialGradient>
+      </defs>
+      {dial.map(([deg, label]) => {
+        const [x, y] = at(deg, 28.5);
+        const active = label === value;
+        return (
+          <circle key={label} cx={x} cy={y} r={active ? 2.4 : 1.5}
+            className={active ? (hot ? "fill-heat" : "fill-signal") : "fill-white/25"} />
+        );
+      })}
+      <circle cx="32" cy="33.5" r="20.5" className="fill-black/45" />
+      <circle cx="32" cy="32" r="20" fill={`url(#${id}cap)`} stroke="#7d828a" strokeWidth="0.8"
+        opacity={angle == null ? 0.45 : 1} />
+      {angle != null ? (
+        (() => {
+          const [x, y] = at(angle, 15);
+          return <line x1="32" y1="32" x2={x} y2={y} stroke="#2a2d33" strokeWidth="3.2" strokeLinecap="round" />;
+        })()
+      ) : (
+        <text x="32" y="37" textAnchor="middle" className="fill-[#2a2d33] text-[15px] font-semibold">?</text>
+      )}
+    </svg>
+  );
+}
+
+function KnobSlot({ icon, dial, value, text, hot }: {
+  icon: ReactNode;
+  dial: [number, string][] | undefined;
+  value: string | null | undefined;
+  text: string;
+  hot: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+      <div className="flex h-3 items-center text-muted">{icon}</div>
+      {dial ? <Knob dial={dial} value={value} hot={hot} /> : <div className="aspect-square w-full max-w-16" />}
+      <div className={clsx("w-full truncate text-center text-xs font-medium", hot ? "text-heat" : "text-muted")}>{text}</div>
+    </div>
+  );
+}
+
+/** The panel below the hob: oven function, oven temperature, then the four hob knobs, as on the stove. */
+export function KnobPanel({ stove, levels, ovenTemp, ovenMode }: {
+  stove: Stove | undefined;
+  levels: Record<string, string | null | undefined>;
+  ovenTemp: string | null | undefined;
+  ovenMode: string | null | undefined;
+}) {
+  const { t } = useTranslation();
+  const dials = stove?.dials;
+  const ovenHot = !!ovenMode && ovenMode !== "off";
+  return (
+    <div className="flex items-start gap-3 rounded-xl border-t border-white/15 bg-[linear-gradient(180deg,#3a3f47_0%,#2b2f36_55%,#24272d_100%)] px-3 py-3 shadow-inner">
+      <div className="flex flex-[2] gap-1">
+        <KnobSlot icon={<Fan className="size-3" />} dial={dials?.oven_mode} value={ovenMode}
+          text={ovenMode ? t(`ovenMode.${ovenMode}`) : "?"} hot={ovenHot} />
+        <KnobSlot icon={<Thermometer className="size-3" />} dial={dials?.oven_temp} value={ovenTemp}
+          text={ovenTemp == null ? "?" : ovenTemp === "max" ? "max" : `${ovenTemp}°`}
+          hot={!!ovenTemp && ovenTemp !== "0"} />
+      </div>
+      <div className="flex flex-[4] gap-1">
+        {Object.entries(stove?.plates ?? {}).map(([knob, plate]) => {
+          const level = levels[knob];
+          return (
+            <KnobSlot key={knob} icon={<PlateSymbol plate={plate} />} dial={dials?.hob} value={level}
+              text={level ?? "?"} hot={Number(level) > 0} />
+          );
+        })}
+      </div>
+    </div>
+  );
+}

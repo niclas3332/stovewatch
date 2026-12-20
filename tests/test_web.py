@@ -343,3 +343,12 @@ def test_correct_detected_settings(scaled):
 
     assert client.put(url, json={"fix": {}}).status_code == 200
     assert client.get("/api/cooking/20261220").json()["photos"][0]["fix"] == {}
+
+
+def test_stove_lists_knob_dials(scaled):
+    """Angles of every knob position, for drawing the knobs in the UI."""
+    client, _ = scaled
+    dials = client.get("/api/stove").json()["dials"]
+    assert dials["hob"][:3] == [[0, "0"], [46, "1"], [74, "2"]]
+    assert dials["oven_temp"][-1] == [304, "max"]
+    assert dials["oven_mode"][2] == [140, "fan"]

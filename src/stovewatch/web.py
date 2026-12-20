@@ -175,11 +175,18 @@ def _save_labels(day_dir: Path, labels: dict[str, dict]) -> None:
     tmp.replace(day_dir / "labels.json")
 
 
-def settings_choices(calib: Calibration) -> dict[str, list[str]]:
-    """Possible knob positions (from the tables in layout.toml) for corrections."""
+SCALE_NAMES = {"hob": "hob", "oven_temp": "oven_temp", "oven_mode": "oven_function"}  # setting -> table
+
+
+def dials(calib: Calibration) -> dict[str, list[tuple[float, str]]]:
+    """Knob positions as (clockwise angle from 0, label), from the tables in layout.toml."""
     scales = calib.layout.scales
-    names = {"hob": "hob", "oven_temp": "oven_temp", "oven_mode": "oven_function"}
-    return {k: [label for _, label in scales[s]] for k, s in names.items() if s in scales}
+    return {k: [(a, label) for a, label in scales[s]] for k, s in SCALE_NAMES.items() if s in scales}
+
+
+def settings_choices(calib: Calibration) -> dict[str, list[str]]:
+    """Possible knob positions (labels only) for corrections."""
+    return {k: [label for _, label in v] for k, v in dials(calib).items()}
 
 
 def check_fix(fix: object, choices: dict[str, list[str]]) -> dict:
@@ -505,7 +512,13 @@ def create_app(
     @app.get("/api/stove")
     def stove():
         """Fixed facts about the stove for the UI: knob -> plate, and the choices for the photo labels."""
-        return {"plates": PLATES, "vessels": VESSELS, "labels": LABELS, "settings": settings_choices(calib)}
+        return {
+            "plates": PLATES,
+            "vessels": VESSELS,
+            "labels": LABELS,
+            "settings": settings_choices(calib),
+            "dials": dials(calib),
+        }
 
     @app.get("/api/cooking")
     def cooking():

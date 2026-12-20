@@ -38,9 +38,6 @@
     "hob": "Kochfeld",
     "oven": "Backofen",
     "camera": "Kamera",
-    "highest": "Höchste Stufe",
-    "temperature": "Temperatur",
-    "mode": "Modus",
     "held": "gerade nicht sichtbar, letzter Stand von {{time}}",
     "lastCheck": "Letzte Prüfung",
     "pictureMode": "Bildmodus",
@@ -49,7 +46,7 @@
     "issues": "Hinweise",
     "cameraState": "Kamera-Zustand",
     "offline": "Kamera nicht erreichbar",
-    "plateLevel": "Stufe"
+    "stove": "Kochfeld und Backofen"
   },
   "camera": {
     "in_place": "an ihrem Platz",

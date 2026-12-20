@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { PlateName, Plates } from "../lib/api";
 import { capitalize, PLATE_GRID } from "../lib/stove";
+import { CERAN } from "./Stove";
 
 /** Ring colour per state of a plate (same tones as the photo labels). */
 export const STATE_RING: Record<string, string> = {
@@ -34,7 +35,7 @@ export function HobMap({ levels, plates, selected, onSelect, size = "lg" }: {
   const { t } = useTranslation();
   const sm = size === "sm";
   return (
-    <div className={clsx("grid grid-cols-2 rounded-lg border border-line bg-[#0a0b0d]",
+    <div className={clsx("grid grid-cols-2", sm ? "rounded-lg border border-line bg-[#0a0b0d]" : CERAN,
       sm ? "gap-0.5 p-0.5" : size === "md" ? "gap-2 p-2.5" : "mx-auto w-full max-w-[15rem] gap-3 p-3")}>
       {PLATE_GRID.flat().map((plate) => {
         const entry = plates?.[plate];

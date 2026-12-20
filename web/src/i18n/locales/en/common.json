@@ -38,9 +38,6 @@
     "hob": "Hob",
     "oven": "Oven",
     "camera": "Camera",
-    "highest": "Highest level",
-    "temperature": "Temperature",
-    "mode": "Mode",
     "held": "not visible right now, last seen at {{time}}",
     "lastCheck": "Last check",
     "pictureMode": "Picture mode",
@@ -49,7 +46,7 @@
     "issues": "Issues",
     "cameraState": "Camera state",
     "offline": "Camera not reachable",
-    "plateLevel": "Level"
+    "stove": "Hob and oven"
   },
   "camera": {
     "in_place": "in place",

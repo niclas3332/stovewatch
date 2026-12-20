@@ -131,6 +131,7 @@ export type Stove = {
   vessels: string[];
   labels: string[];
   settings: { hob?: string[]; oven_temp?: string[]; oven_mode?: string[] }; // possible knob positions
+  dials: { hob?: [number, string][]; oven_temp?: [number, string][]; oven_mode?: [number, string][] }; // angle, label
 };
 
 export type Diagnostics = {

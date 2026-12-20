@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import clsx from "clsx";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Card, ErrorText, Loading, OnOff, Row } from "../components/ui";
-import { api, type Status } from "../lib/api";
+import { api, type PlateName, type Status } from "../lib/api";
 import { clock, clockSeconds, duration } from "../lib/format";
-import { capitalize, knobOf, PLATE_GRID, useStove } from "../lib/stove";
+import { useStove } from "../lib/stove";
+import { Ceran, KnobPanel } from "../components/Stove";
 
 function useTick(ms: number) {
   const [n, setN] = useState(0);
@@ -40,39 +40,35 @@ function Details({ s }: { s: Status }) {
   const stove = useStove().data;
   const hob = s.hob;
   const oven = s.oven;
+  const levels: Partial<Record<PlateName, string | null>> = {};
+  for (const [knob, plate] of Object.entries(stove?.plates ?? {})) levels[plate] = hob?.levels?.[knob] ?? null;
   const tempLabel = (v: string | null) => (v == null ? t("common.none") : v === "max" || v === "0" ? v : `${v} °C`);
+  const line = (part: "hob" | "oven", p: Status["hob"] | Status["oven"]) => (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1 text-sm">
+      <span className="flex items-center gap-2">
+        <span className="font-medium">{t(`status.${part}`)}</span>
+        <OnOff value={p?.on} />
+      </span>
+      <span className="text-right">
+        {p?.on && p.since && (
+          <span className="text-warm">{t("common.since", { time: clock(p.since) })} · {t("common.running", { duration: duration(p.minutes) })}</span>
+        )}
+        {part === "oven" && p?.on && oven?.temp && <span className="ml-2 text-muted">{tempLabel(oven.temp)}</span>}
+        {p?.held && p.last_seen && <span className="block text-xs text-muted">{t("status.held", { time: clock(p.last_seen) })}</span>}
+      </span>
+    </div>
+  );
   return (
     <>
-      <Card title={t("status.hob")} right={<OnOff value={hob?.on} />}>
-        {hob?.on && hob.since && (
-          <p className="mb-2 text-sm text-warm">{t("common.since", { time: clock(hob.since) })} · {t("common.running", { duration: duration(hob.minutes) })}</p>
-        )}
-        {hob?.held && hob.last_seen && <p className="mb-2 text-xs text-muted">{t("status.held", { time: clock(hob.last_seen) })}</p>}
-        <Row label={t("status.highest")}>
-          <span className="font-display text-2xl font-semibold">{hob?.level ?? t("common.none")}</span>
-        </Row>
-        {/* the plates as they sit on the hob: back row on top */}
-        <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-[#0a0b0d] p-2">
-          {PLATE_GRID.flat().map((plate) => {
-            const k = knobOf(stove, plate);
-            const level = k ? hob?.levels?.[k] : undefined;
-            return (
-              <div key={plate} className={clsx("rounded-lg p-2 text-center", Number(level) > 0 ? "bg-heat/15 ring-1 ring-heat/40" : "bg-raised")}>
-                <div className="text-xs text-muted">{capitalize(t(`plate.${plate}`))}</div>
-                <div className={clsx("font-display text-xl font-semibold", Number(level) > 0 && "text-heat")}>{level ?? "–"}</div>
-                {k && hob?.level_since?.[k] && <div className="text-[11px] text-faint">{clock(hob.level_since[k])}</div>}
-              </div>
-            );
-          })}
+      <Card title={t("status.stove")}>
+        <div className="space-y-2">
+          <Ceran levels={levels} />
+          <KnobPanel stove={stove} levels={hob?.levels ?? {}} ovenTemp={oven?.temp} ovenMode={oven?.mode} />
         </div>
-      </Card>
-      <Card title={t("status.oven")} right={<OnOff value={oven?.on} />}>
-        {oven?.on && oven.since && (
-          <p className="mb-2 text-sm text-warm">{t("common.since", { time: clock(oven.since) })} · {t("common.running", { duration: duration(oven.minutes) })}</p>
-        )}
-        {oven?.held && oven.last_seen && <p className="mb-2 text-xs text-muted">{t("status.held", { time: clock(oven.last_seen) })}</p>}
-        <Row label={t("status.temperature")}>{tempLabel(oven?.temp ?? null)}</Row>
-        <Row label={t("status.mode")}>{oven?.mode ? t(`ovenMode.${oven.mode}`) : t("common.none")}</Row>
+        <div className="mt-3 divide-y divide-line">
+          {line("hob", hob)}
+          {line("oven", oven)}
+        </div>
       </Card>
       <Card title={t("status.camera")}>
         {s.camera_offline && <p className="mb-2 text-sm text-heat">{t("status.offline")}</p>}
