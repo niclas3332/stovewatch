@@ -1009,6 +1009,27 @@ def lamp_block(info: dict | None, th: Thresholds) -> str | None:
     return None if seen == info["on"] else "disagree"
 
 
+# the oven light counts as clearly off / on in a confirmation only this far from the detection threshold (ratio of
+# window to panel brightness)
+WINDOW_SURE_OFF, WINDOW_SURE_ON = 0.7, 1.4
+
+
+def window_block(info: dict | None, th: Thresholds) -> str | None:
+    """Why the oven light of this check is not certain enough to confirm (None: it is), like lamp_block."""
+    if not info or info.get("lit") is None:
+        return "person" if info else "missing"
+    ratio = info.get("ratio")
+    if ratio is None:
+        return "unsure"
+    if ratio <= th.window_lit_ratio * WINDOW_SURE_OFF:
+        seen = False
+    elif ratio >= th.window_lit_ratio * WINDOW_SURE_ON:
+        seen = True
+    else:
+        return "unsure"
+    return None if seen == info["lit"] else "disagree"
+
+
 def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
     """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}},
     "by_model": [element, ...]}. Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour
@@ -1053,6 +1074,20 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
             skipped[element] = {"why": why_not, "label": label}
         else:
             save[element] = str(label)
+    if lay.oven_window is not None:
+        info = out.get("oven_window") or None
+        lit = (info or {}).get("lit")
+        label = None if lit is None else "on" if lit else "off"
+        if not color:
+            why_not = "not_color"
+        elif out.get("stove_visible") is False:
+            why_not = "hidden"
+        else:
+            why_not = window_block(info, th)
+        if why_not:
+            skipped["window"] = {"why": why_not, "label": label}
+        else:
+            save["window"] = str(label)
     plan = {"save": save, "skipped": skipped}
     if any(e in save for e in by_model):
         plan["by_model"] = [e for e in by_model if e in save]

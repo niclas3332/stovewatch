@@ -745,3 +745,19 @@ def test_confirm_takes_the_model_value_when_nothing_counted():
     assert plan["save"]["knob:hob_1"] == "0" and plan["by_model"] == ["knob:hob_1"]
     hidden = {"hob_1": {"state": "unknown", "present": False, "ml": {"level": "0"}}}
     assert ml_confirm_plan(live_check(knobs=hidden))["skipped"]["knob:hob_1"]["why"] == "covered"
+
+
+def test_confirm_plan_includes_the_oven_light():
+    """The oven light is confirmed like the lamps: only when its brightness is clearly on or off."""
+    from dataclasses import replace
+
+    from stovewatch.web import confirm_plan
+
+    lay = replace(layout(), oven_window=(150, 120, 250, 160))
+    assert confirm_plan(live_check(oven_window={"lit": False, "ratio": 0.5}), lay)["save"]["window"] == "off"
+    assert confirm_plan(live_check(oven_window={"lit": True, "ratio": 2.3}), lay)["save"]["window"] == "on"
+    unsure = confirm_plan(live_check(oven_window={"lit": False, "ratio": 1.2}), lay)
+    assert unsure["skipped"]["window"] == {"why": "unsure", "label": "off"}
+    model = confirm_plan(live_check(oven_window={"lit": True, "classic": False, "ratio": 0.5}), lay)
+    assert model["skipped"]["window"]["why"] == "disagree"
+    assert "window" not in confirm_plan(live_check(), layout())["skipped"]  # stove without an oven light
