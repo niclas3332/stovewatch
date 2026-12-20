@@ -20,6 +20,7 @@ const LABEL_TONE: Record<string, "good" | "warm" | "heat" | "signal"> = {
 };
 
 const VESSEL_KEYS: Record<string, string> = { n: "none", t: "pot", d: "pot_lid", p: "pan", o: "other", g: "object" };
+const FIX_OPEN_KEY = "stovewatch:fixOpen";
 const SESSION_GAP_MS = 5 * 60 * 1000; // a longer break between photos = a new cooking session
 
 const hasPlates = (p: CookingPhoto) => Object.keys(p.plates ?? {}).length > 0;
@@ -108,6 +109,12 @@ function DayView({ day }: { day: string }) {
   const [onlyUnlabeled, setOnlyUnlabeled] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [plate, setPlate] = useState<PlateName | null>(null); // stays selected while browsing
+  // "correct detected values" stays open once opened (also after a reload)
+  const [fixOpen, setFixOpen] = useState(() => localStorage.getItem(FIX_OPEN_KEY) === "1");
+  const toggleFix = useCallback((open: boolean) => {
+    setFixOpen(open);
+    localStorage.setItem(FIX_OPEN_KEY, open ? "1" : "0");
+  }, []);
 
   const all = useMemo(() => q.data?.photos ?? [], [q.data]);
   const photos = useMemo(
@@ -171,7 +178,7 @@ function DayView({ day }: { day: string }) {
       </div>
       {open && (
         <Viewer day={day} all={all} photos={photos} file={open} labels={q.data.labels} stove={stove}
-          plate={plate} onPlate={setPlate} onClose={() => setOpen(null)} onMove={setOpen}
+          plate={plate} onPlate={setPlate} fixOpen={fixOpen} onFixOpen={toggleFix} onClose={() => setOpen(null)} onMove={setOpen}
           onLabel={(file, value) => label.mutate({ file, value })}
           onPlates={(files, value) => plates.mutate({ files, value })}
           onFix={(file, value) => fix.mutate({ file, value })} />
@@ -180,7 +187,9 @@ function DayView({ day }: { day: string }) {
   );
 }
 
-function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose, onMove, onLabel, onPlates, onFix }: {
+function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, fixOpen, onFixOpen, onClose, onMove, onLabel, onPlates, onFix }: {
+  fixOpen: boolean;
+  onFixOpen: (open: boolean) => void;
   day: string;
   all: CookingPhoto[];
   photos: CookingPhoto[];
@@ -366,8 +375,7 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, onClose
             </div>
           </section>
 
-          {/* key: closed again on every photo */}
-          <details key={photo.file} className="rounded-lg border border-line px-3 py-2">
+          <details open={fixOpen} onToggle={(e) => onFixOpen(e.currentTarget.open)} className="rounded-lg border border-line px-3 py-2">
             <summary className="flex cursor-pointer items-center justify-between gap-2 text-sm text-muted">
               <span>{t("cooking.fixTitle")}</span>
               {anyFix && <Badge tone="warm">{t("cooking.corrected")}</Badge>}
