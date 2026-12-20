@@ -226,7 +226,14 @@
     "doubtfulHint": "seen as on, but nothing was switched on (knobs off)",
     "onlyDoubtful": "This day has only false detections.",
     "noSession": "no run",
-    "historyLabeled": "labelled in the history"
+    "historyLabeled": "labelled in the history",
+    "train": {
+      "title": "For training",
+      "hint": "Are the detected positions on this photo right? Save them as training pictures, so the model learns this light too.",
+      "hintFixed": "The corrected positions of this photo are saved as training pictures.",
+      "save": "Correct, save for training",
+      "saveFixed": "Save the correction for training"
+    }
   },
   "diag": {
     "overlay": "Detection",

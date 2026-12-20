@@ -226,7 +226,14 @@
     "doubtfulHint": "als an erkannt, aber nichts war eingeschaltet (Knöpfe auf aus)",
     "onlyDoubtful": "An diesem Tag gibt es nur Fehlerkennungen.",
     "noSession": "ohne Lauf",
-    "historyLabeled": "im Verlauf beschriftet"
+    "historyLabeled": "im Verlauf beschriftet",
+    "train": {
+      "title": "Fürs Training",
+      "hint": "Stimmen die erkannten Stellungen auf diesem Foto? Dann als Trainingsbilder speichern, so lernt das Modell auch dieses Licht.",
+      "hintFixed": "Die korrigierten Stellungen dieses Fotos werden als Trainingsbilder gespeichert.",
+      "save": "Stimmt, fürs Training speichern",
+      "saveFixed": "Korrektur fürs Training speichern"
+    }
   },
   "diag": {
     "overlay": "Erkennung",

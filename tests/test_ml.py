@@ -777,3 +777,45 @@ def test_one_learning_run_plus_a_few_corrections_is_still_tested():
         assert {samples[i]["label"] for i in range(len(samples)) if i not in fold} == {
             str(i) for i in range(10)
         }
+
+
+def cooking_photo(captures, stamp, angle, knobs, **extra):
+    """A cooking photo (crop of the stove, here the whole small test frame at 0, 0) with its log line."""
+    day = captures / "cooking" / stamp[:8]
+    day.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(day / f"{stamp}.jpg"), frame_at(angle), [cv2.IMWRITE_JPEG_QUALITY, 95])
+    t = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[9:11]}:{stamp[11:13]}:{stamp[13:15]}+01:00"
+    row = {"file": f"{stamp}.jpg", "time": t, "mode": "color", "hob_on": True, "hob_levels": {"hob_1": "3"}}
+    row |= {"crop": [0, 0, 300, 200], "shift": [0, 0], "light": 50.0, "knobs": knobs} | extra
+    with (day / "log.jsonl").open("a") as f:
+        f.write(json.dumps(row) + "\n")
+    return stamp[:8], f"{stamp}.jpg"
+
+
+def test_a_cooking_photo_becomes_training_pictures(api, tmp_path):
+    """Cooking page: "✓ correct" on a photo saves the shown values, a correction saves the corrected ones; a knob
+    with a hand on it is skipped."""
+    client, _, store, models = api
+    captures = tmp_path / "captures"
+    day, file = cooking_photo(
+        captures, "20261220-100003", 180, {"hob_1": {"state": "turned", "present": True}}
+    )
+    r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
+    assert r["saved"] == [{"element": "knob:hob_1", "label": "3"}] and r["frame"] == f"cooking/{day}/{file}"
+    (s,) = store.samples("knob:hob_1")
+    assert (s["label"], s["source"]) == ("3", "confirmed")
+    assert models.trainer.state()["reasons"] == ["confirmed"]
+    # the crop is the knob of the photo (not the black frame around the stove crop)
+    assert cv2.imread(str(captures / s["image"])).mean() > 30
+    r = client.post(
+        f"/api/cooking/{day}/{file}/train",
+        json={"source": "correction", "fix": {"levels": {"front_left": "4"}}},
+    ).json()
+    assert r["saved"] == [{"element": "knob:hob_1", "label": "4"}]
+    assert client.get(f"/api/cooking/{day}").json()["photos"][0]["fix"] == {"levels": {"front_left": "4"}}
+    day, file = cooking_photo(
+        captures, "20261220-100013", 180, {"hob_1": {"state": "turned", "present": False}}
+    )
+    r = client.post(f"/api/cooking/{day}/{file}/train", json={"source": "confirmed"}).json()
+    assert r["saved"] == [] and r["skipped"] == [{"element": "knob:hob_1", "label": "3", "why": "not_clear"}]
+    assert client.post(f"/api/cooking/{day}/{file}/train", json={"source": "x"}).status_code == 400

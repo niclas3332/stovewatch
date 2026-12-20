@@ -971,6 +971,92 @@ def corrections_from_frame(
     return out
 
 
+def photo_knobs(lay: Layout, photo: dict, plate_map: dict[str, str]) -> dict[str, str]:
+    """Knob name -> position shown for a cooking photo: its own correction first, else what was detected."""
+    out = {n: str(v) for n, v in (photo.get("hob_levels") or {}).items() if v is not None}
+    for key, kind in (("oven_temp", "temperature"), ("oven_mode", "mode")):
+        k = next((k for k in lay.knobs if knob_type(k) == kind), None)
+        if k and photo.get(key) is not None:
+            out[k.name] = str(photo[key])
+    out.update(fix_knobs(lay, photo.get("fix") or {}, plate_map))
+    return {n: v for n, v in out.items() if mlmod.find_knob(lay, n) is not None}
+
+
+def training_from_cooking_photo(
+    store: Store,
+    captures: Path,
+    lay: Layout,
+    frame_size: tuple[int, int],
+    day: str,
+    photo: dict,
+    wanted: dict[str, str],
+    since: str | None,
+    source: str,
+) -> dict:
+    """Training pictures from a cooking photo (a full-resolution crop of the stove): every knob in `wanted` that was
+    seen clearly when the photo was taken. Where the crop lies in the frame and the knob details come from the photo's
+    log line; photos from before that was logged use the status line of the same check, if there is one."""
+    file = photo["file"]
+    out: dict = {"frame": f"cooking/{day}/{file}", "added": [], "skipped": {}}
+    row = photo if photo.get("knobs") and photo.get("crop") else None
+    if row is None:
+        status = next(
+            (r for r in _read_jsonl(captures / day / "log.jsonl") if r.get("time") == photo.get("time")), None
+        )
+        if status is not None:
+            w, h = frame_size
+            shift = tuple(status.get("shift") or (0, 0))
+            row = {**status, "crop": list(vision.stove_rect(lay, shift, w, h))}
+    if row is None:
+        out["skipped"] = dict.fromkeys(wanted, "no_log")
+        return out
+    if since and photo.get("time") and _t(photo["time"]) < _t(since):
+        out["skipped"] = dict.fromkeys(wanted, "older_setup")
+        return out
+    crop = cv2.imread(str(captures / "cooking" / day / file))
+    x0, y0, x1, y1 = row["crop"]
+    if row.get("mode") != "color" or crop is None:
+        out["skipped"] = dict.fromkeys(wanted, "no_colour_picture")
+        return out
+    if crop.shape[:2] != (y1 - y0, x1 - x0):
+        out["skipped"] = dict.fromkeys(wanted, "no_crop")
+        return out
+    w, h = frame_size
+    frame = np.zeros(
+        (h, w, 3), np.uint8
+    )  # the crop back at its place, so the knobs are cut like from a frame
+    frame[y0:y1, x0:x1] = crop
+    light = frame_light(row, frame, lay)
+    shift = tuple(row.get("shift") or (0, 0))
+    for name, label in wanted.items():
+        k = mlmod.find_knob(lay, name)
+        info = (row.get("knobs") or {}).get(name) or {}
+        if k is None or label not in knob_positions(k, lay):
+            out["skipped"][name] = "unknown"
+        elif not mlmod.knob_clear(info):
+            out["skipped"][name] = "not_clear"
+        elif (
+            mlmod.save_correction(
+                store,
+                captures,
+                frame,
+                lay,
+                f"knob:{name}",
+                label,
+                shift,
+                light,
+                out["frame"],
+                file[:15],
+                source,
+            )
+            is None
+        ):
+            out["skipped"][name] = "no_crop"
+        else:
+            out["added"].append(name)
+    return out
+
+
 def moment_knobs(lay: Layout, m: dict, plate_map: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     """Knob name -> position after a history moment (its own correction first, else what was detected), and the
     knobs without a value (why). A plate knob never seen turned while the hob is off stands at its first position."""
@@ -1761,6 +1847,62 @@ def create_app(
             raise HTTPException(400, str(e)) from None
         set_fix(captures, day, file, fix)
         return {"file": file, "fix": fix}
+
+    @app.post("/api/cooking/{day}/{file}/train")
+    async def cooking_train(day: str, file: str, request: Request):
+        """A cooking photo as training pictures: {"source": "confirmed"} (the values shown are right) or
+        {"source": "correction", "fix": {levels, oven_temp, oven_mode}} (saved as the photo's correction first).
+        Answer like /api/history/confirm: saved [{element, label}], skipped [{element, label, why}]."""
+        if ml is None or store is None:
+            raise HTTPException(404, "ML is switched off")
+        d = _day_dir(day)
+        if not FILE_RE.match(file) or not (d / file).exists():
+            raise HTTPException(404, "no such picture")
+        body = await request.json()
+        source = body.get("source") if isinstance(body, dict) else None
+        if source not in ("confirmed", "correction"):
+            raise HTTPException(400, "source must be confirmed or correction")
+        if source == "correction":
+            try:
+                fix = check_fix(body.get("fix"), settings_choices(calib), places())
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from None
+            set_fix(captures, day, file, fix)
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        _, moments = history_state(read_events(state_dir), read_wrong(state_dir), now)
+        # the values the page shows for this photo (labels of its history moment fill in, as in /api/cooking/{day})
+        photo = next((p for p in cooking_day(captures, day, moments) if p.get("file") == file), None)
+        if photo is None:
+            raise HTTPException(404, "no log line for this picture")
+        wanted = photo_knobs(calib.layout, photo, plate_map())
+        active = store.active_setup()
+        done = training_from_cooking_photo(
+            store,
+            captures,
+            calib.layout,
+            calib.frame_size,
+            day,
+            photo,
+            wanted,
+            active["created"] if active else None,
+            source,
+        )
+        saved = [{"element": f"knob:{n}", "label": wanted[n]} for n in done["added"]]
+        skipped = [{"element": f"knob:{n}", "label": wanted[n], "why": w} for n, w in done["skipped"].items()]
+        skipped += [
+            {"element": f"knob:{k.name}", "label": None, "why": "no_value"}
+            for k in calib.layout.knobs
+            if k.name not in wanted
+        ]
+        if saved:
+            ml.trainer.request(source)
+        return {
+            "file": file,
+            "frame": done["frame"],
+            "saved": saved,
+            "skipped": skipped,
+            "training": ml.trainer.state(),
+        }
 
     @app.put("/api/cooking/{day}/plates")
     async def cooking_plates(day: str, request: Request):

@@ -109,10 +109,17 @@ def stove_photo(frame: np.ndarray, layout, shift: tuple[int, int], width: int = 
     return jpeg.tobytes() if ok else b""
 
 
-def save_cooking_photo(crop: np.ndarray, status: Status, summary: dict, root: Path) -> Path:
+# per knob in a cooking photo's log line: enough to tell whether it can become a training picture
+COOKING_KNOB_KEYS = ("state", "level", "present", "person", "row_covered", "covered_by", "skin")
+
+
+def save_cooking_photo(
+    crop: np.ndarray, status: Status, summary: dict, root: Path, rect: tuple[int, int, int, int] | None = None
+) -> Path:
     """Training data while the stove is on: full-resolution stove crop + one log line with the settings.
 
-    data/captures/cooking/<day>/<time>.jpg and <day>/log.jsonl (file, hob levels, oven, person, issues).
+    data/captures/cooking/<day>/<time>.jpg and <day>/log.jsonl (file, hob levels, oven, person, issues, and where
+    the crop lies in the frame with the knob details, so a photo can become a training picture later).
     """
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     day = root / "cooking" / stamp[:8]
@@ -134,6 +141,12 @@ def save_cooking_photo(crop: np.ndarray, status: Status, summary: dict, root: Pa
         "held": hob["held"] or oven["held"],
         "person": status.person,
         "issues": status.issues,
+        "crop": list(rect) if rect else None,
+        "shift": list(status.shift) if status.shift else None,
+        "light": status.light,
+        "knobs": {
+            n: {k: v for k, v in i.items() if k in COOKING_KNOB_KEYS} for n, i in (status.knobs or {}).items()
+        },
     }
     with (day / "log.jsonl").open("a") as log:
         log.write(json.dumps(line) + "\n")
@@ -443,10 +456,10 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     and cooking
                     and (events or time.monotonic() - last_cooking >= args.cooking_interval)
                 ):
-                    crop = stove_crop(
-                        frame, calib.layout, status.shift if status.stove_visible else last_shift
-                    )
-                    save_cooking_photo(crop, status, summary, args.captures)
+                    shift = status.shift if status.stove_visible else last_shift
+                    crop = stove_crop(frame, calib.layout, shift)
+                    rect = vision.stove_rect(calib.layout, shift, frame.shape[1], frame.shape[0])
+                    save_cooking_photo(crop, status, summary, args.captures, rect)
                     last_cooking = time.monotonic()
                 # Photo of the stove for HA and the web UI: with every report, in fast mode at least every
                 # --photo-interval.

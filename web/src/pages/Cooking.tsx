@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ChevronLeft, ChevronRight, CopyCheck, ListEnd, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CopyCheck, GraduationCap, ListEnd, LoaderCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
+import { ConfirmNote } from "../components/Confirm";
 import { HobMap } from "../components/HobMap";
 import { Badge, ErrorText, Loading } from "../components/ui";
-import { api, type CookingDay, type CookingPhoto, type CookingSession, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
+import { api, type ConfirmResult, type CookingDay, type CookingPhoto, type CookingSession, type Fix, type PlateEntry, type PlateName, type Plates, type Stove } from "../lib/api";
 import { clock, clockSeconds, dateLabel, dayToIso, duration } from "../lib/format";
 import { capitalize, knobOf, ovenOff, plateKeys, useStove } from "../lib/stove";
 
@@ -457,9 +458,41 @@ function Viewer({ day, all, photos, file, labels, stove, plate, onPlate, fixOpen
               )}
             </div>
           </details>
+          <TrainPhoto key={photo.file} day={day} photo={photo} />
           <p className="text-xs leading-relaxed text-faint">{t("cooking.keys")}</p>
         </div>
       </div>
     </div>
+  );
+}
+
+/** The knob positions of this photo (corrected ones if corrected) as training pictures for the model. */
+function TrainPhoto({ day, photo }: { day: string; photo: CookingPhoto }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const corrected = Object.keys(photo.fix ?? {}).length > 0;
+  const send = useMutation({
+    mutationFn: () =>
+      api<ConfirmResult>(`/api/cooking/${day}/${photo.file}/train`, {
+        method: "POST",
+        body: JSON.stringify(corrected ? { source: "correction", fix: photo.fix } : { source: "confirmed" }),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ml"] });
+      void qc.invalidateQueries({ queryKey: ["ml-samples"] });
+    },
+  });
+  return (
+    <section className="space-y-2 rounded-lg border border-line p-3">
+      <h2 className="flex items-center gap-1.5 text-sm text-muted"><GraduationCap className="size-4" />{t("cooking.train.title")}</h2>
+      <p className="text-xs leading-relaxed text-faint">{t(corrected ? "cooking.train.hintFixed" : "cooking.train.hint")}</p>
+      <button onClick={() => send.mutate()} disabled={send.isPending}
+        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-good/15 text-sm font-medium text-good hover:bg-good/25 disabled:opacity-50">
+        {send.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
+        {t(corrected ? "cooking.train.saveFixed" : "cooking.train.save")}
+      </button>
+      {send.isError && <ErrorText error={send.error} />}
+      {send.data && <ConfirmNote result={send.data} compact />}
+    </section>
   );
 }
