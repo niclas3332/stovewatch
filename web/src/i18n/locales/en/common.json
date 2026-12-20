@@ -1,6 +1,15 @@
 {
-  "app": { "title": "Stove watch", "logout": "Log out", "language": "Language" },
-  "nav": { "status": "Status", "history": "History", "cooking": "Cooking photos", "diagnostics": "Diagnostics" },
+  "app": {
+    "title": "Stove watch",
+    "logout": "Log out",
+    "language": "Language"
+  },
+  "nav": {
+    "status": "Status",
+    "history": "History",
+    "cooking": "Cooking photos",
+    "diagnostics": "Diagnostics"
+  },
   "login": {
     "title": "Log in",
     "hint": "Same login as the camera stream.",
@@ -42,8 +51,17 @@
     "cameraState": "Camera state",
     "offline": "Camera not reachable"
   },
-  "camera": { "in_place": "in place", "moved": "moved", "no_picture": "no picture", "unknown": "unknown" },
-  "picture": { "color": "colour", "ir": "infrared", "dark": "dark" },
+  "camera": {
+    "in_place": "in place",
+    "moved": "moved",
+    "no_picture": "no picture",
+    "unknown": "unknown"
+  },
+  "picture": {
+    "color": "colour",
+    "ir": "infrared",
+    "dark": "dark"
+  },
   "ovenMode": {
     "off": "off",
     "top_bottom_heat": "top/bottom heat",
@@ -78,7 +96,10 @@
       "level": "Hob knob {{n}}: level {{from}} → {{to}}",
       "oven_temp": "Oven temperature: {{from}} → {{to}}",
       "oven_mode": "Oven mode: {{from}} → {{to}}"
-    }
+    },
+    "photo": "Photo of the moment",
+    "panel": "Control panel with detection",
+    "close": "Close"
   },
   "cooking": {
     "intro": "Pictures of the stove while hob or oven are on. Label them as training data.",
@@ -90,7 +111,12 @@
     "keys": "Keys: 1–4 label, 0 remove, ← → browse, Esc close",
     "settings": "Settings",
     "clear": "Remove label",
-    "label": { "ok": "All good", "smoke": "Smoke / too hot", "burnt": "Burnt", "boiling_over": "Boiling over" }
+    "label": {
+      "ok": "All good",
+      "smoke": "Smoke / too hot",
+      "burnt": "Burnt",
+      "boiling_over": "Boiling over"
+    }
   },
   "diag": {
     "overlay": "Detection",
@@ -113,7 +139,11 @@
     "storage": "Storage",
     "captures": "Captures",
     "files": "{{count}} files",
-    "kind": { "cooking": "Cooking photos", "knobs": "Knob crops", "frames": "Full frames" },
+    "kind": {
+      "cooking": "Cooking photos",
+      "knobs": "Knob crops",
+      "frames": "Full frames"
+    },
     "diskFree": "Free on target",
     "measured": "measured {{time}}",
     "uptime": "Service running for",

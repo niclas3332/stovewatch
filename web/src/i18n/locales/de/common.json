@@ -1,6 +1,15 @@
 {
-  "app": { "title": "Herdwächter", "logout": "Abmelden", "language": "Sprache" },
-  "nav": { "status": "Status", "history": "Verlauf", "cooking": "Kochbilder", "diagnostics": "Diagnose" },
+  "app": {
+    "title": "Herdwächter",
+    "logout": "Abmelden",
+    "language": "Sprache"
+  },
+  "nav": {
+    "status": "Status",
+    "history": "Verlauf",
+    "cooking": "Kochbilder",
+    "diagnostics": "Diagnose"
+  },
   "login": {
     "title": "Anmelden",
     "hint": "Gleiche Zugangsdaten wie der Kamera-Stream.",
@@ -42,8 +51,17 @@
     "cameraState": "Kamera-Zustand",
     "offline": "Kamera nicht erreichbar"
   },
-  "camera": { "in_place": "an ihrem Platz", "moved": "verrutscht", "no_picture": "kein Bild", "unknown": "unbekannt" },
-  "picture": { "color": "Farbe", "ir": "Infrarot", "dark": "dunkel" },
+  "camera": {
+    "in_place": "an ihrem Platz",
+    "moved": "verrutscht",
+    "no_picture": "kein Bild",
+    "unknown": "unbekannt"
+  },
+  "picture": {
+    "color": "Farbe",
+    "ir": "Infrarot",
+    "dark": "dunkel"
+  },
   "ovenMode": {
     "off": "aus",
     "top_bottom_heat": "Ober-/Unterhitze",
@@ -78,7 +96,10 @@
       "level": "Kochfeld Knopf {{n}}: Stufe {{from}} → {{to}}",
       "oven_temp": "Backofen Temperatur: {{from}} → {{to}}",
       "oven_mode": "Backofen Modus: {{from}} → {{to}}"
-    }
+    },
+    "photo": "Foto vom Moment",
+    "panel": "Bedienfeld mit Erkennung",
+    "close": "Schließen"
   },
   "cooking": {
     "intro": "Bilder vom Herd, solange Kochfeld oder Backofen an sind. Markiere sie als Trainingsdaten.",
@@ -90,7 +111,12 @@
     "keys": "Tasten: 1–4 markieren, 0 entfernen, ← → blättern, Esc schließen",
     "settings": "Einstellungen",
     "clear": "Markierung entfernen",
-    "label": { "ok": "Alles gut", "smoke": "Rauch / zu heiß", "burnt": "Angebrannt", "boiling_over": "Übergekocht" }
+    "label": {
+      "ok": "Alles gut",
+      "smoke": "Rauch / zu heiß",
+      "burnt": "Angebrannt",
+      "boiling_over": "Übergekocht"
+    }
   },
   "diag": {
     "overlay": "Erkennung",
@@ -113,7 +139,11 @@
     "storage": "Speicher",
     "captures": "Aufnahmen",
     "files": "{{count}} Dateien",
-    "kind": { "cooking": "Kochbilder", "knobs": "Knopf-Ausschnitte", "frames": "Vollbilder" },
+    "kind": {
+      "cooking": "Kochbilder",
+      "knobs": "Knopf-Ausschnitte",
+      "frames": "Vollbilder"
+    },
     "diskFree": "Frei auf dem Ziel",
     "measured": "gemessen {{time}}",
     "uptime": "Dienst läuft seit",

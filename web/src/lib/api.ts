@@ -83,6 +83,7 @@ export type HistoryEvent = {
   to?: string;
   since?: string;
   minutes?: number;
+  photo?: string | null; // full frame saved by this check (captures/<day>/<file>)
 };
 
 export type Session = {
@@ -91,6 +92,8 @@ export type Session = {
   end: string | null;
   minutes: number | null;
   changes: HistoryEvent[];
+  start_photo?: string | null;
+  end_photo?: string | null;
 };
 
 export type History = { day?: string; days: string[]; sessions?: Session[]; events?: HistoryEvent[] };

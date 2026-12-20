@@ -154,3 +154,33 @@ def test_static_files_without_login(tmp_path):
     assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
     assert client.get("/history").text == "<html>app</html>"  # SPA route
     assert client.get("/../../etc/passwd").text == "<html>app</html>"
+
+
+def test_history_events_get_the_saved_frame(setup):
+    client, _, state, captures = setup
+    state.mkdir(parents=True, exist_ok=True)
+    events = [
+        {"time": "2026-12-20T03:29:14+01:00", "event": "hob_on"},
+        {
+            "time": "2026-12-20T03:29:15+01:00",
+            "event": "hob_off",
+            "since": "2026-12-20T03:29:14+01:00",
+            "minutes": 0,
+        },
+        {"time": "2026-12-20T05:00:00+01:00", "event": "oven_on"},  # no frame nearby
+    ]
+    (state / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    day = captures / "20261220"
+    day.mkdir(parents=True)
+    import cv2
+
+    for name in ["20261220-032915.jpg", "20261220-032915_panel.jpg", "20261220-032916.jpg"]:
+        cv2.imwrite(str(day / name), np.zeros((40, 60, 3), np.uint8))
+    login(client)
+    r = client.get("/api/history", params={"day": "2026-12-20"}).json()
+    assert [e.get("photo") for e in r["events"]] == ["20261220-032915.jpg", "20261220-032916.jpg", None]
+    assert r["sessions"][0]["start_photo"] == "20261220-032915.jpg"
+    assert client.get("/api/frames/20261220/20261220-032915.jpg", params={"w": 64}).status_code == 200
+    assert client.get("/api/frames/20261220/20261220-032915.jpg", params={"panel": 1}).status_code == 200
+    assert client.get("/api/frames/20261220/20261220-032916.jpg", params={"panel": 1}).status_code == 404
+    assert client.get("/api/frames/20261220/..%2Fx.jpg").status_code in (400, 404)

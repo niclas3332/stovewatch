@@ -161,6 +161,47 @@ def _labels(day_dir: Path) -> dict[str, str]:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def frame_times(captures: Path, day: str) -> list[tuple[datetime, str]]:
+    """Full frames saved on every state change (captures/<YYYYMMDD>/<stamp>.jpg), oldest first."""
+    d = captures / day.replace("-", "")
+    if not d.is_dir():
+        return []
+    out = []
+    for f in d.iterdir():
+        if FILE_RE.match(f.name):
+            out.append((datetime.strptime(f.name[:15], "%Y%m%d-%H%M%S"), f.name))
+    return sorted(out)
+
+
+def photo_at(frames: list[tuple[datetime, str]], time: str | None, window: float = 20.0) -> str | None:
+    """The frame saved right after `time` (the check that saw the change), if there is one."""
+    if not time:
+        return None
+    t = datetime.fromisoformat(time).replace(tzinfo=None)  # file names are local time
+    # The frame is written about one second after the camera picture was taken (= event time).
+    best = min(frames, key=lambda f: abs((f[0] - t).total_seconds() - 1), default=None)
+    if best and -2 <= (best[0] - t).total_seconds() <= window:
+        return best[1]
+    return None
+
+
+def attach_photos(events: list[dict], frames: list[tuple[datetime, str]]) -> list[dict]:
+    return [e | {"photo": photo_at(frames, e["time"])} for e in events]
+
+
+def jpeg_response(path: Path, w: int | None) -> Response:
+    """The file as it is, or scaled to width w (thumbnails)."""
+    if not w:
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+    img = cv2.imread(str(path))
+    if img is None:
+        raise HTTPException(404, "picture unreadable")
+    w = max(64, min(w, img.shape[1]))
+    small = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
+    _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return Response(jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
 def cooking_days(captures: Path) -> list[dict]:
     root = captures / "cooking"
     if not root.exists():
@@ -363,11 +404,20 @@ def create_app(
             day_sessions = [
                 s for s in all_sessions if (s["start"] or "")[:10] == day or (s["end"] or "")[:10] == day
             ]
+            frames = frame_times(captures, day)
             return {
                 "day": day,
                 "days": days,
-                "sessions": day_sessions,
-                "events": [e for e in events if e["time"][:10] == day],
+                "sessions": [
+                    s
+                    | {
+                        "changes": attach_photos(s["changes"], frames),
+                        "start_photo": photo_at(frames, s["start"]),
+                        "end_photo": photo_at(frames, s["end"]),
+                    }
+                    for s in day_sessions
+                ],
+                "events": attach_photos([e for e in events if e["time"][:10] == day], frames),
             }
         return {"days": days}
 
@@ -393,13 +443,17 @@ def create_app(
         d = _day_dir(day)
         if not FILE_RE.match(file) or not (d / file).exists():
             raise HTTPException(404, "no such picture")
-        if not w:
-            return FileResponse(d / file, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
-        img = cv2.imread(str(d / file))
-        w = max(64, min(w, img.shape[1]))
-        small = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
-        _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        return Response(jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        return jpeg_response(d / file, w)
+
+    @app.get("/api/frames/{day}/{file}")
+    def frame_photo(day: str, file: str, w: int | None = None, panel: bool = False):
+        """Full frame saved at a state change; panel=1: the knob/lamp crop with the detection drawn in."""
+        if not DAY_RE.match(day) or not FILE_RE.match(file):
+            raise HTTPException(400, "bad name")
+        path = captures / day / (file.replace(".jpg", "_panel.jpg") if panel else file)
+        if not path.exists():
+            raise HTTPException(404, "no such picture")
+        return jpeg_response(path, w)
 
     @app.put("/api/cooking/{day}/{file}/label")
     async def cooking_label(day: str, file: str, request: Request):
