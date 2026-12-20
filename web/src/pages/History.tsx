@@ -20,7 +20,7 @@ import {
   type Stove,
 } from "../lib/api";
 import { clock, clockSeconds, dateLabel, duration } from "../lib/format";
-import { capitalize, PLATE_KEYS, plateOf, useStove } from "../lib/stove";
+import { capitalize, plateKeys, plateOf, useStove } from "../lib/stove";
 import { Choices } from "./Cooking";
 
 export function useEventText() {
@@ -240,7 +240,7 @@ function MomentEditor({ moment: m, list, stove, day, onMove, onClose }: {
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowLeft" && older) onMove(older.start);
       else if (e.key === "ArrowRight" && newer) onMove(newer.start);
-      else if (PLATE_KEYS[key]) setPlate(PLATE_KEYS[key]);
+      else if (plateKeys(stove)[key]) setPlate(plateKeys(stove)[key]);
       else if (plate && /^[0-9]$/.test(e.key) && stove?.settings.hob?.includes(e.key)) setFix(plate, e.key, detected[plate]);
       else if (plate && VESSEL_KEYS[key]) setEntry(plate, { vessel: VESSEL_KEYS[key] });
     }

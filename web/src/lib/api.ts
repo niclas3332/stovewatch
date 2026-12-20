@@ -172,7 +172,8 @@ export type Fix = { levels?: Partial<Record<PlateName, string>>; oven_temp?: str
 /** What stands on a plate and how it looks; both optional. */
 export type PlateEntry = { vessel?: string; state?: string };
 export type Plates = Partial<Record<PlateName, PlateEntry>>;
-export type PlateName = "front_left" | "back_left" | "back_right" | "front_right";
+export type PlateName =
+  | "front_left" | "back_left" | "back_right" | "front_right" | "middle" | "front" | "back" | "left" | "right";
 
 /** Fixed facts about the stove (GET /api/stove). */
 export type Stove = {
@@ -184,6 +185,9 @@ export type Stove = {
   lamps?: Record<string, { parts: ("hob" | "oven")[]; shows: "on" | "heating" }>; // indicator lamps of the panel
   oven_window?: { shows: "on" | "heating" } | null; // oven light through the glass; null: not watched
 };
+
+/** Optional add-on (GET /api/plugins): text = state, error or the missing setting. */
+export type PluginInfo = { name: string; enabled: boolean; ok: boolean; text: string };
 
 export type Diagnostics = {
   uptime_s: number;

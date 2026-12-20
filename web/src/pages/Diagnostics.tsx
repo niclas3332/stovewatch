@@ -1,12 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
+import clsx from "clsx";
 import { useTranslation } from "react-i18next";
 import { Badge, Card, ErrorText, Loading, OnOff, Row } from "../components/ui";
-import { api, type Diagnostics as Diag } from "../lib/api";
+import { api, type Diagnostics as Diag, type PluginInfo } from "../lib/api";
 import { bytes, clock, clockSeconds, duration } from "../lib/format";
 
 export default function Diagnostics() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ["diagnostics"], queryFn: () => api<Diag>("/api/diagnostics"), refetchInterval: 10_000 });
+  const plugins = useQuery({
+    queryKey: ["plugins"],
+    queryFn: () => api<{ plugins: PluginInfo[] }>("/api/plugins"),
+    refetchInterval: 10_000,
+  }).data?.plugins;
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
   const d = q.data;
@@ -39,7 +45,9 @@ export default function Diagnostics() {
       </Card>
       <Card title={t("diag.lamps")}>
         {Object.entries(c.lamps ?? {}).map(([name, l]) => (
-          <Row key={name} label={t("diag.lamp", { name: name === "hob" ? t("status.hob") : t("status.oven") })}>
+          <Row key={name} label={t("diag.lamp", {
+            name: name === "hob" ? t("status.hob") : name === "oven" ? t("status.oven") : name,
+          })}>
             <span className="flex items-center gap-2">
               <span className="text-xs text-faint">{t("diag.peak")} {l.peak ?? "–"} · {t("diag.contrast")} {l.contrast ?? "–"}</span>
               <OnOff value={l.on} />
@@ -78,6 +86,18 @@ export default function Diagnostics() {
             ))}
           </tbody>
         </table>
+      </Card>
+      <Card title={t("diag.plugins")}>
+        {(plugins ?? []).map((p) => (
+          <Row key={p.name} label={p.name}>
+            <span className="flex items-center gap-2">
+              <span className={clsx("text-xs", p.ok ? "text-faint" : "text-heat")}>{p.text}</span>
+              {p.enabled ? <Badge tone={p.ok ? "good" : "heat"}>{p.ok ? t("common.on") : t("diag.pluginError")}</Badge>
+                : <Badge>{t("diag.pluginOff")}</Badge>}
+            </span>
+          </Row>
+        ))}
+        <p className="mt-2 text-xs text-faint">{t("diag.pluginsHint")}</p>
       </Card>
       <Card title={t("diag.storage")}>
         <Row label={t("diag.captures")}>{bytes(s.captures_bytes)} · {t("diag.files", { count: s.captures_files })}</Row>

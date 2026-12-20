@@ -43,15 +43,7 @@ IP_ADDR="192.168.178.239"
 
 Values are read literally (no shell expansion).
 
-Optional ONVIF (Reolink: same login as RTSP, port 8000):
-
-| Setting | Meaning |
-|---|---|
-| `ONVIF_USER`, `ONVIF_PASSWORD` | ONVIF is only used when both are set |
-| `ONVIF_PORT` | default 8000 |
-| `IR_MODE` | `off` (always colour) or `auto` (IR in the dark): the camera is put back into this mode if it changed. Not set: the mode is only read |
-
-The IR mode is read once a minute; it is shown on the status page and stored with every learning step.
+Home Assistant / MQTT, a motion sensor and ONVIF (IR mode) are optional plugins, see [Plugins](#plugins).
 
 Person detection model (YOLOX-S, 35 MB, Apache 2.0, from the OpenCV model zoo): downloaded automatically on the
 first start to `models/` (SHA-256 checked, not in git). In a container, mount `models/` as a volume so it is
@@ -148,28 +140,70 @@ sees the stove off does. Every change (`hob_on`, `hob_off` with duration, `level
 `oven_temp`, `oven_mode`) is appended to `data/state/events.jsonl` and published to `stovewatch/event`.
 The state (`data/state/tracker.json`) survives a restart.
 
-## MQTT / Home Assistant
+## Plugins
 
-`watch` publishes every result when `MQTT_HOST` is set (in the settings file or as environment variable):
+The core (detection, session tracker, history, web UI) needs only the camera. Everything else is an optional plugin
+in `src/stovewatch/plugins/`. A plugin switches itself on when its settings are there (settings file or environment
+variables); without them it stays off. The diagnostics page (and `GET /api/plugins`) lists every plugin with its
+state: on, off with the missing setting, or the last error. A failing plugin never stops the checks.
+
+| Plugin | Switched on by | What it does |
+|---|---|---|
+| `mqtt` | `MQTT_HOST` | status, events and the stove photo to MQTT, with Home Assistant discovery |
+| `motion` | `MQTT_HOST` + `MQTT_MOTION_TOPIC` | a motion sensor wakes the checks at once and keeps fast mode on |
+| `onvif` | `ONVIF_USER` + `ONVIF_PASSWORD` | reads the camera's IR mode, optionally keeps it (`IR_MODE`) |
+
+`--no-mqtt` switches `mqtt` and `motion` off. A plugin is a subclass of `Plugin` (`plugins/__init__.py`) with the
+hooks `start`, `values` (extra fields for the status of a check), `status`, `photo`, `events` and `stop`; it is
+added in `load_plugins`.
+
+### mqtt: Home Assistant
 
 | Setting | Meaning |
 |---|---|
 | `MQTT_HOST`, `MQTT_PORT` (1883) | broker |
 | `MQTT_USER`, `MQTT_PASSWORD` | login, if the broker needs one |
-| `MQTT_MOTION_TOPIC` | optional, e.g. `zigbee2mqtt/<motion sensor>`: on `"occupancy": true` the next check runs at once instead of after `--interval` |
 | `MQTT_LANG` | `en` (default) or `de`: entity names in Home Assistant |
 
 Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/event` (one message per change),
 `stovewatch/photo` (JPEG of the stove, retained; with every report, in fast mode every `--photo-interval` s = camera entity),
 `stovewatch/status` (`online` / `offline`, last will), `homeassistant/device/stovewatch/config` (device discovery).
-Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per plate (named by
-position, see `PLATES` in `layout.py`), oven on,
-oven on since, oven temperature knob, oven mode, state only held, person in view, stove visible, camera moved,
-no picture, light on but all knobs off (problem), camera connectivity, picture mode, issues, last check. Hob and oven entities come from the session
-tracker, so they keep their value while the stove is hidden. `null` values show as "unknown". The service works the same without the motion sensor; it then
-only checks every `--interval` seconds.
+Home Assistant then shows one device with entities for what your stove has:
 
-Fast mode: while the motion sensor reports occupancy, for `--fast-after-motion` minutes (5) after the last motion,
+- hob (if it has plate knobs or a hob lamp): hob on, hob on since, hob highest level, and one level sensor per plate
+  knob (id `<knob>_level`, e.g. `hob_1_level`; named by the plate's place, e.g. "Hob front left level");
+- oven (if it has oven knobs, an oven lamp or a watched oven window): oven on, oven on since, and the oven
+  temperature knob and oven mode if the stove has those knobs;
+- always: state only held, person in view, stove visible, camera moved, no picture, light on but all knobs off
+  (problem), camera connectivity, picture mode, issues, last check, and the stove photo as camera.
+
+Hob and oven entities come from the session tracker, so they keep their value while the stove is hidden. `null`
+values show as "unknown".
+
+### motion: motion sensor
+
+| Setting | Meaning |
+|---|---|
+| `MQTT_MOTION_TOPIC` | e.g. `zigbee2mqtt/<motion sensor>`; a JSON message with `"occupancy": true` makes the next check run at once instead of after `--interval` |
+
+Uses the broker of the `mqtt` settings (own connection). Without the motion sensor stovewatch works the same; it
+then only checks every `--interval` seconds (and back-to-back while the stove is on).
+
+### onvif: IR mode of the camera
+
+Reolink: same login as RTSP, port 8000.
+
+| Setting | Meaning |
+|---|---|
+| `ONVIF_USER`, `ONVIF_PASSWORD` | the plugin is on when both are set (and `IP_ADDR`) |
+| `ONVIF_PORT` | default 8000 |
+| `IR_MODE` | `off` (always colour) or `auto` (IR in the dark): the camera is put back into this mode if it changed. Not set: the mode is only read |
+
+The IR mode is read once a minute; it is shown on the status page and stored with every learning step.
+
+### Fast mode
+
+While the motion sensor reports occupancy, for `--fast-after-motion` minutes (5) after the last motion,
 and while hob or oven are on, `watch` keeps the RTSP stream open and checks every key frame (one per
 "Interframe Space" of the camera, 1-2 s; `--fast-interval` adds a pause). Outside fast mode each check opens a short
 connection (~7 s), so the camera WLAN link stays idle. Log lines, MQTT messages and training crops are written on

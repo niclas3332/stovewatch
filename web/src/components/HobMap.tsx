@@ -2,7 +2,7 @@ import clsx from "clsx";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { PlateName, Plates } from "../lib/api";
-import { capitalize, PLATE_GRID } from "../lib/stove";
+import { capitalize, plateGrid, useStove } from "../lib/stove";
 import { CERAN } from "./Stove";
 
 /** Ring colour per state of a plate (same tones as the photo labels). */
@@ -22,7 +22,7 @@ function heat(level: string | null | undefined): CSSProperties | undefined {
 }
 
 /**
- * The hob seen from above: a glass panel with four plates, back row on top.
+ * The hob seen from above: a glass panel with the plates of this stove where they sit, back row on top.
  * size "sm" is the small marker on thumbnails (no text), "lg" the editor in the photo viewer.
  */
 export function HobMap({ levels, plates, selected, onSelect, size = "lg" }: {
@@ -33,11 +33,15 @@ export function HobMap({ levels, plates, selected, onSelect, size = "lg" }: {
   size?: "sm" | "md" | "lg";
 }) {
   const { t } = useTranslation();
+  const grid = plateGrid(useStove().data);
+  const columns = grid[0]?.length ?? 2;
   const sm = size === "sm";
   return (
-    <div className={clsx("grid grid-cols-2", sm ? "rounded-lg border border-line bg-[#0a0b0d]" : CERAN,
-      sm ? "gap-0.5 p-0.5" : size === "md" ? "gap-2 p-2.5" : "mx-auto w-full max-w-[15rem] gap-3 p-3")}>
-      {PLATE_GRID.flat().map((plate) => {
+    <div className={clsx("grid", sm ? "rounded-lg border border-line bg-[#0a0b0d]" : CERAN,
+      sm ? "gap-0.5 p-0.5" : size === "md" ? "gap-2 p-2.5" : "mx-auto w-full max-w-[15rem] gap-3 p-3")}
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      {grid.flat().map((plate, i) => {
+        if (!plate) return <div key={`gap${i}`} />;
         const entry = plates?.[plate];
         const level = levels?.[plate];
         const on = Number(level) > 0;
