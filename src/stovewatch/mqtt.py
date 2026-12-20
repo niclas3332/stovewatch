@@ -13,6 +13,7 @@ import paho.mqtt.client as mqtt
 BASE = "stovewatch"
 STATE_TOPIC = f"{BASE}/state"
 EVENT_TOPIC = f"{BASE}/event"
+PHOTO_TOPIC = f"{BASE}/photo"  # JPEG of the stove area (raw bytes, retained)
 AVAILABILITY_TOPIC = f"{BASE}/status"
 DISCOVERY_TOPIC = "homeassistant/device/stovewatch/config"
 
@@ -174,6 +175,7 @@ ENTITIES: dict[str, tuple[str, str, str, dict]] = {
         "Hinweise",
         {"val_tpl": "{{ value_json.issues | join(', ') }}", "ent_cat": "diagnostic"},
     ),
+    "photo": ("camera", "Stove", "Herd", {"t": PHOTO_TOPIC}),
     "last_check": (
         "sensor",
         "Last check",
@@ -252,6 +254,9 @@ class Publisher:
 
     def publish(self, state: dict) -> None:
         self.client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
+
+    def publish_photo(self, jpeg: bytes) -> None:
+        self.client.publish(PHOTO_TOPIC, jpeg, qos=0, retain=True)
 
     def publish_event(self, event: dict) -> None:
         """hob_on / hob_off / level / oven_on / oven_off / oven_temp / oven_mode (not retained)."""

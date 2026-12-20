@@ -73,6 +73,23 @@ def save_capture(
     return day / f"{stamp}.jpg"
 
 
+def stove_photo(frame: np.ndarray, layout, shift: tuple[int, int], width: int = 1100) -> bytes:
+    """JPEG of the stove: hob surface above the panel down to the oven window, moved with the camera."""
+    x0, y0, x1, _ = layout.panel
+    _, _, wx1, wy1 = layout.oven_window
+    dx, dy = shift
+    h, w = frame.shape[:2]
+    left, right = max(0, x0 - 150 + dx), min(w, max(x1, wx1) + 150 + dx)
+    top, bottom = max(0, y0 - 300 + dy), min(h, wy1 + 100 + dy)
+    crop = frame[top:bottom, left:right]
+    if crop.shape[1] > width:
+        crop = cv2.resize(
+            crop, (width, round(crop.shape[0] * width / crop.shape[1])), interpolation=cv2.INTER_AREA
+        )
+    ok, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return jpeg.tobytes() if ok else b""
+
+
 def _state_key(status: Status) -> tuple:
     """What counts as a change worth a full frame."""
     return (status.stove_visible, status.hob_on, status.oven_on, status.mode, status.camera, status.person)
@@ -208,6 +225,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     last_key = None  # state key of the last saved capture (full frame on change)
     last_report_key = None
     last_report = 0.0  # time.monotonic() of the last log line / MQTT message
+    last_photo = 0.0
     last_shift = (0, 0)  # shift of the last frame with the stove in view
     summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
@@ -241,6 +259,14 @@ def cmd_watch(args: argparse.Namespace) -> None:
                             out["saved"] = str(saved)
                     if publisher:
                         publisher.publish(out)
+                # Photo of the stove for HA: with every report, in fast mode at least every --photo-interval.
+                if publisher and (report or (fast and time.monotonic() - last_photo >= args.photo_interval)):
+                    photo = stove_photo(
+                        frame, calib.layout, status.shift if status.stove_visible else last_shift
+                    )
+                    if photo:
+                        publisher.publish_photo(photo)
+                        last_photo = time.monotonic()
             except CameraOffline as exc:
                 report = True
                 failures += 1
@@ -326,6 +352,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     c.add_argument(
         "--fast-after-motion", type=float, default=5.0, help="minutes of fast checks after the last motion"
+    )
+    c.add_argument(
+        "--photo-interval", type=float, default=5.0, help="seconds between stove photos to MQTT in fast mode"
     )
     c.add_argument("--save", action="store_true")
     c.add_argument("--no-mqtt", action="store_true", help="do not publish even if MQTT_HOST is set")

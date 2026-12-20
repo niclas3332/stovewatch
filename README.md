@@ -101,6 +101,7 @@ The state (`data/state/tracker.json`) survives a restart.
 | `MQTT_LANG` | `en` (default) or `de`: entity names in Home Assistant |
 
 Topics: `stovewatch/state` (full status as JSON, retained), `stovewatch/event` (one message per change),
+`stovewatch/photo` (JPEG of the stove, retained; with every report, in fast mode every `--photo-interval` s = camera entity),
 `stovewatch/status` (`online` / `offline`, last will), `homeassistant/device/stovewatch/config` (device discovery).
 Home Assistant then shows one device with: hob on, hob on since, hob highest level, level per hob knob, oven on,
 oven on since, oven temperature knob, oven mode, state only held, person in view, stove visible, camera moved,
