@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Camera, Clock, Eye, EyeOff, LoaderCircle, User, Volume2, VolumeX, Zap } from "lucide-react";
+import { Camera, Clock, Eye, EyeOff, LoaderCircle, Moon, User, Volume2, VolumeX, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, ErrorText, Loading } from "../components/ui";
@@ -101,6 +101,11 @@ function CameraFacts({ s }: { s: Status }) {
       <Fact icon={s.mode === "color" ? <Eye /> : <EyeOff />} title={t("status.pictureMode")}>
         {s.mode ? t(`picture.${s.mode}`) : t("common.none")}
       </Fact>
+      {s.ir_mode && (
+        <Fact icon={<Moon />} title={t("status.irTitle")} warn={s.ir_mode !== "OFF"}>
+          {t(`learn.ir.${s.ir_mode}`, { defaultValue: s.ir_mode })}
+        </Fact>
+      )}
       <Fact icon={<User />} title={t("status.person")}>
         {s.person == null ? t("common.unknown") : s.person ? t("status.personYes") : t("status.personNo")}
       </Fact>

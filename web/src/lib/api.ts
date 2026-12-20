@@ -66,6 +66,7 @@ export type Status = {
   mode: string | null;
   camera: string;
   camera_offline: boolean;
+  ir_mode?: string | null; // IR cut filter mode of the camera over ONVIF ("OFF" = colour, "AUTO"); null: no ONVIF
   stove_visible: boolean | null;
   person: boolean | null;
   issues: string[];
@@ -214,13 +215,20 @@ export type Diagnostics = {
   };
 };
 
+/** Light during a learning step: picture mode, brightness of the panel (dark < 35 < medium < 65 < bright < 110 <
+ * very_bright) and the IR mode of the camera (ONVIF, if set up). */
+export type LearnLight = { mode: string; panel: number | null; text: string | null; ir: string | null };
+/** Light of a whole run: median brightness, the picture modes and IR modes seen. */
+export type RunLight = { panel: number | null; text: string | null; modes: string[]; ir: string[] };
+
 /** Learning phase (GET /api/learn): knobs, the running run and what the camera sees right now. */
 export type LearnKnob = {
   name: string;
   type: "plate" | "temperature" | "mode";
   positions: string[];
   angles: number[]; // current table
-  learned: string | null; // time the table was learned, null: from layout.toml
+  learned: string | null; // time of the last applied run, null: table from layout.toml
+  runs: { run: string; time: string; light: RunLight | null }[]; // applied runs, the table is their mean
   readable: boolean; // painted line found at calibration
 };
 
@@ -231,16 +239,24 @@ export type LearnRun = {
   old: (number | null)[];
   angles: (number | null)[];
   skipped: boolean[];
+  light: (LearnLight | null)[];
   index: number;
   started: string;
   done: boolean;
-  result: { angles: (number | null)[]; problems: ("missing" | "order" | "close")[] } | null;
+  result: {
+    angles: (number | null)[]; // new table: mean over all runs incl. this one
+    this: (number | null)[]; // this run (skipped: null)
+    spread: (number | null)[]; // largest distance of one run from the mean
+    runs: number;
+    light: RunLight | null;
+    problems: ("missing" | "order" | "close")[];
+  } | null;
 };
 
 export type LearnState = {
   knobs: LearnKnob[];
   plates: Record<string, PlateName>;
   run: LearnRun | null;
-  live: { time?: string; angle?: number | null; level?: string | null; reason?: string | null };
+  live: { time?: string; angle?: number | null; level?: string | null; reason?: string | null; light?: LearnLight };
   hold: { reads: number; needed: number };
 };

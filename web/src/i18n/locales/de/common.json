@@ -83,7 +83,8 @@
       "live": "Live-Ton aus der Küche",
       "error": "Kein Ton von der Kamera. Nochmal versuchen?",
       "hint": "Leise Geräusche werden automatisch lauter gemacht."
-    }
+    },
+    "irTitle": "IR-Modus der Kamera (ONVIF)"
   },
   "camera": {
     "in_place": "an ihrem Platz",
@@ -322,7 +323,7 @@
     "cancel": "Abbrechen",
     "done": "Alle Stellungen erfasst",
     "position": "Stellung",
-    "old": "alt",
+    "old": "bisher",
     "new": "neu",
     "diff": "Δ",
     "skipped": "übersprungen, alter Wert",
@@ -334,6 +335,33 @@
     "apply": "Übernehmen",
     "redo": "Letzten Schritt wiederholen",
     "discard": "Verwerfen",
-    "applied": "Neue Winkel für {{knob}} sind aktiv."
+    "applied": "Neue Winkel für {{knob}} sind aktiv.",
+    "learnMore": "Weiteren Lauf starten",
+    "moreHint": "Lerne den Knopf bei anderem Licht noch einmal ein. Die Winkel aller Läufe werden gemittelt.",
+    "runsTitle": "Eingelernte Läufe",
+    "run": "Lauf vom {{time}}",
+    "dropRun": "Diesen Lauf entfernen",
+    "light": "Licht: {{text}}",
+    "lightUnknown": "unbekannt",
+    "lightText": {
+      "dark": "dunkel",
+      "medium": "mittel",
+      "bright": "hell",
+      "very_bright": "sehr hell"
+    },
+    "ir": {
+      "OFF": "IR aus",
+      "AUTO": "IR automatisch"
+    },
+    "mode": {
+      "color": "Farbe",
+      "ir": "IR-Bild",
+      "dark": "schwarz"
+    },
+    "this": "Lauf",
+    "table": "bisher",
+    "mean": "Mittel aus {{count}} Läufen",
+    "spread": "Läufe weichen bis {{deg}}° voneinander ab",
+    "discardHint": "Auch verworfene Läufe behalten ihre Knopf-Bilder als Trainingsdaten."
   }
 }

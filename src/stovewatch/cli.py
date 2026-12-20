@@ -17,7 +17,16 @@ import numpy as np
 from stovewatch import vision
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
-from stovewatch.camera import CameraOffline, KeyframeStream, grab_frame, load_camera_config, load_settings
+from stovewatch.camera import (
+    CameraOffline,
+    IrKeeper,
+    KeyframeStream,
+    Onvif,
+    grab_frame,
+    load_camera_config,
+    load_onvif_config,
+    load_settings,
+)
 from stovewatch.layout import Calibration, load_layout
 from stovewatch.learn import Learning
 from stovewatch.mqtt import Publisher, mqtt_config
@@ -247,6 +256,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
     calib, refs = _load_calibration(args.calibration)
     settings = load_settings(args.env)
     cam = load_camera_config(args.env)
+    onvif = load_onvif_config(args.env)  # optional: IR mode of the camera (read, and kept with IR_MODE)
+    ir = IrKeeper(Onvif(onvif)) if onvif else None
     detector = _detector(args)
     tracker = Tracker(args.state)
     mq = None if args.no_mqtt else mqtt_config(settings)
@@ -302,8 +313,9 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 if status.stove_visible:
                     last_shift = status.shift
                 summary, events = tracker.update(status)
-                learning.feed(status, frame)
-                out = asdict(status) | {"camera_offline": False, "fast": fast} | summary
+                ir_mode = ir.check() if ir else None
+                learning.feed(status, frame, ir_mode)
+                out = asdict(status) | {"camera_offline": False, "fast": fast, "ir_mode": ir_mode} | summary
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
                 key = _report_key(status, summary)
                 report = key != last_report_key or time.monotonic() - last_report >= args.interval

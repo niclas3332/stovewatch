@@ -83,7 +83,8 @@
       "live": "Live sound from the kitchen",
       "error": "No sound from the camera. Try again?",
       "hint": "Quiet sounds are made louder automatically."
-    }
+    },
+    "irTitle": "IR mode of the camera (ONVIF)"
   },
   "camera": {
     "in_place": "in place",
@@ -322,7 +323,7 @@
     "cancel": "Cancel",
     "done": "Every position taken",
     "position": "Position",
-    "old": "old",
+    "old": "so far",
     "new": "new",
     "diff": "Δ",
     "skipped": "skipped, old value",
@@ -334,6 +335,33 @@
     "apply": "Apply",
     "redo": "Redo last step",
     "discard": "Discard",
-    "applied": "New angles for {{knob}} are active."
+    "applied": "New angles for {{knob}} are active.",
+    "learnMore": "Start another run",
+    "moreHint": "Learn the knob again in different light. The angles of all runs are averaged.",
+    "runsTitle": "Learned runs",
+    "run": "Run of {{time}}",
+    "dropRun": "Remove this run",
+    "light": "Light: {{text}}",
+    "lightUnknown": "unknown",
+    "lightText": {
+      "dark": "dark",
+      "medium": "medium",
+      "bright": "bright",
+      "very_bright": "very bright"
+    },
+    "ir": {
+      "OFF": "IR off",
+      "AUTO": "IR automatic"
+    },
+    "mode": {
+      "color": "colour",
+      "ir": "IR picture",
+      "dark": "black"
+    },
+    "this": "run",
+    "table": "so far",
+    "mean": "Mean of {{count}} runs",
+    "spread": "Runs differ by up to {{deg}}°",
+    "discardHint": "Discarded runs keep their knob pictures as training data too."
   }
 }

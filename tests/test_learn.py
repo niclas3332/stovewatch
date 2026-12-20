@@ -105,8 +105,13 @@ def test_full_run_learns_the_table(learning, tmp_path):
     knob = learning.calib.layout.knobs[0]
     assert knob.scale == "learned:hob_2"
     assert nearest_label(learning.calib.layout.scales[knob.scale], 163) == "5"  # read as 6 with the old table
-    steps = sorted(p.name for p in (tmp_path / "captures" / "learn").iterdir().__next__().iterdir())
+    run_dir = next((tmp_path / "captures" / "learn").iterdir())
+    steps = sorted(p.name for p in run_dir.iterdir() if p.is_dir())
     assert steps[0] == "00_0" and steps[-1] == "09_9" and len(steps) == 10
+    saved_run = json.loads(
+        (run_dir / "run.json").read_text()
+    )  # labels and light of the crops (training data)
+    assert saved_run["applied"] is True and saved_run["light"][0]["mode"] == "color"
 
     # a new start (service restart) still uses it; reset goes back to layout.toml
     again = Learning(calib(), tmp_path / "state", None)
@@ -197,3 +202,77 @@ def test_learn_api(tmp_path):
     assert client.post("/api/learn/apply").status_code == 400
     assert client.post("/api/learn/cancel").json()["run"] is None
     assert client.post("/api/learn/jump").status_code == 404
+
+
+def learn_run(learning, angles, ir=None, brightness=0):
+    """One complete run of hob_2 with the knob held at the given angles; frame brightness = panel light."""
+    frame = np.full((200, 400, 3), brightness, np.uint8)
+    learning.start("hob_2")
+    for a in angles:
+        for i in range(HOLD_READS):
+            learning.feed(status(a + (1.0 if i % 2 else 0)), frame, ir)
+    assert learning.snapshot()["run"]["done"]
+
+
+def test_runs_in_different_light_are_averaged(learning, tmp_path):
+    learn_run(learning, TRUE, ir="OFF", brightness=45)  # evening, kitchen light
+    learning.apply()
+    later = [a + 4 for a in TRUE]  # daylight: the line is found 4° further on
+    learn_run(learning, later, ir="OFF", brightness=80)
+    res = learning.snapshot()["run"]["result"]
+    assert res["runs"] == 2
+    assert res["this"] == pytest.approx(later, abs=1.0)
+    assert res["angles"] == pytest.approx([a + 2 for a in TRUE], abs=1.0)  # mean of both runs
+    assert res["spread"] == pytest.approx([2.0] * 10, abs=1.0)
+    assert res["light"] == {"panel": 80.0, "text": "bright", "modes": ["color"], "ir": ["OFF"]}
+    learning.apply()
+
+    knob = next(k for k in learning.knobs() if k["name"] == "hob_2")
+    assert [r["light"]["text"] for r in knob["runs"]] == ["medium", "bright"]
+    assert knob["angles"] == pytest.approx([a + 2 for a in TRUE], abs=1.0)
+
+    # the daylight run was bad after all: remove it, the table is the first run again
+    learning.drop("hob_2", knob["runs"][1]["run"])
+    knob = next(k for k in learning.knobs() if k["name"] == "hob_2")
+    assert len(knob["runs"]) == 1 and knob["angles"] == pytest.approx(TRUE, abs=1.0)
+    with pytest.raises(KeyError):
+        learning.drop("hob_2", "no-such-run")
+    learning.drop("hob_2", knob["runs"][0]["run"])  # last run gone: table from layout.toml
+    assert learning.calib.layout.knobs[0].scale == "hob"
+
+
+def test_skipped_position_takes_the_other_runs(learning):
+    learn_run(learning, TRUE)
+    learning.apply()
+    learning.start("hob_2")
+    for a in TRUE[:5]:
+        for _ in range(HOLD_READS):
+            learning.feed(status(a + 3), FRAME)
+    for _ in range(5):
+        learning.skip()
+    res = learning.snapshot()["run"]["result"]
+    assert res["this"][5:] == [None] * 5
+    assert res["angles"][5:] == pytest.approx(TRUE[5:], abs=1.0)  # only the first run knows them
+    assert res["angles"][0] == pytest.approx(TRUE[0] + 1.5, abs=1.0)
+
+
+def test_old_table_file_is_one_run(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    old = {"hob_2": {"angles": TRUE, "labels": [str(i) for i in range(10)], "time": "t", "run": "r1"}}
+    (state / "knob_tables.json").write_text(json.dumps(old))
+    learning = Learning(calib(), state, None)
+    knob = next(k for k in learning.knobs() if k["name"] == "hob_2")
+    assert knob["runs"] == [{"run": "r1", "time": "t", "light": None}]
+    assert learning.calib.layout.knobs[0].scale == "learned:hob_2"
+
+
+def test_live_light(learning):
+    learning.start("hob_2")
+    learning.feed(status(1.0), np.full((200, 400, 3), 20, np.uint8), "AUTO")
+    assert learning.snapshot()["live"]["light"] == {
+        "mode": "color",
+        "panel": 20.0,
+        "text": "dark",
+        "ir": "AUTO",
+    }

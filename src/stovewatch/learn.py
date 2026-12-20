@@ -5,7 +5,12 @@ the knob is seen clearly (nobody in front, painted line found) and holds still f
 MIN_STEP_DEG away from the step before.
 
 Result: an angle table for this knob (data/state/knob_tables.json, replaces the table from layout.toml) and knob
-crops with sure labels for training (captures/learn/<run>/<step>_<label>/<time>.png).
+crops with sure labels for training (captures/learn/<run>/<step>_<label>/<time>.png, plus run.json with the angles
+and the light of every step: picture mode, brightness of the panel, IR mode of the camera if ONVIF is set up).
+
+A knob can be learned several times, e.g. in different light: every applied run is kept, the table is the mean per
+position over all of them (positions a run skipped: the other runs; none: the table from layout.toml). A single run
+can be removed again.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from stovewatch import vision
 from stovewatch.layout import Calibration, Knob, knob_positions, knob_type
 
 HOLD_READS = 3  # clear readings in a row that agree (fast mode: one every 1-2 s)
@@ -42,9 +48,49 @@ def circ_median(angles: list[float]) -> float:
     return (ref + statistics.median(circ_diff(a, ref) for a in angles)) % 360
 
 
+def circ_mean(angles: list[float]) -> float:
+    ref = angles[0]
+    return (ref + statistics.fmean(circ_diff(a, ref) for a in angles)) % 360
+
+
 def read_tables(state_dir: Path) -> dict[str, dict]:
+    """knob -> {"labels", "angles" (the table in use), "runs": [{"run", "time", "angles", "light"}], "time"}."""
     path = state_dir / TABLES_FILE
-    return json.loads(path.read_text()) if path.exists() else {}
+    tables = json.loads(path.read_text()) if path.exists() else {}
+    for t in tables.values():
+        if "runs" not in t:  # first version: one run, its angles only
+            t["runs"] = [{"run": t.get("run"), "time": t.get("time"), "angles": t["angles"], "light": None}]
+    return tables
+
+
+def combine(runs: list[list[float | None]], fallback: list[float | None]) -> tuple[list, list]:
+    """Per position the mean of the runs that took it (none: fallback) and the spread: largest distance of one run
+    from that mean (None with fewer than two runs)."""
+    angles, spread = [], []
+    for i, old in enumerate(fallback):
+        seen = [r[i] for r in runs if r[i] is not None]
+        mean = round(circ_mean(seen), 1) if seen else old
+        angles.append(mean)
+        spread.append(round(max(abs(circ_diff(a, mean)) for a in seen), 1) if len(seen) >= 2 else None)
+    return angles, spread
+
+
+def light_text(panel: float | None) -> str | None:
+    """Brightness of the panel in words (2026-12-20: evening kitchen light ~45, daylight ~80, overexposed ~180)."""
+    if panel is None:
+        return None
+    return "dark" if panel < 35 else "medium" if panel < 65 else "bright" if panel < 110 else "very_bright"
+
+
+def light_summary(steps: list[dict | None]) -> dict | None:
+    seen = [s for s in steps if s]
+    if not seen:
+        return None
+    panels = [s["panel"] for s in seen if s.get("panel") is not None]
+    panel = round(statistics.median(panels), 1) if panels else None
+    modes = sorted({s["mode"] for s in seen})
+    irs = sorted({s["ir"] for s in seen if s.get("ir")})
+    return {"panel": panel, "text": light_text(panel), "modes": modes, "ir": irs}
 
 
 def write_tables(state_dir: Path, tables: dict[str, dict]) -> None:
@@ -169,17 +215,27 @@ class Learning:
         out = []
         for k in lay.knobs:
             table = lay.scales.get(k.scale or "", [])
+            t = tables.get(k.name, {})
             out.append(
                 {
                     "name": k.name,
                     "type": knob_type(k),
                     "positions": knob_positions(k, lay),
                     "angles": [a for a, _ in table],
-                    "learned": tables.get(k.name, {}).get("time"),
+                    "learned": t.get("time"),
+                    "runs": [
+                        {"run": r["run"], "time": r["time"], "light": r.get("light")}
+                        for r in t.get("runs", [])
+                    ],
                     "readable": k.mark_deg is not None,
                 }
             )
         return out
+
+    def _layout_table(self, name: str, positions: list[str]) -> list[float | None]:
+        """Angles of the table from layout.toml (what the knob falls back to without learned runs)."""
+        table = {label: a for a, label in self.calib.layout.scales.get(self.defaults.get(name) or "", [])}
+        return [table.get(p) for p in positions]
 
     def start(self, name: str) -> None:
         k = self._knob(name)
@@ -190,14 +246,21 @@ class Learning:
             raise ValueError(f"{name}: no positions configured (layout.toml: steps or positions)")
         table = dict((label, a) for a, label in self.calib.layout.scales.get(k.scale or "", []))
         now = datetime.now().astimezone()
+        run_id = f"{now.strftime('%Y%m%d-%H%M%S')}_{name}"
+        taken = {x["run"] for t in read_tables(self.state_dir).values() for x in t["runs"]}
+        n = 2
+        while run_id in taken or (self.captures and (self.captures / "learn" / run_id).exists()):
+            run_id = f"{now.strftime('%Y%m%d-%H%M%S')}_{name}_{n}"
+            n += 1
         with self.lock:
             self.run = {
-                "id": f"{now.strftime('%Y%m%d-%H%M%S')}_{name}",
+                "id": run_id,
                 "knob": name,
                 "positions": positions,
                 "old": [table.get(p) for p in positions],
                 "angles": [None] * len(positions),
                 "skipped": [False] * len(positions),
+                "light": [None] * len(positions),
                 "index": 0,
                 "started": now.isoformat(timespec="seconds"),
                 "done": False,
@@ -215,6 +278,7 @@ class Learning:
             r["index"] = max(0, r["index"] - (0 if r["done"] else 1))
             r["angles"][r["index"]] = None
             r["skipped"][r["index"]] = False
+            r["light"][r["index"]] = None
             r["done"] = False
             self.reads = []
 
@@ -231,18 +295,42 @@ class Learning:
             self.run = None
             self.reads = []
 
+    def _earlier_runs(self, name: str, positions: list[str]) -> list[list[float | None]]:
+        t = read_tables(self.state_dir).get(name)
+        if not t or t["labels"] != positions:  # positions changed in layout.toml: the old runs do not fit
+            return []
+        return [r["angles"] for r in t["runs"]]
+
     def result(self) -> dict | None:
-        """Angles of the finished run; skipped steps keep their old angle."""
+        """The finished run against the table so far: "angles" = new table with this run (mean over all runs),
+        "this" = angles of this run (skipped: None), "spread" per position between the runs, "problems" of the new
+        table."""
         r = self.run
         if not r:
             return None
-        angles = [
-            a if a is not None else (old if skip else None)
-            for a, old, skip in zip(r["angles"], r["old"], r["skipped"], strict=True)
-        ]
-        return {"angles": angles, "problems": check_table(angles)}
+        this = [a if not skip else None for a, skip in zip(r["angles"], r["skipped"], strict=True)]
+        runs = [*self._earlier_runs(r["knob"], r["positions"]), this]
+        combined, spread = combine(runs, self._layout_table(r["knob"], r["positions"]))
+        return {
+            "angles": combined,
+            "this": this,
+            "spread": spread,
+            "runs": len(runs),
+            "light": light_summary(r["light"]),
+            "problems": check_table(combined),
+        }
+
+    def _store(self, name: str, positions: list[str], runs: list[dict], tables: dict) -> None:
+        if runs:
+            combined, _ = combine([x["angles"] for x in runs], self._layout_table(name, positions))
+            tables[name] = {"labels": positions, "angles": combined, "runs": runs, "time": runs[-1]["time"]}
+        else:
+            tables.pop(name, None)
+        write_tables(self.state_dir, tables)
+        use_tables(self.calib, tables, self.defaults)
 
     def apply(self) -> dict:
+        """Add the finished run to the knob's runs; the table becomes the mean over all of them."""
         with self.lock:
             r = self.run
             if not r or not r["done"]:
@@ -252,19 +340,26 @@ class Learning:
             if "missing" in res["problems"] or "order" in res["problems"]:
                 raise ValueError("the table is incomplete or out of order: " + ", ".join(res["problems"]))
             tables = read_tables(self.state_dir)
-            tables[r["knob"]] = {
-                "angles": [round(a, 1) for a in res["angles"]],
-                "labels": r["positions"],
-                "time": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "run": r["id"],
-            }
-            write_tables(self.state_dir, tables)
-            use_tables(self.calib, tables, self.defaults)
+            t = tables.get(r["knob"])
+            runs = t["runs"] if t and t["labels"] == r["positions"] else []
+            now = datetime.now().astimezone().isoformat(timespec="seconds")
+            runs.append({"run": r["id"], "time": now, "angles": res["this"], "light": res["light"]})
+            self._store(r["knob"], r["positions"], runs, tables)
+            self._write_run(applied=True)
             self.run = None
             return tables[r["knob"]]
 
+    def drop(self, name: str, run_id: str) -> None:
+        """Remove one applied run of a knob (e.g. learned in bad light); the table is the mean of the others."""
+        self._knob(name)
+        tables = read_tables(self.state_dir)
+        t = tables.get(name)
+        if not t or not any(x["run"] == run_id for x in t["runs"]):
+            raise KeyError(run_id)
+        self._store(name, t["labels"], [x for x in t["runs"] if x["run"] != run_id], tables)
+
     def reset(self, name: str) -> None:
-        """Drop the learned table of a knob: back to the one from layout.toml."""
+        """Drop every learned run of a knob: back to the table from layout.toml."""
         self._knob(name)
         tables = read_tables(self.state_dir)
         tables.pop(name, None)
@@ -301,8 +396,26 @@ class Learning:
         for i, (_, crop) in enumerate(self.reads):
             if crop.size:
                 cv2.imwrite(str(d / f"{datetime.now().strftime('%H%M%S')}_{i}.png"), crop)
+        self._write_run(applied=False)
 
-    def feed(self, status, frame: np.ndarray) -> None:
+    def _write_run(self, applied: bool) -> None:
+        """captures/learn/<run>/run.json: the labels of the crops, with the light of every step (training data)."""
+        r = self.run
+        if not self.captures or not r:
+            return
+        d = self.captures / "learn" / r["id"]
+        if not d.is_dir():
+            return
+        keep = ("id", "knob", "positions", "angles", "skipped", "light", "started")
+        (d / "run.json").write_text(json.dumps({k: r[k] for k in keep} | {"applied": applied}, indent=1))
+
+    def _light(self, status, frame: np.ndarray, ir: str | None) -> dict:
+        lay = self.calib.layout
+        dx, dy = status.shift
+        panel = round(vision.mean_brightness(frame, lay.panel, dx, dy), 1) if status.stove_visible else None
+        return {"mode": status.mode, "panel": panel, "text": light_text(panel), "ir": ir}
+
+    def feed(self, status, frame: np.ndarray, ir: str | None = None) -> None:
         """One check of the watch loop: update the live picture and take the step once the knob holds still."""
         with self.lock:
             if not self.active:
@@ -315,11 +428,13 @@ class Learning:
             self.picture = knob_picture(frame, k, status.shift, None if reason else angle, PICTURE_PX)
             previous = next((a for a in reversed(r["angles"][: r["index"]]) if a is not None), None)
             moved = reason is None and (previous is None or abs(circ_diff(angle, previous)) >= MIN_STEP_DEG)
+            light = self._light(status, frame, ir)
             self.live = {
                 "time": status.time,
                 "angle": angle,
                 "level": reading.get("level"),
                 "reason": reason or (None if moved else "not_moved"),
+                "light": light,
             }
             if reason or not moved:
                 self.reads = []
@@ -333,5 +448,6 @@ class Learning:
                     self.reads = self.reads[-1:]  # still turning: start counting again
                 return
             r["angles"][r["index"]] = round(circ_median(angles), 1)
+            r["light"][r["index"]] = light
             self._save(r["index"], r["positions"][r["index"]])
             self._advance()

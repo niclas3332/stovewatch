@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import base64
 import collections
+import hashlib
 import os
+import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import quote
+from urllib.request import Request, urlopen
+from xml.sax.saxutils import escape
 
 import cv2
 import numpy as np
@@ -67,6 +75,10 @@ SETTINGS_KEYS = (
     "MQTT_PASSWORD",
     "MQTT_MOTION_TOPIC",
     "MQTT_LANG",
+    "ONVIF_USER",
+    "ONVIF_PASSWORD",
+    "ONVIF_PORT",
+    "IR_MODE",
 )
 
 
@@ -290,3 +302,141 @@ def audio_cmd(cfg: CameraConfig) -> list[str]:
         "mp3",
         "-",
     ]
+
+
+# -- ONVIF ---------------------------------------------------------------------------------------------------
+# Only used when ONVIF_USER and ONVIF_PASSWORD are set (Reolink: the same login as RTSP, port 8000).
+# IR: the RLC-811A offers the IR cut filter modes AUTO (switches to IR in the dark) and OFF (always colour, which is
+# how stovewatch wants it: on a black frame the red lamps are the clearest signal).
+# IR_MODE = off / auto: keep the camera in this mode (set it back if it changed); not set: only read it.
+
+
+class OnvifError(Exception):
+    pass
+
+
+@dataclass
+class OnvifConfig:
+    host: str
+    user: str
+    password: str
+    port: int = 8000
+    ir_mode: str | None = None  # "OFF" / "AUTO": keep the camera in this mode
+
+
+def load_onvif_config(path: Path | None) -> OnvifConfig | None:
+    values = load_settings(path)
+    if not (values.get("ONVIF_USER") and values.get("ONVIF_PASSWORD") and values.get("IP_ADDR")):
+        return None
+    ir = (values.get("IR_MODE") or "").upper() or None
+    if ir not in (None, "OFF", "AUTO"):
+        raise ValueError(f"IR_MODE must be off or auto, not {values['IR_MODE']!r}")
+    return OnvifConfig(
+        values["IP_ADDR"],
+        values["ONVIF_USER"],
+        values["ONVIF_PASSWORD"],
+        int(values.get("ONVIF_PORT") or 8000),
+        ir,
+    )
+
+
+def _security(user: str, password: str) -> str:
+    """WS-Security UsernameToken with password digest (the password itself is never sent)."""
+    nonce = os.urandom(16)
+    created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + password.encode()).digest()).decode()
+    wsse = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-"
+    return (
+        f'<s:Header><Security s:mustUnderstand="1" xmlns="{wsse}wssecurity-secext-1.0.xsd"><UsernameToken>'
+        f"<Username>{escape(user)}</Username>"
+        f'<Password Type="{wsse}username-token-profile-1.0#PasswordDigest">{digest}</Password>'
+        f'<Nonce EncodingType="{wsse}soap-message-security-1.0#Base64Binary">{base64.b64encode(nonce).decode()}</Nonce>'
+        f'<Created xmlns="{wsse}wssecurity-utility-1.0.xsd">{created}</Created>'
+        "</UsernameToken></Security></s:Header>"
+    )
+
+
+IMAGING = 'xmlns="http://www.onvif.org/ver20/imaging/wsdl"'
+
+
+class Onvif:
+    def __init__(self, cfg: OnvifConfig, timeout_s: float = 5.0):
+        self.cfg = cfg
+        self.timeout_s = timeout_s
+        self._source: str | None = None
+
+    def call(self, service: str, body: str) -> str:
+        env = (
+            '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+            f"{_security(self.cfg.user, self.cfg.password)}<s:Body>{body}</s:Body></s:Envelope>"
+        )
+        req = Request(
+            f"http://{self.cfg.host}:{self.cfg.port}/onvif/{service}",
+            data=env.encode(),
+            headers={"Content-Type": "application/soap+xml; charset=utf-8"},
+        )
+        try:
+            with urlopen(req, timeout=self.timeout_s) as resp:
+                return resp.read().decode(errors="replace")
+        except (URLError, OSError) as exc:  # HTTPError (e.g. 400 wrong login) is a URLError
+            raise OnvifError(f"onvif {service}: {exc}") from None
+
+    def source(self) -> str:
+        if self._source is None:
+            xml = self.call(
+                "media_service", '<GetVideoSources xmlns="http://www.onvif.org/ver10/media/wsdl"/>'
+            )
+            m = re.search(r'VideoSources[^>]*token="([^"]+)"', xml)
+            if not m:
+                raise OnvifError("onvif: no video source")
+            self._source = m.group(1)
+        return self._source
+
+    def ir_mode(self) -> str:
+        """IR cut filter mode: "OFF" (colour) or "AUTO" (IR in the dark)."""
+        xml = self.call(
+            "imaging_service",
+            f"<GetImagingSettings {IMAGING}><VideoSourceToken>{self.source()}</VideoSourceToken></GetImagingSettings>",
+        )
+        m = re.search(r"IrCutFilter>([A-Z]+)<", xml)
+        if not m:
+            raise OnvifError("onvif: no IrCutFilter in the imaging settings")
+        return m.group(1)
+
+    def set_ir_mode(self, mode: str) -> None:
+        self.call(
+            "imaging_service",
+            f"<SetImagingSettings {IMAGING}><VideoSourceToken>{self.source()}</VideoSourceToken>"
+            f'<ImagingSettings><IrCutFilter xmlns="http://www.onvif.org/ver10/schema">{mode}</IrCutFilter>'
+            "</ImagingSettings></SetImagingSettings>",
+        )
+
+
+class IrKeeper:
+    """Reads the IR mode once a minute (for the status) and, with IR_MODE set, puts it back if it changed."""
+
+    def __init__(self, onvif: Onvif, every_s: float = 60.0):
+        self.onvif = onvif
+        self.every_s = every_s
+        self.mode: str | None = None
+        self.error: str | None = None
+        self._last = -1e9
+
+    def check(self, now: float | None = None) -> str | None:
+        now = time.monotonic() if now is None else now
+        if now - self._last < self.every_s:
+            return self.mode
+        self._last = now
+        want = self.onvif.cfg.ir_mode
+        try:
+            mode = self.onvif.ir_mode()
+            if want and mode != want:
+                self.onvif.set_ir_mode(want)
+                print(f"camera IR mode was {mode}, set back to {want} (IR_MODE)", file=sys.stderr, flush=True)
+                mode = self.onvif.ir_mode()
+            self.mode, self.error = mode, None
+        except OnvifError as exc:
+            if self.error != str(exc):
+                print(f"warning: {exc}", file=sys.stderr, flush=True)
+            self.mode, self.error = None, str(exc)
+        return self.mode

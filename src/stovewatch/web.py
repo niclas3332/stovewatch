@@ -1270,13 +1270,15 @@ def create_app(
 
     @app.post("/api/learn/{action}")
     async def learn_action(action: str, request: Request):
-        """start {"knob"}, back, skip, cancel, apply, reset {"knob"}."""
-        body = await request.json() if action in ("start", "reset") else {}
+        """start {"knob"}, back, skip, cancel, apply, reset {"knob"}, drop {"knob", "run"} (one applied run)."""
+        body = await request.json() if action in ("start", "reset", "drop") else {}
         try:
             if action == "start":
                 learning.start(str(body.get("knob")))
             elif action == "reset":
                 learning.reset(str(body.get("knob")))
+            elif action == "drop":
+                learning.drop(str(body.get("knob")), str(body.get("run")))
             elif action in ("back", "skip", "cancel", "apply"):
                 getattr(learning, action)()
             else:

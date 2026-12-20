@@ -43,6 +43,16 @@ IP_ADDR="192.168.178.239"
 
 Values are read literally (no shell expansion).
 
+Optional ONVIF (Reolink: same login as RTSP, port 8000):
+
+| Setting | Meaning |
+|---|---|
+| `ONVIF_USER`, `ONVIF_PASSWORD` | ONVIF is only used when both are set |
+| `ONVIF_PORT` | default 8000 |
+| `IR_MODE` | `off` (always colour) or `auto` (IR in the dark): the camera is put back into this mode if it changed. Not set: the mode is only read |
+
+The IR mode is read once a minute; it is shown on the status page and stored with every learning step.
+
 Person detection model (YOLOX-S, 35 MB, Apache 2.0, from the OpenCV model zoo): downloaded automatically on the
 first start to `models/` (SHA-256 checked, not in git). In a container, mount `models/` as a volume so it is
 downloaded only once. If the download fails, stovewatch prints a warning and runs without person detection
@@ -80,7 +90,12 @@ painted line found) and holds still for 3 checks, at least 8° away from the one
 known, every position has its true label without trusting the detection. At the end the page shows old and new
 angles; "Apply" stores the table in `data/state/knob_tables.json` (used from then on, also after a restart, instead
 of the table from `layout.toml`). The crops of every taken position are saved with their label for training:
-`captures/learn/<run>/<step>_<label>/`.
+`captures/learn/<run>/<step>_<label>/`, with `run.json` (labels, angles and the light of every step: picture mode,
+brightness of the panel, IR mode). Discarded runs keep their crops too.
+
+A knob can be learned several times, e.g. in daylight, with the kitchen light and with only the under-cabinet
+light: every applied run is kept with its light, the table is the mean per position over all runs, and the page
+shows how far the runs differ. A single run (e.g. one in bad light) can be removed again.
 
 Whenever the camera is moved a lot:
 

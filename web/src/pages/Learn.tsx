@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Check, ChevronLeft, ImageOff, SkipForward, X } from "lucide-react";
+import { Check, ChevronLeft, ImageOff, SkipForward, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ErrorText, Loading } from "../components/ui";
-import { api, type LearnKnob, type LearnRun, type LearnState } from "../lib/api";
+import { api, type LearnKnob, type LearnLight, type LearnRun, type LearnState, type RunLight } from "../lib/api";
 import { clock, dateLabel } from "../lib/format";
 
 const dateTime = (iso: string) => `${dateLabel(iso.slice(0, 10))} ${clock(iso)}`;
@@ -16,6 +16,21 @@ function useKnobName(state: LearnState | undefined) {
     const plate = state?.plates[name];
     if (knob?.type === "plate" && plate) return `${t("learn.type.plate")} ${t(`plate.${plate}`)}`;
     return knob ? t(`learn.type.${knob.type}`) : name;
+  };
+}
+
+/** Light in words: "bright (80), IR off". */
+function useLightText() {
+  const { t } = useTranslation();
+  return (light: LearnLight | RunLight | null | undefined) => {
+    if (!light) return t("learn.light", { text: t("learn.lightUnknown") });
+    const parts = [];
+    if (light.text) parts.push(`${t(`learn.lightText.${light.text}`)} (${Math.round(light.panel ?? 0)})`);
+    const modes = "modes" in light ? light.modes : [light.mode];
+    for (const m of modes) if (m !== "color") parts.push(t(`learn.mode.${m}`, { defaultValue: m }));
+    const irs = Array.isArray(light.ir) ? light.ir : light.ir ? [light.ir] : [];
+    for (const ir of irs) parts.push(t(`learn.ir.${ir}`, { defaultValue: ir }));
+    return t("learn.light", { text: parts.join(", ") || t("learn.lightUnknown") });
   };
 }
 
@@ -40,8 +55,8 @@ export default function Learn() {
   });
   const [applied, setApplied] = useState<string | null>(null);
   const act = useMutation({
-    mutationFn: ({ action, knob }: { action: string; knob?: string }) =>
-      api<LearnState>(`/api/learn/${action}`, { method: "POST", body: JSON.stringify(knob ? { knob } : {}) }),
+    mutationFn: ({ action, knob, run }: { action: string; knob?: string; run?: string }) =>
+      api<LearnState>(`/api/learn/${action}`, { method: "POST", body: JSON.stringify({ knob, run }) }),
     onSuccess: (data, { action, knob }) => {
       qc.setQueryData(["learn"], data);
       if (action === "apply") setApplied(knob ?? null);
@@ -49,6 +64,7 @@ export default function Learn() {
     },
   });
   const knobName = useKnobName(q.data);
+  const lightText = useLightText();
 
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorText error={q.error} />;
@@ -79,10 +95,30 @@ export default function Learn() {
                 <p className={clsx("text-sm", !k.readable ? "text-heat" : k.learned ? "text-good" : "text-muted")}>
                   {!k.readable ? t("learn.unreadable") : k.learned ? t("learn.learned", { time: dateTime(k.learned) }) : t("learn.fromLayout")}
                 </p>
+                {k.runs.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {k.runs.map((r) => (
+                      <li key={r.run} className="flex items-center gap-2 rounded-lg bg-raised py-1.5 pl-3 pr-1 text-sm">
+                        <Sun className="size-3.5 shrink-0 text-faint" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block">{t("learn.run", { time: dateTime(r.time) })}</span>
+                          <span className="block text-xs text-muted">{lightText(r.light)}</span>
+                        </span>
+                        <button onClick={() => act.mutate({ action: "drop", knob: k.name, run: r.run })} disabled={act.isPending}
+                          aria-label={t("learn.dropRun")} title={t("learn.dropRun")}
+                          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-panel hover:text-heat">
+                          <X className="size-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <button disabled={!k.readable || act.isPending} onClick={() => act.mutate({ action: "start", knob: k.name })}
-                  className="h-12 w-full rounded-xl bg-signal font-medium text-white disabled:opacity-40">
-                  {t("learn.start")}
+                  className={clsx("h-12 w-full rounded-xl font-medium disabled:opacity-40",
+                    k.runs.length ? "border border-signal/50 text-ink" : "bg-signal text-white")}>
+                  {k.runs.length ? t("learn.learnMore") : t("learn.start")}
                 </button>
+                {k.runs.length > 0 && <p className="text-xs leading-relaxed text-faint">{t("learn.moreHint")}</p>}
                 {k.learned && (
                   <button onClick={() => act.mutate({ action: "reset", knob: k.name })} disabled={act.isPending}
                     className="w-full py-1 text-sm text-muted hover:text-ink">
@@ -136,6 +172,7 @@ function Running({ run, knob, state, name, busy, onAction }: {
 }) {
   const { t } = useTranslation();
   const text = usePositionText();
+  const lightText = useLightText();
   const [tick, setTick] = useState(0);
   const [broken, setBroken] = useState(false);
   useEffect(() => {
@@ -188,6 +225,7 @@ function Running({ run, knob, state, name, busy, onAction }: {
             {state.live.level != null && <span>{t("learn.reads", { label: text(knob?.type, state.live.level) })}</span>}
             {old != null && <span className="tabular-nums text-faint">{t("learn.oldAngle", { angle: Math.round(old) })}</span>}
           </div>
+          {state.live.light && <div className="flex items-center gap-1.5 text-sm text-muted"><Sun className="size-3.5" />{lightText(state.live.light)}</div>}
         </div>
       </div>
 
@@ -221,37 +259,48 @@ function Finished({ run, knob, name, busy, onAction }: {
 }) {
   const { t } = useTranslation();
   const text = usePositionText();
-  const problems = run.result?.problems ?? [];
+  const lightText = useLightText();
+  const res = run.result;
+  const problems = res?.problems ?? [];
   const blocked = problems.includes("missing") || problems.includes("order");
+  const deg = (v: number | null | undefined) => (v != null ? `${Math.round(v)}°` : "–");
+  const maxSpread = Math.max(0, ...(res?.spread ?? []).map((v) => v ?? 0));
   return (
     <section className="space-y-4">
-      <div>
+      <div className="space-y-1">
         <h1 className="font-display text-lg font-semibold">{name}</h1>
         <p className="flex items-center gap-1.5 text-sm text-good"><Check className="size-4" />{t("learn.done")}</p>
+        <p className="flex items-center gap-1.5 text-sm text-muted"><Sun className="size-3.5" />{lightText(res?.light)}</p>
+        {res && res.runs > 1 && <p className="text-sm text-muted">{t("learn.mean", { count: res.runs })}</p>}
       </div>
       <table className="w-full overflow-hidden rounded-xl border border-line bg-panel text-sm">
         <thead className="text-left text-xs text-muted">
           <tr className="border-b border-line">
-            <th className="px-3 py-2 font-normal">{t("learn.position")}</th>
-            <th className="px-3 py-2 text-right font-normal">{t("learn.old")}</th>
-            <th className="px-3 py-2 text-right font-normal">{t("learn.new")}</th>
-            <th className="px-3 py-2 text-right font-normal">{t("learn.diff")}</th>
+            <th className="px-2 py-2 font-normal">{t("learn.position")}</th>
+            <th className="px-2 py-2 text-right font-normal">{t("learn.old")}</th>
+            <th className="px-2 py-2 text-right font-normal">{t("learn.this")}</th>
+            <th className="px-2 py-2 text-right font-normal">{t("learn.new")}</th>
+            <th className="px-2 py-2 text-right font-normal">{t("learn.diff")}</th>
           </tr>
         </thead>
         <tbody className="tabular-nums">
           {run.positions.map((p, i) => {
             const old = run.old[i];
-            const now = run.result?.angles[i] ?? null;
+            const now = res?.angles[i] ?? null;
+            const spread = res?.spread[i] ?? null;
             const diff = old != null && now != null ? ((now - old + 540) % 360) - 180 : null;
             return (
               <tr key={p} className="border-b border-line last:border-0">
-                <td className="px-3 py-2">{text(knob?.type, p)}</td>
-                <td className="px-3 py-2 text-right text-muted">{old != null ? `${Math.round(old)}°` : "–"}</td>
-                <td className="px-3 py-2 text-right">
-                  {run.skipped[i] ? <span className="text-faint" title={t("learn.skipped")}>{now != null ? `${Math.round(now)}°` : "–"}*</span>
-                    : now != null ? `${Math.round(now)}°` : "–"}
+                <td className="px-2 py-2">{text(knob?.type, p)}</td>
+                <td className="px-2 py-2 text-right text-muted">{deg(old)}</td>
+                <td className="px-2 py-2 text-right text-muted">
+                  {run.skipped[i] ? <span className="text-faint" title={t("learn.skipped")}>–*</span> : deg(res?.this[i])}
                 </td>
-                <td className={clsx("px-3 py-2 text-right", diff != null && Math.abs(diff) >= 8 ? "font-semibold text-warm" : "text-faint")}>
+                <td className="px-2 py-2 text-right">
+                  {deg(now)}
+                  {spread != null && spread >= 3 && <span className="block text-[11px] text-warm">±{Math.round(spread)}°</span>}
+                </td>
+                <td className={clsx("px-2 py-2 text-right", diff != null && Math.abs(diff) >= 8 ? "font-semibold text-warm" : "text-faint")}>
                   {diff != null ? `${diff > 0 ? "+" : ""}${Math.round(diff)}°` : ""}
                 </td>
               </tr>
@@ -260,6 +309,7 @@ function Finished({ run, knob, name, busy, onAction }: {
         </tbody>
       </table>
       {run.skipped.some(Boolean) && <p className="text-xs text-faint">* {t("learn.skipped")}</p>}
+      {maxSpread >= 5 && <p className="rounded-xl bg-warm/15 px-4 py-3 text-sm text-warm">{t("learn.spread", { deg: Math.round(maxSpread) })}</p>}
       {problems.map((p) => (
         <p key={p} className={clsx("rounded-xl px-4 py-3 text-sm", p === "close" ? "bg-warm/15 text-warm" : "bg-heat/15 text-heat")}>
           {t(`learn.problem.${p}`)}
@@ -274,6 +324,7 @@ function Finished({ run, knob, name, busy, onAction }: {
           <button onClick={() => onAction("cancel")} disabled={busy}
             className="h-12 rounded-xl border border-heat/40 text-sm text-heat">{t("learn.discard")}</button>
         </div>
+        <p className="text-xs leading-relaxed text-faint">{t("learn.discardHint")}</p>
       </div>
     </section>
   );
