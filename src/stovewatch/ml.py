@@ -669,6 +669,9 @@ def better(metrics: dict, active: dict | None, classes: list[str]) -> tuple[bool
     old = active.get("metrics") or {}
     if old.get("classes") and old["classes"] != classes:
         return True, "positions changed"
+    if any("kinds" not in b for b in (old.get("buckets") or {}).values()):
+        # tested before a light needed more than one position: its "counts in this light" is not comparable
+        return True, "old model tested under older rules"
     new_acc, old_acc = metrics.get("accuracy"), old.get("accuracy")
     if old_acc is None or new_acc is None:
         return True, "no test result to compare"

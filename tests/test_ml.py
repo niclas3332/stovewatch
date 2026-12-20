@@ -225,6 +225,15 @@ def test_reliability_needs_enough_pictures_and_accuracy():
     assert m["buckets"]["dark"]["reliable"] is False  # three pictures say nothing
 
 
+def test_a_model_tested_under_older_rules_is_always_replaced():
+    """Its dark light counted with only "off" pictures tested: keeping it would keep that."""
+    old = {"metrics": {"accuracy": 1.0, "n": 40, "buckets": {"dark": {"n": 15, "reliable": True}}}}
+    ok, why = ml.better({"accuracy": 0.9, "n": 40, "buckets": {}}, old, ["0", "1"])
+    assert ok and "older rules" in why
+    old["metrics"]["buckets"]["dark"]["kinds"] = 2
+    assert ml.better({"accuracy": 0.9, "n": 40, "buckets": {}}, old, ["0", "1"])[0] is False
+
+
 def test_threshold_is_rounded_down_so_it_can_be_reached():
     """2026-12-21 00:12: 14 right readings at 0.9995x and one wrong at 0.992 gave the threshold 1.000 (rounded): no
     reading ever counted in that light."""
