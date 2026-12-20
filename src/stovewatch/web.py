@@ -292,16 +292,48 @@ def attach_photos(events: list[dict], frames: list[tuple[datetime, str]]) -> lis
     return [e | {"photo": photo_at(frames, e["time"])} for e in events]
 
 
+# A decoded 4K frame takes ~25 MB. A page full of thumbnails sends dozens of requests at once; decoding them all
+# in parallel ran the container out of memory (OOM kill 2026-12-20). So: at most two at a time, at reduced size.
+SCALING = threading.BoundedSemaphore(2)
+REDUCED = {
+    8: cv2.IMREAD_REDUCED_COLOR_8,
+    4: cv2.IMREAD_REDUCED_COLOR_4,
+    2: cv2.IMREAD_REDUCED_COLOR_2,
+    1: cv2.IMREAD_COLOR,
+}
+SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+
+
+def jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from the JPEG header, without decoding the picture."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 9 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker in SOF:
+            return int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big")
+        i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
+    return None
+
+
 def jpeg_response(path: Path, w: int | None) -> Response:
     """The file as it is, or scaled to width w (thumbnails)."""
     if not w:
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
-    img = cv2.imread(str(path))
-    if img is None:
-        raise HTTPException(404, "picture unreadable")
-    w = max(64, min(w, img.shape[1]))
-    small = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
-    _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    data = path.read_bytes()
+    width = (jpeg_size(data) or (0, 0))[0]
+    w = max(64, min(w, width or w))
+    factor = next(f for f in (8, 4, 2, 1) if f == 1 or width // f >= w)  # decode no larger than needed
+    with SCALING:
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), REDUCED[factor])
+        if img is None:
+            raise HTTPException(404, "picture unreadable")
+        if img.shape[1] != w:
+            img = cv2.resize(img, (w, round(img.shape[0] * w / img.shape[1])), interpolation=cv2.INTER_AREA)
+        _, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
     return Response(jpeg.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 

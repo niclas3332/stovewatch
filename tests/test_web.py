@@ -2,6 +2,7 @@
 
 import json
 
+import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -426,3 +427,18 @@ def test_all_saved_frames_per_day(setup):
     assert (first["hob_on"], first["person"], first["issues"]) == (True, True, ["person_in_front"])
     assert second["time"] == "2026-12-20T19:00:00" and second["mode"] is None
     assert client.get("/api/frames/2026-12").status_code == 400
+
+
+def test_thumbnails_decode_small(tmp_path):
+    """Thumbnails of 4K frames are decoded at reduced size (memory), and still come out at the asked width."""
+    from stovewatch.web import jpeg_response, jpeg_size
+
+    img = np.zeros((200, 400, 3), np.uint8)
+    img[:, 200:] = 255
+    path = tmp_path / "f.jpg"
+    path.write_bytes(cv2.imencode(".jpg", img)[1].tobytes())
+    assert jpeg_size(path.read_bytes()) == (400, 200)
+    assert jpeg_size(b"not a jpeg") is None
+    for w in (100, 150, 400):
+        out = cv2.imdecode(np.frombuffer(jpeg_response(path, w).body, np.uint8), cv2.IMREAD_COLOR)
+        assert out.shape[1] == w and out.shape[0] == w // 2
