@@ -64,7 +64,9 @@ export function ReadingDebug({ s }: { s: Status }) {
                   <Line ok={e.line.counts} label={t("debug.line")}>
                     {e.line.value != null ? value(el, e.line.value) : "–"}
                     {e.line.depth != null && ` · ${t("debug.contrast", { v: e.line.depth.toFixed(2) })}`}
-                    {e.line.why && <span className="text-warm"> · {t(`debug.why.${e.line.why}`)}</span>}
+                    {e.line.why && (
+                      <span className={e.line.why === "model_counts" ? "text-faint" : "text-warm"}> · {t(`debug.why.${e.line.why}`)}</span>
+                    )}
                   </Line>
                 </li>
               );
