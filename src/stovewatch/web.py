@@ -1558,7 +1558,10 @@ def create_app(
     storage = StorageCache(captures, file_index)
     frame_infos: dict = {}
     doubt: dict = {}  # finished session -> false detection (mark_doubtful)
-    stove_rect = vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
+
+    def stove_rect() -> tuple[int, int, int, int]:
+        """The stove in the active calibration (a new setup or a camera found again changes it)."""
+        return vision.stove_rect(calib.layout, (0, 0), *calib.frame_size)
 
     def plate_map() -> dict[str, str]:
         """knob -> plate place (of the active setup)."""
@@ -1918,7 +1921,7 @@ def create_app(
         path = captures / day / (file.replace(".jpg", "_panel.jpg") if panel else file)
         if not path.exists():
             raise HTTPException(404, "no such picture")
-        return jpeg_response(path, w, None if panel or not stove else stove_rect)
+        return jpeg_response(path, w, None if panel or not stove else stove_rect())
 
     # -- gallery: every file of the captures dir (files.py) ------------------------------------------------------
 
@@ -2593,7 +2596,6 @@ def create_app(
     @app.post("/api/setup/apply")
     async def setup_apply(request: Request):
         """Make the marked setup the active one: new calibration from the still, then the watch loop reloads."""
-        nonlocal stove_rect
         if store is None or calib_dir is None:
             raise HTTPException(400, "setup cannot be changed here (no database or calibration folder)")
         if learning.active:
@@ -2605,7 +2607,7 @@ def create_app(
             take_picture()
         try:
             # written into the state dir (always writable); the configured folder may be read-only
-            new, reference, night = setups.apply_setup(
+            _, reference, night = setups.apply_setup(
                 clean,
                 pending["frame"],
                 setups.setup_calibration_dir(state_dir),
@@ -2618,7 +2620,6 @@ def create_app(
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         store.add_setup(clean, reference)
-        stove_rect = vision.stove_rect(new.layout, (0, 0), *new.frame_size)
         live.reload.set()
         # night: {"kept": n, "dropped": why} - the IR panel templates of the old calibration (see stove.py)
         return {"setup": clean, "reference": reference, "night": night, **report}

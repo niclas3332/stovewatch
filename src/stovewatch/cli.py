@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from stovewatch import dataset, stove, vision
+from stovewatch import dataset, realign, stove, vision
 from stovewatch import ml as mlmod
 from stovewatch.analyze import Status, analyze
 from stovewatch.calibrate import References, calibrate, load_references
@@ -47,6 +47,7 @@ STARTUP_TRAINING_S = 120.0  # pictures without a model at start: train after thi
 # "camera moved" is reported only when every check for this long said so: a person close to the lens, motion blur
 # or the light being switched spoil single pictures (2026-12-20: up to 28 s in a row), a moved camera stays moved.
 CAMERA_MOVED_AFTER_S = 60.0
+REALIGN_EVERY_S = 300.0  # camera moved: try to find the stove again at most this often (realign.py)
 
 
 def save_capture(
@@ -291,6 +292,29 @@ def confirm_moved(out: dict, since: float | None, now: float) -> float | None:
     return since
 
 
+def try_realign(
+    args: argparse.Namespace, calib: Calibration, frame: np.ndarray, store: Store, learning: Learning
+):
+    """The camera was moved: find the stove again (realign.py). On success the new calibration is the active one
+    (also in the setup list, like one made on the setup page) and `calib` is updated in place; returns its
+    references. None if the stove was not found for sure (tried again later)."""
+    out_dir = stove.setup_calibration_dir(args.state)
+    try:
+        new, reference, report = realign.realign(
+            calib, _calib_dir(args), frame, out_dir, learning.default_scales()
+        )
+    except realign.RealignError as e:
+        print(f"camera moved, stove not found again ({e.code}): {e}", file=sys.stderr, flush=True)
+        return None
+    except (OSError, ValueError) as e:
+        print(f"camera moved, finding the stove again failed: {e}", file=sys.stderr, flush=True)
+        return None
+    store.add_setup(stove.from_calibration(new), reference)
+    stove.swap_in(calib, new)
+    print(json.dumps({"event": "camera_realigned", **report}), flush=True)
+    return load_references(calib, out_dir)
+
+
 def fast_mode(
     summary: dict, occupied: bool, last_motion: float | None, now: float, after_motion: float
 ) -> bool:
@@ -390,6 +414,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     last_cooking = 0.0
     last_shift = (0, 0)  # shift of the last frame with the stove in view
     moved_since: float | None = None  # first check of the current "camera moved" run (confirm_moved)
+    last_realign = -REALIGN_EVERY_S  # time.monotonic() of the last try to find the stove again
     summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
         while True:
@@ -456,6 +481,25 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     | summary
                 )
                 moved_since = confirm_moved(out, moved_since, time.monotonic())
+                if (
+                    out["camera"] == "moved"
+                    and status.mode != "dark"
+                    and status.person is not True
+                    and not learning.active
+                    and time.monotonic() - last_realign >= REALIGN_EVERY_S
+                ):
+                    last_realign = time.monotonic()
+                    found = try_realign(args, calib, frame, store, learning)
+                    if found is not None:
+                        refs = found
+                        learning.relayout()
+                        tracker.relayout(list(plates(calib.layout)))
+                        plugins.relayout(calib.layout)
+                        if ml:
+                            ml.reader.dirty.set()
+                        last_shift, moved_since = (0, 0), None
+                        out["camera"] = "in_place"
+                        out["issues"] = [i for i in out["issues"] if i != "camera_moved"]
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
                 key = (_report_key(status, summary), out["camera"])  # out: "moved" once confirmed
                 report = (

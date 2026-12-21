@@ -637,10 +637,16 @@ def apply_setup(
     except Exception:
         shutil.rmtree(work, ignore_errors=True)
         raise
+    install_calibration(calib, calib_dir, stamp)
+    return calib, f"{sub}/reference.jpg", night
+
+
+def install_calibration(calib: Calibration, calib_dir: Path, stamp: str) -> None:
+    """Make `calib` the active calibration of calib_dir: calibration.json is replaced atomically, the old one is kept
+    as calibration.json.bak-<stamp>."""
     current = calib_dir / "calibration.json"
     if current.exists():
         shutil.copy2(current, calib_dir / f"calibration.json.bak-{stamp}")
     tmp = calib_dir / "calibration.json.tmp"
     calib.save(tmp)
     os.replace(tmp, current)
-    return calib, f"{sub}/reference.jpg", night
