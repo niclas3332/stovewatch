@@ -42,6 +42,7 @@ from stovewatch.files import resolve as files_resolve
 from stovewatch.layout import (
     REF_WIDTH,
     Calibration,
+    Knob,
     Layout,
     Rect,
     knob_of_type,
@@ -1126,29 +1127,37 @@ def knob_block(info: dict | None) -> str | None:
     return None
 
 
+def shown_level(out: dict, k: Knob, lay: Layout) -> str | None:
+    """The position the status page shows for this knob: the tracker's reading in out["hob"] / out["oven"] (it keeps
+    the last one while the knob is not read). A check without the tracker: its own reading."""
+    if "hob" not in out and "oven" not in out:
+        return ((out.get("knobs") or {}).get(k.name) or {}).get("level")
+    for kind, key in (("temperature", "temp"), ("mode", "mode")):
+        if knob_of_type(lay, kind) is k:
+            return (out.get("oven") or {}).get(key)
+    return ((out.get("hob") or {}).get("levels") or {}).get(k.name)
+
+
 def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
-    """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}},
-    "by_model": [element, ...]}. Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour
-    picture with the stove in view. A knob without a counted reading (dim light: the line is not read, the model not
-    tested there yet) takes the model's value: the person confirms it by looking, and that is how the model learns
-    this light."""
+    """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}}}.
+    "Correct" confirms what the status page shows: a knob gets the position shown for it (shown_level), if it is
+    seen clearly in this picture; lamps whose on/off is certain; only in a picture with the stove in view. A knob
+    whose reading of this check differs from the shown one was just turned (the page has not caught up): left out
+    ("changed"). Nothing shown ("?"): left out too, never a value the page did not show (e.g. the model's)."""
     th = th or Thresholds()
     save: dict[str, str] = {}
     skipped: dict[str, dict] = {}
-    by_model: list[str] = []
     color = out.get("mode") in vision.READABLE_MODES  # a picture in which the stove can be read
     for k in lay.knobs:
         element = f"knob:{k.name}"
         info = (out.get("knobs") or {}).get(k.name)
-        level = (info or {}).get("level")
+        level = shown_level(out, k, lay)
+        live = (info or {}).get("level")
         why_not = "not_color" if not color else knob_block(info)
-        if why_not is None and level is None and ((info or {}).get("ml") or {}).get("level") is not None:
-            level = info["ml"]["level"]
-            by_model.append(element)
-        if (
-            why_not is None and level is None
-        ):  # seen, but nothing read (too dark for the line, model not sure yet)
+        if why_not is None and level is None:  # "?" on the page
             why_not = "too_dark" if (info or {}).get("too_dark") else "no_reading"
+        elif why_not is None and live is not None and str(live) != str(level):
+            why_not = "changed"
         elif why_not is None and str(level) not in knob_positions(k, lay):
             why_not = "unknown"
         if why_not:
@@ -1184,10 +1193,7 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
             skipped["window"] = {"why": why_not, "label": label}
         else:
             save["window"] = str(label)
-    plan = {"save": save, "skipped": skipped}
-    if any(e in save for e in by_model):
-        plan["by_model"] = [e for e in by_model if e in save]
-    return plan
+    return {"save": save, "skipped": skipped}
 
 
 def save_live_pictures(
@@ -2180,11 +2186,7 @@ def create_app(
         if body.get("dry_run") or not save:
             return {
                 "dry_run": bool(body.get("dry_run")),
-                "saved": [
-                    {"element": e, "label": lab}
-                    | ({"by_model": True} if e in plan.get("by_model", ()) else {})
-                    for e, lab in save.items()
-                ],
+                "saved": [{"element": e, "label": lab} for e, lab in save.items()],
                 "skipped": skipped,
                 "training": ml.trainer.state(),
                 "light": light_text(out.get("light")),

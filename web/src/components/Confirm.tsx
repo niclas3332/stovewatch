@@ -103,7 +103,6 @@ function ItemList({ title, items, good }: { title: string; items: ConfirmItem[];
             {good ? <Check className="size-4 shrink-0 text-good" /> : <CircleSlash className="size-4 shrink-0 text-faint" />}
             <span className="min-w-0 flex-1 truncate text-sm">
               {name(i.element)}
-              {good && i.by_model && <span className="block text-xs text-warm">{t("ml.confirm.byModel")}</span>}
             </span>
             {good ? (
               <span className="shrink-0 text-sm font-semibold tabular-nums">{value(i.element, i.label)}</span>

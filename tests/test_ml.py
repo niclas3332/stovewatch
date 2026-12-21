@@ -787,21 +787,28 @@ def test_a_seen_knob_is_read_by_the_model_and_can_be_corrected_without_a_line_re
     assert not ml.knob_clear({"present": True, "row_covered": True})
 
 
-def test_confirm_takes_the_model_value_when_nothing_counted():
-    """Dim light: the line is too dark, the model is not tested in this light yet. "✓ correct" offers the model's
-    value (marked), so one tap teaches the model this light."""
+def test_confirm_takes_what_the_page_shows():
+    """ "✓ correct" confirms the values on the status page (the tracker's), never one the page did not show: a model
+    value of an untested light was saved as "1" while the page showed "0" (2026-12-21)."""
     dim = {
         "hob_1": {
             "state": "unknown",
             "present": True,
             "too_dark": True,
-            "ml": {"level": "0", "reliable": False},
+            "ml": {"level": "1", "reliable": False},
         }
     }
-    plan = ml_confirm_plan(live_check(knobs=dim))
-    assert plan["save"]["knob:hob_1"] == "0" and plan["by_model"] == ["knob:hob_1"]
+    shown = {"hob": {"levels": {"hob_1": "0"}}, "oven": {"temp": None, "mode": None}}
+    plan = ml_confirm_plan(live_check(knobs=dim, **shown))
+    assert plan["save"]["knob:hob_1"] == "0" and "by_model" not in plan
+    # nothing shown ("?"): left out, not the model's value
+    nothing = {"hob": {"levels": {"hob_1": None}}, "oven": {}}
+    assert ml_confirm_plan(live_check(knobs=dim, **nothing))["skipped"]["knob:hob_1"]["why"] == "too_dark"
+    # this check reads another position than the page shows (just turned): left out
+    turned = {"hob_1": {"state": "turned", "present": True, "level": "3"}}
+    assert ml_confirm_plan(live_check(knobs=turned, **shown))["skipped"]["knob:hob_1"]["why"] == "changed"
     hidden = {"hob_1": {"state": "unknown", "present": False, "ml": {"level": "0"}}}
-    assert ml_confirm_plan(live_check(knobs=hidden))["skipped"]["knob:hob_1"]["why"] == "covered"
+    assert ml_confirm_plan(live_check(knobs=hidden, **shown))["skipped"]["knob:hob_1"]["why"] == "covered"
 
 
 def test_confirm_plan_includes_the_oven_light():
@@ -947,7 +954,9 @@ def test_auto_off_plan_only_when_the_stove_is_certainly_off():
     assert auto_off_plan(off_check(hob_on=None, hob={"on": False, "held": True}), layout())[1] == "on"
     assert auto_off_plan(off_check(hob_on=None), layout())[1] == "on"
     assert auto_off_plan(off_check(mode="dark"), layout())[1] == "not_color"
-    assert auto_off_plan(off_check(mode="ir"), layout())[1] is None  # the night picture shows the stove as well
+    assert (
+        auto_off_plan(off_check(mode="ir"), layout())[1] is None
+    )  # the night picture shows the stove as well
     assert auto_off_plan(off_check(camera="moved"), layout())[1] == "hidden"
     turned = {"hob_1": {"state": "turned", "present": True, "level": POSITIONS[3], "level_by": "line"}}
     assert auto_off_plan(off_check(knobs=turned), layout())[1] == "knob_turned"

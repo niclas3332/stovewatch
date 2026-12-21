@@ -439,7 +439,6 @@ export type ConfirmItem = {
   label: string | null;
   why?: string;
   sample?: number;
-  by_model?: boolean; // value from the model, not tested in this light yet: the person checks it by looking
 };
 export type ConfirmResult = {
   dry_run?: boolean; // only what would be saved
