@@ -4,7 +4,7 @@ import { Check, ChevronDown, LoaderCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type MlElement, type MlTraining, type Status } from "../lib/api";
-import { correctable, readingSource } from "../lib/ml";
+import { correctable, readable, readingSource } from "../lib/ml";
 import { useStove } from "../lib/stove";
 import { SourceTag, useElementName, useValueText } from "./Ml";
 import { useMl } from "./Models";
@@ -51,7 +51,7 @@ export function CorrectSheet({ s, onClose }: { s: Status; onClose: () => void })
   const elements = d?.enabled ? d.elements.filter((e) => e.in_setup) : [];
   const knobs = elements.filter((e) => e.element.startsWith("knob:"));
   const lights = elements.filter((e) => e.element.startsWith("lamp:") || e.element === "window");
-  const color = s.mode === "color";
+  const color = readable(s.mode);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-page/80 sm:items-center sm:p-4" onClick={onClose}>

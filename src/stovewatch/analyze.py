@@ -52,6 +52,56 @@ class Thresholds:
     line_min_light: float = 35.0
 
 
+# a lamp counts as clearly off / on (a confirmation, a light that overrules the knobs) only this far from the detection
+# threshold (contrast). 2026-12: a lit hob lamp never below 63, a dark one below 30 in 90 % of the checks.
+LAMP_SURE_OFF, LAMP_SURE_ON = 0.5, 2.0
+
+
+def lamp_block(info: dict | None, th: Thresholds) -> str | None:
+    """Why a lamp's on/off of this check is not certain enough to confirm (None: it is): unread (person in front),
+    contrast near the threshold, or the lamp model and the brightness rule disagree."""
+    if not info or info.get("on") is None:
+        return "person" if info else "missing"
+    contrast = info.get("contrast")
+    if contrast is None:
+        return "unsure"
+    if contrast <= th.lamp_contrast * LAMP_SURE_OFF:
+        seen = False
+    elif contrast >= th.lamp_contrast * LAMP_SURE_ON:
+        seen = True
+    else:
+        return "unsure"
+    return None if seen == info["on"] else "disagree"
+
+
+# the oven light counts as clearly off / on in a confirmation only this far from the detection threshold (ratio of
+# window to panel brightness)
+WINDOW_SURE_OFF, WINDOW_SURE_ON = 0.7, 1.4
+
+
+def window_block(info: dict | None, th: Thresholds, mode: str | None = "color") -> str | None:
+    """Why the oven light of this check is not certain enough to confirm (None: it is), like lamp_block. mode: the
+    picture mode of the check (the night picture has its own threshold)."""
+    if not info or info.get("lit") is None:
+        return "person" if info else "missing"
+    lit_ratio = th.window_lit_ratio_ir if mode == "ir" else th.window_lit_ratio
+    ratio = info.get("ratio")
+    if ratio is None:
+        return "unsure"
+    if ratio <= lit_ratio * WINDOW_SURE_OFF:
+        seen = False
+    elif ratio >= lit_ratio * WINDOW_SURE_ON:
+        seen = True
+    else:
+        return "unsure"
+    return None if seen == info["lit"] else "disagree"
+
+
+# A model reading of another position from this confidence on: the painted line does not count against it (the
+# model may not be tested in this light yet, but the line may be the wrong one: a new marking on the knob).
+LINE_VETO_CONF = 0.5
+
+
 @dataclass
 class Status:
     time: str
@@ -165,14 +215,43 @@ def knobs_off(lay: Layout, knobs: dict, part: str) -> bool:
     )
 
 
+def lights_say_off(
+    part: str, lay: Layout, lamps: dict, window: dict, th: Thresholds, mode: str = "color"
+) -> str | None:
+    """Do the lights that are lit the whole time this part is on (lamps and oven light that show "on") say it is
+    off? "sure": every one of them seen and clearly dark (lamp_block / window_block); "unsure": all dark, but one
+    near its threshold; None: there are none, one is not seen, or one is lit."""
+    infos: list[tuple[dict | None, str | None]] = [
+        (lamps.get(name), lamp_block(lamps.get(name), th))
+        for name, lamp in lay.lamps.items()
+        if part in lamp.parts and lamp.shows == "on"
+    ]
+    if part == "oven" and lay.oven_window is not None and lay.window_shows == "on":
+        infos.append(({"on": window.get("lit")} if window else None, window_block(window or None, th, mode)))
+    if not infos or any((info or {}).get("on") is not False for info, _ in infos):
+        return None
+    return "sure" if all(block is None for _, block in infos) else "unsure"
+
+
 def part_on(
-    part: str, lay: Layout, lamps: dict, window_lit: bool | None, knobs: dict, issues: list[str]
+    part: str,
+    lay: Layout,
+    lamps: dict,
+    window_lit: bool | None,
+    knobs: dict,
+    issues: list[str],
+    lights_off: str | None = None,
 ) -> bool | None:
     """On if a light or a switching knob says so. Off if every light that shows "off" was seen dark, or every
     switching knob is seen at 0 (oven: the function knob). Otherwise (something hidden): unknown.
 
     A light seen while every knob of this part is clearly at 0: one of the two readings is wrong. That is
     reported as an issue and the state stays unknown, so the tracker keeps what it saw before.
+
+    The other way round, a knob read away from 0 while every light that is lit the whole time the part is on is
+    dark (lights_off, from lights_say_off): reported as an issue too. Clearly dark lights win: a lamp cannot look
+    dark while it is lit, a knob reading can be wrong (a new marking, a model that never saw it). The knobs of the
+    part lose their level ("overruled") and the part is off. Lights only near their threshold: unknown.
     """
     row = [k for k in lay.knobs if k.kind == part]
     # Only knobs that switch the part on count (oven: the function knob, not the temperature).
@@ -185,8 +264,24 @@ def part_on(
     if any(lit) and knobs_off(lay, knobs, part):
         issues.append(f"{part}_light_knobs_off")
         return None
-    if any(lit) or ("turned" in states and trusted):
+    if any(lit):
         return True
+    if "turned" in states and trusted:
+        if lights_off is None:
+            return True
+        issues.append(f"{part}_knobs_on_light_off")
+        if lights_off != "sure":
+            return None
+        for k in row:
+            knob = knobs[k.name]
+            if knob["state"] == "turned":
+                knob["state"] = "unknown"
+                knob["overruled"] = "light_off"
+                if knob.get("level_by") == "line":
+                    knob["line_level"] = knob["level"]
+                knob.pop("level", None)
+                knob.pop("level_by", None)
+        return False
     # off from the knobs only if the whole row is readable (a hidden knob next to it: rather unknown)
     if (dark and all(v is False for v in dark)) or (trusted and all(st == "zero" for st in states)):
         return False
@@ -194,7 +289,14 @@ def part_on(
 
 
 def use_ml(
-    lay: Layout, knobs: dict, lamps: dict, window: dict, found: dict, light: float | None, th: Thresholds
+    lay: Layout,
+    knobs: dict,
+    lamps: dict,
+    window: dict,
+    found: dict,
+    light: float | None,
+    th: Thresholds,
+    mode: str = "color",
 ) -> None:
     """Final readings from the classic detection and the trained models (ml.py), in place:
 
@@ -202,7 +304,9 @@ def use_ml(
       from it ("level_by": "ml"; the line reading stays as "line_level" / "line_state");
     - else the line on the knob, if the panel is bright enough (line_min_light);
     - else no level and the knob is unknown (darkness: only lights decide).
-    A reliable "covered" model that sees the knob covered makes it unreadable. Lamp and oven window models replace
+    A model reading of another position (confidence >= LINE_VETO_CONF, even if not tested in this light) keeps the
+    line from counting: the knob is unknown ("disagree"). A reliable "covered" model that sees the knob covered makes
+    it unreadable. Lamp and oven window models replace
     the brightness rule where they are reliable. Every model reading is kept as "ml" for the UI and the logs.
     """
     by_name = {k.name: k for k in lay.knobs}
@@ -226,10 +330,24 @@ def use_ml(
             knob["level_by"] = "ml"
             knob["line_state"] = knob["state"]
             knob["state"] = "zero" if r["level"] == off_label(by_name[name], lay) else "turned"
+        elif (
+            r.get("level") is not None
+            and (r.get("confidence") or 0) >= LINE_VETO_CONF
+            and knob.get("level") is not None
+            and str(r["level"]) != str(knob["level"])
+        ):
+            # model and line see different positions: neither counts, the lights decide (2026-12-21: tape on the
+            # knobs beside the old printed line; the line read every knob one step too far, the model was right)
+            knob["line_level"] = knob.pop("level")
+            knob["line_state"] = knob["state"]
+            knob["state"] = "unknown"
+            knob["disagree"] = True
     for knob in knobs.values():
         if knob.get("level") is None or knob.get("level_by"):
             continue
-        if light is not None and light < th.line_min_light:
+        # line_min_light is about a dim colour picture; the night picture (IR) has its own exposure, there only the
+        # contrast of the line counts (vision.MARK_MIN_DEPTH)
+        if mode == "color" and light is not None and light < th.line_min_light:
             knob["line_level"] = knob.pop("level")
             knob["line_state"] = knob["state"]
             knob["state"] = "unknown"
@@ -417,10 +535,7 @@ def _analyze(
 
     gray = vision.to_gray(frame)
     # A knob is only read if it is actually seen as a round knob (a person may cover some of them).
-    # In IR mode the circle search is unreliable, but the knobs are not read there anyway.
-    if mode == "ir":
-        present = [(None, None, None)] * len(lay.knobs)
-    elif present is None:
+    if present is None:
         present = vision.knobs_present(frame, lay.knobs, refs.knobs, dx, dy, min_edge_score=th.knob_edge_min)
     knobs = {}
     for k, (seen, edge, skin) in zip(lay.knobs, present, strict=True):
@@ -435,7 +550,7 @@ def _analyze(
             "skin": skin,
             "person": by_person,
         }
-        if k.mark_deg is not None and mode == "color" and seen and not by_person:
+        if k.mark_deg is not None and mode in vision.READABLE_MODES and seen and not by_person:
             # Knob position from the painted line: clockwise angle from 0, then the nearest table entry.
             mark, depth = vision.find_mark(gray, k, dx, dy)
             knobs[k.name]["line_depth"] = round(depth, 3)  # contrast of the line, also when too weak to count
@@ -462,7 +577,14 @@ def _analyze(
     if any(v["person"] for v in knobs.values()):
         issues.append("person_in_front")
     found = ml(frame, lay, knobs, mode, (dx, dy), light) if ml else {}
-    use_ml(lay, knobs, lamps, window, found, light, th)
+    use_ml(lay, knobs, lamps, window, found, light, th, mode)
+    # before the levels: clearly dark lights take the level of knobs that read "on" (part_on)
+    hob_on, oven_on = (
+        part_on(
+            p, lay, lamps, window.get("lit"), knobs, issues, lights_say_off(p, lay, lamps, window, th, mode)
+        )
+        for p in ("hob", "oven")
+    )
 
     # highest hob level: by its place in the knob's positions (labels need not be numbers, e.g. a boost "P")
     hob_levels = [
@@ -480,8 +602,8 @@ def _analyze(
         oven_mode=knobs[mode_knob.name].get("level") if mode_knob else None,
         panel_score=round(score, 2),
         shift=(dx, dy),
-        hob_on=part_on("hob", lay, lamps, window.get("lit"), knobs, issues),
-        oven_on=part_on("oven", lay, lamps, window.get("lit"), knobs, issues),
+        hob_on=hob_on,
+        oven_on=oven_on,
         lamps=lamps,
         oven_window=window,
         knobs=knobs,

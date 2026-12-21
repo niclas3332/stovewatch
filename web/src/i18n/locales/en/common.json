@@ -128,7 +128,9 @@
     "too_dark_for_knobs": "too dark for the knobs",
     "camera_offline": "camera offline",
     "oven_light_knobs_off": "oven light on but knobs off (detection error)",
-    "hob_light_knobs_off": "hob lamp on but knobs at 0 (detection error)"
+    "hob_light_knobs_off": "hob lamp on but knobs at 0 (detection error)",
+    "hob_knobs_on_light_off": "hob lamp off but a knob reads on (detection error)",
+    "oven_knobs_on_light_off": "oven light off but the knob reads on (detection error)"
   },
   "history": {
     "day": "Day",
@@ -664,7 +666,7 @@
     },
     "why": {
       "missing": "no data",
-      "not_color": "no colour picture",
+      "not_color": "picture too dark",
       "person": "someone in front",
       "covered": "covered",
       "row_covered": "hand in the row",
@@ -686,7 +688,7 @@
       "knobs": "Knobs",
       "lamps": "Lamps",
       "off": "ML is off, corrections are not saved.",
-      "notColor": "Only with a colour picture (not with IR or in the dark).",
+      "notColor": "The picture is too dark to see the stove.",
       "guess": "model: {{value}} ({{pct}} %, does not count)",
       "summary_one": "{{count}} value saved, {{when}}",
       "summary_other": "{{count}} values saved, {{when}}",
@@ -728,7 +730,7 @@
       "light": "Light now: {{text}}",
       "moment": "The positions after this moment are right: save them as training pictures",
       "why": {
-        "not_color": "no colour picture",
+        "not_color": "picture too dark",
         "missing": "no data",
         "person": "someone in front",
         "covered": "covered",
@@ -827,14 +829,16 @@
       "low_confidence": "does not count: not sure enough",
       "covered": "does not count: covered",
       "other": "does not count",
-      "not_color": "does not count: no colour picture",
+      "not_color": "does not count: picture too dark",
       "person": "does not count: someone in front",
       "row_covered": "does not count: hand in the row",
       "model_counts": "for comparison only, the model counts",
       "too_dark": "does not count: too dark",
       "no_line": "no line found",
       "weak": "does not count: contrast too weak",
-      "one_position": "does not count: only one position tested in this light (e.g. only off)"
+      "one_position": "does not count: only one position tested in this light (e.g. only off)",
+      "light_off": "does not count: the lamp is clearly off",
+      "model_disagrees": "does not count: the model sees another position"
     }
   }
 }

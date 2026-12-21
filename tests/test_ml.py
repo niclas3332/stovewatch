@@ -146,7 +146,10 @@ def test_light_without_test_pictures_is_not_reliable(trained):
     out = reader.read(frame_at(120), layout(), {"hob_1": {"state": "turned"}}, "color", (0, 0), 90.0)
     assert out["knobs"]["hob_1"]["light"] == "bright"
     assert out["knobs"]["hob_1"]["reliable"] is False  # trained and tested in medium light only
-    assert reader.read(frame_at(120), layout(), {"hob_1": {"state": "turned"}}, "ir", (0, 0), 90.0) == {}
+    # the night picture is its own light: read, but not reliable until tested on night pictures
+    ir = reader.read(frame_at(120), layout(), {"hob_1": {"state": "turned"}}, "ir", (0, 0), 90.0)
+    assert ir["knobs"]["hob_1"]["light"] == "ir" and ir["knobs"]["hob_1"]["reliable"] is False
+    assert reader.read(frame_at(120), layout(), {"hob_1": {"state": "turned"}}, "dark", (0, 0), 90.0) == {}
 
 
 def test_knob_is_embedded_again_only_when_it_changed(trained):
@@ -285,6 +288,28 @@ def test_unreliable_model_leaves_the_line_reading():
     )
     assert (knobs["hob_1"]["level"], knobs["hob_1"]["level_by"]) == ("2", "line")
     assert knobs["hob_1"]["ml"]["level"] == "4"
+
+
+def test_sure_model_that_sees_another_position_stops_the_line():
+    """Not tested in this light yet, but 99 % sure of another position: the line does not count either (it may be
+    the wrong marking: 2026-12-21 tape beside the old line read "top/bottom heat", the model said "off")."""
+    knobs = {"hob_1": knob()}
+    found = {"knobs": {"hob_1": {"level": "0", "reliable": False, "confidence": 0.99}}}
+    use_ml(layout(), knobs, {}, {}, found, 50.0, Thresholds())
+    k = knobs["hob_1"]
+    assert k["state"] == "unknown" and "level" not in k and k["disagree"] is True and k["line_level"] == "2"
+    # the same position: the line counts
+    knobs = {"hob_1": knob()}
+    found = {"knobs": {"hob_1": {"level": "2", "reliable": False, "confidence": 0.99}}}
+    use_ml(layout(), knobs, {}, {}, found, 50.0, Thresholds())
+    assert (knobs["hob_1"]["level"], knobs["hob_1"]["level_by"]) == ("2", "line")
+
+
+def test_night_picture_reads_the_line_by_its_contrast():
+    """The camera's black-and-white night picture has its own exposure: the colour brightness limit does not apply."""
+    knobs = {"hob_1": knob()}
+    use_ml(layout(), knobs, {}, {}, {}, 20.0, Thresholds(), "ir")
+    assert (knobs["hob_1"]["level"], knobs["hob_1"]["level_by"]) == ("2", "line")
 
 
 def test_too_dark_for_the_line_reading():
@@ -511,8 +536,9 @@ def test_confirm_plan_takes_only_clear_readings():
     # the lamp model says on, the brightness clearly says off: not certain
     plan = ml_confirm_plan(live_check(lamps={"hob": {"on": True, "classic": False, "contrast": 4}}))
     assert plan["skipped"]["lamp:hob"]["why"] == "disagree"
-    plan = ml_confirm_plan(live_check(mode="ir"))
+    plan = ml_confirm_plan(live_check(mode="dark"))
     assert plan["save"] == {} and {v["why"] for v in plan["skipped"].values()} == {"not_color"}
+    assert ml_confirm_plan(live_check(mode="ir"))["save"]  # the night picture shows the stove as well
     plan = ml_confirm_plan(live_check(stove_visible=False))
     assert plan["skipped"]["lamp:hob"]["why"] == "hidden"
 
@@ -920,7 +946,8 @@ def test_auto_off_plan_only_when_the_stove_is_certainly_off():
     # this check cannot tell (too dark to read, no lamp proves it): the tracker only keeps its last "off"
     assert auto_off_plan(off_check(hob_on=None, hob={"on": False, "held": True}), layout())[1] == "on"
     assert auto_off_plan(off_check(hob_on=None), layout())[1] == "on"
-    assert auto_off_plan(off_check(mode="ir"), layout())[1] == "not_color"
+    assert auto_off_plan(off_check(mode="dark"), layout())[1] == "not_color"
+    assert auto_off_plan(off_check(mode="ir"), layout())[1] is None  # the night picture shows the stove as well
     assert auto_off_plan(off_check(camera="moved"), layout())[1] == "hidden"
     turned = {"hob_1": {"state": "turned", "present": True, "level": POSITIONS[3], "level_by": "line"}}
     assert auto_off_plan(off_check(knobs=turned), layout())[1] == "knob_turned"

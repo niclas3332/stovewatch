@@ -71,6 +71,8 @@ export type KnobInfo = {
   level_by?: "ml" | "line"; // where the level comes from
   line_level?: string | null; // painted-line reading that was not used (model won, or too dark)
   too_dark?: boolean; // panel too dark for the painted line
+  disagree?: boolean; // the model sees another position than the line: neither counts
+  overruled?: "light_off"; // read "on", but every light that shows the part on is clearly dark: no level
   covered_by?: "ml";
   ml?: MlReading;
 };

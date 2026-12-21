@@ -28,12 +28,14 @@ describe("ml helpers", () => {
     expect(readingSource({ state: "turned", level: "3", level_by: "line" }, "color")).toEqual({ source: "line" });
     expect(readingSource({ state: "zero", too_dark: true, present: true }, "color")).toEqual({ source: "unknown", why: "too_dark" });
     expect(readingSource({ state: "unknown", present: false }, "color").why).toBe("covered");
-    expect(readingSource({ state: "unknown" }, "ir").why).toBe("not_color");
+    expect(readingSource({ state: "unknown" }, "dark").why).toBe("not_color");
+    expect(readingSource({ state: "turned", level: "3", level_by: "line" }, "ir")).toEqual({ source: "line" }); // night picture
   });
 
   it("correctable mirrors knob_clear", () => {
     expect(correctable({ state: "zero", present: true }, "color")).toEqual({ ok: true });
-    expect(correctable({ state: "zero", present: true }, "ir").why).toBe("not_color");
+    expect(correctable({ state: "zero", present: true }, "dark").why).toBe("not_color");
+    expect(correctable({ state: "zero", present: true }, "ir")).toEqual({ ok: true }); // night picture
     expect(correctable({ state: "turned", present: true, person: true }, "color").why).toBe("person");
     expect(correctable({ state: "turned", present: true, row_covered: true }, "color").why).toBe("row_covered");
     expect(correctable({ state: "unknown", present: false }, "color").why).toBe("covered");

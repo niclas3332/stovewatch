@@ -318,7 +318,7 @@ def knob_crop(frame: np.ndarray, k: Knob, shift: tuple[int, int]) -> np.ndarray:
 def why_unclear(status, reading: dict) -> str | None:
     """Reason the knob cannot be read on this check, None if it can."""
     issues = set(status.issues)
-    if status.mode != "color":
+    if status.mode not in vision.READABLE_MODES:
         return "dark"
     if not status.stove_visible:
         return "hidden"

@@ -35,7 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from stovewatch import ml as mlmod
 from stovewatch import stove as setups
 from stovewatch import vision
-from stovewatch.analyze import Thresholds, why
+from stovewatch.analyze import Thresholds, lamp_block, why, window_block
 from stovewatch.camera import CameraConfig, audio_cmd
 from stovewatch.files import KINDS, FileIndex, select, summary
 from stovewatch.files import resolve as files_resolve
@@ -264,7 +264,7 @@ def _knob_lines(
     whether any of them was turned. switching: see switching_knobs (knobs of other setups are not looked at)."""
     out = []
     for r in _read_jsonl(path):
-        if r.get("mode") != "color" or not r.get("stove_visible") or not r.get("time"):
+        if r.get("mode") not in vision.READABLE_MODES or not r.get("stove_visible") or not r.get("time"):
             continue
         parts: dict[str, list] = {}
         for name, k in (r.get("knobs") or {}).items():
@@ -973,7 +973,7 @@ def corrections_from_frame(
         out["skipped"] = dict.fromkeys(wanted, "older_setup")
         return out
     frame = cv2.imread(str(captures / rel))
-    if frame is None or row.get("mode") != "color":
+    if frame is None or row.get("mode") not in vision.READABLE_MODES:
         out["skipped"] = dict.fromkeys(wanted, "no_colour_picture")
         return out
     light = frame_light(row, frame, lay)
@@ -1045,7 +1045,7 @@ def training_from_cooking_photo(
         return out
     crop = cv2.imread(str(captures / "cooking" / day / file))
     x0, y0, x1, y1 = row["crop"]
-    if row.get("mode") != "color" or crop is None:
+    if row.get("mode") not in vision.READABLE_MODES or crop is None:
         out["skipped"] = dict.fromkeys(wanted, "no_colour_picture")
         return out
     if crop.shape[:2] != (y1 - y0, x1 - x0):
@@ -1126,48 +1126,6 @@ def knob_block(info: dict | None) -> str | None:
     return None
 
 
-# a lamp counts as clearly off / on in a confirmation only this far from the detection threshold (contrast)
-LAMP_SURE_OFF, LAMP_SURE_ON = 0.5, 2.0
-
-
-def lamp_block(info: dict | None, th: Thresholds) -> str | None:
-    """Why a lamp's on/off of this check is not certain enough to confirm (None: it is): unread (person in front),
-    contrast near the threshold, or the lamp model and the brightness rule disagree."""
-    if not info or info.get("on") is None:
-        return "person" if info else "missing"
-    contrast = info.get("contrast")
-    if contrast is None:
-        return "unsure"
-    if contrast <= th.lamp_contrast * LAMP_SURE_OFF:
-        seen = False
-    elif contrast >= th.lamp_contrast * LAMP_SURE_ON:
-        seen = True
-    else:
-        return "unsure"
-    return None if seen == info["on"] else "disagree"
-
-
-# the oven light counts as clearly off / on in a confirmation only this far from the detection threshold (ratio of
-# window to panel brightness)
-WINDOW_SURE_OFF, WINDOW_SURE_ON = 0.7, 1.4
-
-
-def window_block(info: dict | None, th: Thresholds) -> str | None:
-    """Why the oven light of this check is not certain enough to confirm (None: it is), like lamp_block."""
-    if not info or info.get("lit") is None:
-        return "person" if info else "missing"
-    ratio = info.get("ratio")
-    if ratio is None:
-        return "unsure"
-    if ratio <= th.window_lit_ratio * WINDOW_SURE_OFF:
-        seen = False
-    elif ratio >= th.window_lit_ratio * WINDOW_SURE_ON:
-        seen = True
-    else:
-        return "unsure"
-    return None if seen == info["lit"] else "disagree"
-
-
 def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
     """What "✓ correct" saves from the live check: {"save": {element: label}, "skipped": {element: {"why", "label"}},
     "by_model": [element, ...]}. Knobs seen clearly with a reading, lamps whose on/off is certain; only in a colour
@@ -1178,7 +1136,7 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
     save: dict[str, str] = {}
     skipped: dict[str, dict] = {}
     by_model: list[str] = []
-    color = out.get("mode") == "color"
+    color = out.get("mode") in vision.READABLE_MODES  # a picture in which the stove can be read
     for k in lay.knobs:
         element = f"knob:{k.name}"
         info = (out.get("knobs") or {}).get(k.name)
@@ -1221,7 +1179,7 @@ def confirm_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> dict:
         elif out.get("stove_visible") is False:
             why_not = "hidden"
         else:
-            why_not = window_block(info, th)
+            why_not = window_block(info, th, out.get("mode"))
         if why_not:
             skipped["window"] = {"why": why_not, "label": label}
         else:
@@ -1299,7 +1257,7 @@ def auto_off_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> tuple
     Not labelled: the oven temperature (it may stay at 180 while the function knob switches the oven off). A setup
     without lamps never gets these pictures: nothing but the knobs themselves would prove it is off."""
     th = th or Thresholds()
-    if out.get("mode") != "color":
+    if out.get("mode") not in vision.READABLE_MODES:
         return {}, "not_color"
     if out.get("stove_visible") is not True or out.get("camera") != "in_place":
         return {}, "hidden"
@@ -1323,7 +1281,7 @@ def auto_off_plan(out: dict, lay: Layout, th: Thresholds | None = None) -> tuple
             )  # near its threshold (a "heating" lamp is dark while the oven holds its heat anyway)
     if lay.oven_window is not None:
         info = out.get("oven_window") or None
-        if window_block(info, th) or (info or {}).get("lit") is not False:
+        if window_block(info, th, out.get("mode")) or (info or {}).get("lit") is not False:
             return {}, "window"
     save: dict[str, str] = {}
     for k in lay.knobs:
@@ -2162,8 +2120,8 @@ def create_app(
             out = dict(live.out or {})
         if frame is None or not out:
             raise HTTPException(409, "no picture from the camera yet")
-        if out.get("mode") != "color":
-            raise HTTPException(409, "corrections need a colour picture (not IR or dark)")
+        if out.get("mode") not in vision.READABLE_MODES:
+            raise HTTPException(409, "corrections need a picture in which the stove can be seen (not dark)")
         kind, _, name = element.partition(":")
         if kind == "knob" and not mlmod.knob_clear((out.get("knobs") or {}).get(name) or {}):
             raise HTTPException(409, "the knob is not seen right now (hand, person or covered)")

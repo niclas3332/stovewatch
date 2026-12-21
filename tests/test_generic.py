@@ -70,7 +70,9 @@ def test_old_calibration_lamp_size_from_its_picture_width(tmp_path):
 
 
 def other_stove() -> dict:
-    """Two plates (left, right) and an oven: a thermostat and a programme selector whose off position is "0"."""
+    """Two plates (left, right) and an oven: a thermostat and a programme selector whose off position is "0". Its
+    lamps and oven light only show heating (dark lights prove nothing, so the knobs decide: the sample picture has
+    every light dark, a "shows on" light would overrule the knob readings below)."""
     user = stove.from_calibration(Calibration.load(ROOT / "config" / "calibration" / "calibration.json"))
     hob = [k for k in user["knobs"] if k["type"] == "plate"][:2]
     temp = next(k for k in user["knobs"] if k["type"] == "temperature")
@@ -81,7 +83,9 @@ def other_stove() -> dict:
         {**temp, "name": "thermostat", "positions": ["0", "100", "200", "250"]},
         {**mode, "name": "selector", "positions": ["0", "1", "2", "3"]},
     ]
-    return stove.check_setup({**user, "knobs": knobs})
+    lamps = [{**lamp, "shows": "heating"} for lamp in user["lamps"]]
+    window = user["oven_window"] and {**user["oven_window"], "shows": "heating"}
+    return stove.check_setup({**user, "knobs": knobs, "lamps": lamps, "oven_window": window})
 
 
 @pytest.fixture(scope="module")

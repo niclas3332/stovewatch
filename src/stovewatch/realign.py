@@ -273,7 +273,13 @@ def realign(
     if reference is None:
         raise RealignError("no_reference", f"cannot read {ref_path}")
     room = find_move(reference, frame)
-    move = refine_move(reference, frame, room, calib.layout.stove or stove.stove_area(calib.layout))
+    # The knobs sit on the panel: measured there, other depths (hob, wall behind) do not pull them off when the
+    # camera was shifted, not only turned (2026-12-21: stove area 8-13 px off, panel within 3 px). The whole stove
+    # only if the panel has too little structure.
+    try:
+        move = refine_move(reference, frame, room, calib.layout.panel)
+    except RealignError:
+        move = refine_move(reference, frame, room, calib.layout.stove or stove.stove_area(calib.layout))
     h, w = frame.shape[:2]
     lay = move_layout(calib.layout, move, (w, h), room)
     found = knobs_found(frame, lay)

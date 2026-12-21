@@ -47,6 +47,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from stovewatch import vision
 from stovewatch.layout import Knob, Layout, knob_positions
 from stovewatch.learn import knob_crop, light_text
 from stovewatch.person import ensure_model
@@ -865,10 +866,11 @@ class Reader:
         read in this check: label, confidence, reliable (light tested, confidence high enough)."""
         if self.dirty.is_set():
             self.reload()
-        if not self.heads or mode != "color":
+        if not self.heads or mode not in vision.READABLE_MODES:
             return {}
         started = time.monotonic()
-        text = light_text(light)
+        # the night picture (IR) is its own "light": a model counts there only once it was tested on IR pictures
+        text = mode if mode != "color" else light_text(light)
         todo, keys = [], []
         for k in lay.knobs:
             key = f"knob:{k.name}"

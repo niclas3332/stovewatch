@@ -128,7 +128,9 @@
     "too_dark_for_knobs": "zu dunkel für die Knöpfe",
     "camera_offline": "Kamera offline",
     "oven_light_knobs_off": "Backofen-Licht an, aber Knöpfe auf aus (Erkennungsfehler)",
-    "hob_light_knobs_off": "Kochfeld-Lampe an, aber Knöpfe auf 0 (Erkennungsfehler)"
+    "hob_light_knobs_off": "Kochfeld-Lampe an, aber Knöpfe auf 0 (Erkennungsfehler)",
+    "hob_knobs_on_light_off": "Kochfeld-Lampe aus, aber ein Knopf liest „an“ (Erkennungsfehler)",
+    "oven_knobs_on_light_off": "Backofen-Licht aus, aber der Knopf liest „an“ (Erkennungsfehler)"
   },
   "history": {
     "day": "Tag",
@@ -664,7 +666,7 @@
     },
     "why": {
       "missing": "keine Daten",
-      "not_color": "kein Farbbild",
+      "not_color": "Bild zu dunkel",
       "person": "jemand davor",
       "covered": "verdeckt",
       "row_covered": "Hand in der Reihe",
@@ -686,7 +688,7 @@
       "knobs": "Knöpfe",
       "lamps": "Leuchten",
       "off": "ML ist aus, Korrekturen werden nicht gespeichert.",
-      "notColor": "Nur mit Farbbild möglich (nicht bei IR oder Dunkelheit).",
+      "notColor": "Das Bild ist zu dunkel, um den Herd zu sehen.",
       "guess": "Modell: {{value}} ({{pct}} %, zählt nicht)",
       "summary_one": "{{count}} Wert gespeichert, {{when}}",
       "summary_other": "{{count}} Werte gespeichert, {{when}}",
@@ -728,7 +730,7 @@
       "light": "Licht jetzt: {{text}}",
       "moment": "Die Stellungen nach diesem Moment stimmen: als Trainingsbilder speichern",
       "why": {
-        "not_color": "kein Farbbild",
+        "not_color": "Bild zu dunkel",
         "missing": "keine Daten",
         "person": "jemand davor",
         "covered": "verdeckt",
@@ -807,7 +809,7 @@
   "debug": {
     "title": "Wie wurde gelesen? (Debug)",
     "light": "Helligkeit jetzt {{value}} ({{text}}).",
-    "rules": "Der Strich zählt ab Helligkeit {{light}} und Kontrast {{depth}}. Das Modell zählt in einem Licht erst, wenn es dort mit mindestens {{tested}} Testbildern zu {{target}} richtig lag, und nur ab seiner Sicherheits-Schwelle für dieses Licht. Zuerst zählt das Modell, sonst der Strich, sonst entscheiden nur die Lampen.",
+    "rules": "Der Strich zählt ab Helligkeit {{light}} und Kontrast {{depth}}, aber nie gegen ein Modell, das eine andere Stellung sieht. Das Modell zählt in einem Licht erst, wenn es dort mit mindestens {{tested}} Testbildern zu {{target}} richtig lag, und nur ab seiner Sicherheits-Schwelle für dieses Licht. Zuerst zählt das Modell, sonst der Strich, sonst entscheiden nur die Lampen. Ist jede Lampe, die beim Einschalten leuchtet, klar aus, gilt der Teil als aus, egal was die Knöpfe lesen.",
     "model": "Modell",
     "line": "Strich",
     "sure": "{{p}} sicher",
@@ -827,14 +829,16 @@
       "low_confidence": "zählt nicht: zu unsicher",
       "covered": "zählt nicht: verdeckt",
       "other": "zählt nicht",
-      "not_color": "zählt nicht: kein Farbbild",
+      "not_color": "zählt nicht: Bild zu dunkel",
       "person": "zählt nicht: jemand davor",
       "row_covered": "zählt nicht: Hand in der Reihe",
       "model_counts": "nur zum Vergleich, das Modell zählt",
       "too_dark": "zählt nicht: zu dunkel",
       "no_line": "kein Strich gefunden",
       "weak": "zählt nicht: Kontrast zu schwach",
-      "one_position": "zählt nicht: in diesem Licht nur eine Stellung getestet (z. B. nur „aus“)"
+      "one_position": "zählt nicht: in diesem Licht nur eine Stellung getestet (z. B. nur „aus“)",
+      "light_off": "zählt nicht: die Lampe ist klar aus",
+      "model_disagrees": "zählt nicht: das Modell sieht eine andere Stellung"
     }
   }
 }

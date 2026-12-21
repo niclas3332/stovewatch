@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from stovewatch.analyze import part_on, why
+from stovewatch.analyze import Thresholds, lights_say_off, part_on, why
 from stovewatch.layout import Calibration, Knob, Lamp, Layout, load_layout
 
 KNOBS = [
@@ -85,6 +85,42 @@ def test_one_lamp_for_the_whole_stove():
     k = knobs(hob_1="unknown", oven_function="unknown")
     assert part_on("hob", lay, lit(stove=False), None, k, []) is False
     assert part_on("oven", lay, lit(stove=False), None, k, []) is False
+
+
+def test_dark_lamp_overrules_knobs_read_on():
+    """Every light that is lit the whole time the part is on is clearly dark, but a knob reads on (a new marking on
+    the knob, a model that never saw it): the lights win, the knob loses its level, the mismatch is an issue.
+    2026-12-21: tape on the knobs, every knob read one step too far, hob and oven lamps dark."""
+    lamps = {"hob": Lamp((1, 1), ["hob"])}
+    lay = layout(lamps, window=False)
+    k = {**knobs(), "hob_1": {"state": "turned", "level": "1", "level_by": "line"}}
+    issues: list[str] = []
+    assert part_on("hob", lay, lit(hob=False), None, k, issues, lights_off="sure") is False
+    assert issues == ["hob_knobs_on_light_off"]
+    assert k["hob_1"]["state"] == "unknown" and "level" not in k["hob_1"]
+    assert k["hob_1"]["overruled"] == "light_off" and k["hob_1"]["line_level"] == "1"
+    # dark, but near the threshold: unknown (the tracker keeps what it saw)
+    k = {**knobs(), "hob_1": {"state": "turned", "level": "1", "level_by": "ml"}}
+    assert part_on("hob", lay, lit(hob=False), None, k, [], lights_off="unsure") is None
+    # no light that proves it: the knobs decide as before
+    assert part_on("hob", lay, lit(hob=False), None, k, [], lights_off=None) is True
+
+
+def test_lights_say_off_needs_every_light_clearly_dark():
+    th = Thresholds()
+    lay = layout({"hob": Lamp((1, 1), ["hob"]), "oven": Lamp((2, 2), ["oven"], shows="heating")})
+    dark = {"hob": {"on": False, "contrast": 5}, "oven": {"on": False, "contrast": 5}}
+    assert lights_say_off("hob", lay, dark, {}, th) == "sure"
+    assert lights_say_off("hob", lay, {**dark, "hob": {"on": False, "contrast": 45}}, {}, th) == "unsure"
+    assert (
+        lights_say_off("hob", lay, {**dark, "hob": {"on": None, "contrast": 5}}, {}, th) is None
+    )  # not seen
+    assert lights_say_off("hob", lay, {**dark, "hob": {"on": True, "contrast": 200}}, {}, th) is None
+    # oven: its lamp only shows heating, the oven light shows on; IR has its own oven-light threshold
+    assert lights_say_off("oven", lay, dark, {"lit": False, "ratio": 0.4}, th) == "sure"
+    assert lights_say_off("oven", lay, dark, {"lit": False, "ratio": 1.1}, th) == "unsure"
+    assert lights_say_off("oven", lay, dark, {"lit": False, "ratio": 1.1}, th, "ir") == "sure"
+    assert lights_say_off("oven", layout(lay.lamps, window=False), dark, {}, th) is None  # nothing proves it
 
 
 def test_layout_lights_from_toml(tmp_path):

@@ -14,12 +14,18 @@ export function lightBucket(panel: number | null | undefined): Light | null {
 
 export type Source = "ml" | "line" | "unknown";
 
+/** Picture modes in which the stove is read: colour and the camera's black-and-white night picture (IR); not the
+ * almost black "dark" one (vision.READABLE_MODES). */
+export function readable(mode: string | null | undefined): boolean {
+  return mode === "color" || mode === "ir";
+}
+
 /** Where the level of a knob in this check comes from, and why there is none. */
 export function readingSource(k: KnobInfo | undefined, mode: string | null | undefined): { source: Source; why?: string } {
   if (!k) return { source: "unknown", why: "missing" };
   if (k.level != null && k.level_by === "ml") return { source: "ml" };
   if (k.level != null) return { source: "line" };
-  if (mode && mode !== "color") return { source: "unknown", why: "not_color" };
+  if (mode && !readable(mode)) return { source: "unknown", why: "not_color" };
   const blocked = correctable(k, mode);
   if (!blocked.ok) return { source: "unknown", why: blocked.why };
   if (k.too_dark) return { source: "unknown", why: "too_dark" };
@@ -27,10 +33,10 @@ export function readingSource(k: KnobInfo | undefined, mode: string | null | und
 }
 
 /** Can the live picture of this knob become a training picture? Mirrors ml.knob_clear (the backend refuses
- * otherwise): colour picture, seen round, no person or hand over it, its row free. A reading is not needed: a knob
+ * otherwise): a readable picture (colour or IR), seen round, no person or hand over it, its row free. A reading is not needed: a knob
  * that is seen but too dark for the line is exactly what a correction teaches the model. */
 export function correctable(k: KnobInfo | undefined, mode: string | null | undefined): { ok: boolean; why?: string } {
-  if (mode !== "color") return { ok: false, why: "not_color" };
+  if (!readable(mode)) return { ok: false, why: "not_color" };
   if (!k) return { ok: false, why: "missing" };
   if (k.person) return { ok: false, why: "person" };
   if (k.present === false || k.covered_by) return { ok: false, why: "covered" };
@@ -111,6 +117,7 @@ export function explainKnob(
     const tested = ml.tested ?? 0;
     let why: string | undefined;
     if (k?.covered_by === "ml") why = "covered";
+    else if (k?.overruled) why = k.overruled;
     else if (ml.why_not) why = ml.why_not; // the backend's own reason (no rounding in between)
     else if (!ml.light_ok) why = tested < minTested ? "few_tests" : ml.tested_kinds === 1 ? "one_position" : "light_failed";
     else if (ml.threshold == null || ml.confidence < ml.threshold) why = "low_confidence";
@@ -127,11 +134,13 @@ export function explainKnob(
   const lineValue = by === "line" ? value : (k?.line_level ?? null);
   let why: string | undefined;
   if (by !== "line") {
-    if (mode && mode !== "color") why = "not_color";
+    if (mode && !readable(mode)) why = "not_color";
     else if (!k || k.present === false || k.covered_by) why = "covered";
     else if (k.person) why = "person";
     else if (k.row_covered) why = "row_covered";
     else if (by === "ml" && lineValue != null) why = "model_counts";
+    else if (k.overruled) why = k.overruled;
+    else if (k.disagree) why = "model_disagrees";
     else if (k.too_dark || (light != null && rules && light < rules.line_min_light)) why = "too_dark";
     else if (depth == null) why = "no_line";
     else if (rules && depth < rules.line_min_depth) why = "weak";

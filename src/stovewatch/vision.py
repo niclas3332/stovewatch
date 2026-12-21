@@ -31,6 +31,11 @@ def brightness(frame: np.ndarray) -> np.ndarray:
     return frame.max(axis=2)
 
 
+# Picture modes in which knobs, lamps and the oven light are read: colour and the black-and-white night picture
+# of the camera (IR). "dark" (almost black) shows only lamps.
+READABLE_MODES = ("color", "ir")
+
+
 def lighting_mode(frame: np.ndarray, dark_below: float = 12.0, gray_below: float = 6.0) -> str:
     """'dark' (almost black), 'ir' (camera night mode, grayscale) or 'color'."""
     small = cv2.resize(frame, (480, 270), interpolation=cv2.INTER_AREA)
