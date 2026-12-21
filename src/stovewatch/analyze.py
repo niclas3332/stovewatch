@@ -44,7 +44,9 @@ class Thresholds:
     no_picture_structure: float = 4.0  # mean edge strength below this: black or covered (scenes: >= 10)
     background_score: float = 0.35  # background area recognised (same place: >= 0.46, moved: <= 0.16)
     background_max_shift: int = 20  # px; a recognised area further away than this counts as moved
-    background_min_areas: int = 2  # this many areas in place: the camera has not moved
+    # One area recognised at its own place: the camera has not moved (a moved camera moves every area away). More
+    # were asked for before 2026-12-21: with only two areas, one of them misread in daylight was "moved" all day.
+    background_min_areas: int = 1
     # Panel brightness below this: the painted line is not read any more (too dim to tell the line from noise);
     # only a knob model that was tested in this light (ml.py) or the lamps decide. Evening kitchen light ~45.
     line_min_light: float = 35.0
@@ -63,7 +65,7 @@ class Status:
     oven_window: dict = field(default_factory=dict)
     knobs: dict = field(default_factory=dict)
     issues: list[str] = field(default_factory=list)
-    camera: str = "in_place"  # in_place / moved / no_picture (black or covered: decide with HA context)
+    camera: str = "in_place"  # in_place / moved / no_picture (black or covered: decide with HA context) / unknown (dark)
     background: dict = field(default_factory=dict)
     hob_level: str | None = None  # highest level of the hob knobs that could be read
     oven_temp: str | None = None  # oven temperature knob position ("0", "50", ... "max")
@@ -249,12 +251,15 @@ def use_ml(
 
 
 def camera_position(
-    frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds
+    frame: np.ndarray, calib: Calibration, refs: References, th: Thresholds, mode: str
 ) -> tuple[str, dict]:
-    """Has the camera moved? Checks areas away from the stove, so a person in front does not count."""
+    """Has the camera moved? Checks areas away from the stove, so a person in front does not count.
+    "unknown" in a dark picture: only lights are seen there, no area can be recognised."""
     structure = vision.structure(frame)
     if structure < th.no_picture_structure:
         return "no_picture", {"structure": round(structure, 1)}
+    if mode == "dark":
+        return "unknown", {"structure": round(structure, 1)}
     areas = {}
     in_place = 0
     for name, rect in calib.layout.background.items():
@@ -306,7 +311,7 @@ def _analyze(
     lay = calib.layout
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     mode = vision.lighting_mode(frame)
-    camera, background = camera_position(frame, calib, refs, th)
+    camera, background = camera_position(frame, calib, refs, th, mode)
     cam_issues = {"moved": ["camera_moved"], "no_picture": ["no_picture"]}.get(camera, [])
     person_info = {
         "person": None if people is None else bool(people),

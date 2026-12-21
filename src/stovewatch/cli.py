@@ -44,6 +44,9 @@ DEFAULT_STATE = Path("data/state")
 DEFAULT_WEB = Path("web/dist")
 DEFAULT_MODELS = Path("models")
 STARTUP_TRAINING_S = 120.0  # pictures without a model at start: train after this (the loop settles first)
+# "camera moved" is reported only when every check for this long said so: a person close to the lens, motion blur
+# or the light being switched spoil single pictures (2026-12-20: up to 28 s in a row), a moved camera stays moved.
+CAMERA_MOVED_AFTER_S = 60.0
 
 
 def save_capture(
@@ -275,6 +278,19 @@ def _report_key(status: Status, summary: dict) -> tuple:
     )
 
 
+def confirm_moved(out: dict, since: float | None, now: float) -> float | None:
+    """Reports "moved" (out["camera"], issue camera_moved) only after CAMERA_MOVED_AFTER_S of checks that all said
+    so; until then the camera is "unknown". since: time.monotonic() of the first check of the current "moved" run.
+    Returns the new since."""
+    if out.get("camera") != "moved":
+        return None
+    since = now if since is None else since
+    if now - since < CAMERA_MOVED_AFTER_S:
+        out["camera"] = "unknown"
+        out["issues"] = [i for i in out.get("issues") or [] if i != "camera_moved"]
+    return since
+
+
 def fast_mode(
     summary: dict, occupied: bool, last_motion: float | None, now: float, after_motion: float
 ) -> bool:
@@ -373,6 +389,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
     last_photo = 0.0
     last_cooking = 0.0
     last_shift = (0, 0)  # shift of the last frame with the stove in view
+    moved_since: float | None = None  # first check of the current "camera moved" run (confirm_moved)
     summary: dict = tracker.summary(datetime.now().astimezone().isoformat(timespec="seconds"))
     try:
         while True:
@@ -438,8 +455,9 @@ def cmd_watch(args: argparse.Namespace) -> None:
                     | extra
                     | summary
                 )
+                moved_since = confirm_moved(out, moved_since, time.monotonic())
                 # Report (log line, MQTT, training crops) on every change at once, else once per --interval.
-                key = _report_key(status, summary)
+                key = (_report_key(status, summary), out["camera"])  # out: "moved" once confirmed
                 report = (
                     key != last_report_key or bool(events) or time.monotonic() - last_report >= args.interval
                 )
